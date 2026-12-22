@@ -1843,9 +1843,9 @@ export class MongoStorageAdapter {
           this.client = new MongoClient(this.overrideUri, {
             maxPoolSize: 10,
             minPoolSize: 1,
-            serverSelectionTimeoutMS: 5000,
-            connectTimeoutMS: 5000,
-            socketTimeoutMS: 10000,
+            serverSelectionTimeoutMS: 15000,
+            connectTimeoutMS: 10000,
+            socketTimeoutMS: 30000,
             retryWrites: true,
             appName: 'dormex-mongo-adapter',
           });

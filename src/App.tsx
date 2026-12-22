@@ -31,7 +31,7 @@ import {
   PlatformStateSnapshot,
   TenantBrandingConfig,
 } from './domain/types';
-import { createCleanSystemConfigurationState } from './domain/seed';
+import { createInitialClientStateSnapshot } from './lib/clientInitialState';
 import { resolveWebSocketUrl } from './lib/apiClient';
 import {
   canAccessRoute,
@@ -166,7 +166,7 @@ export default function App() {
   );
   const [intendedRedirectPath, setIntendedRedirectPath] = useState<string | null>(null);
   const [platformState, setPlatformState] = useState<PlatformStateSnapshot>(() =>
-    createCleanSystemConfigurationState()
+    createInitialClientStateSnapshot()
   );
   const [authSession, setAuthSession] = useState<AuthenticatedSessionInfo | null>(null);
   const [sessionBootstrapped, setSessionBootstrapped] = useState<boolean>(false);

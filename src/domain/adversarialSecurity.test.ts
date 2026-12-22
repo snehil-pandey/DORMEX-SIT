@@ -390,13 +390,21 @@ test('Part B: Multi-tenant isolation attacks across two independently provisione
         ws.on('error', reject);
       });
 
+    const waitForPredicate = async (predicate: () => boolean, timeoutMs = 2500): Promise<void> => {
+      const deadline = Date.now() + timeoutMs;
+      while (Date.now() < deadline) {
+        if (predicate()) return;
+        await new Promise((r) => setTimeout(r, 15));
+      }
+    };
+
     const wsAlpha = await openWs(alpha.chiefCookie, alphaMessages);
     const wsBeta = await openWs(beta.chiefCookie, betaMessages);
     await new Promise((r) => setTimeout(r, 80));
 
     // Attempt client->server WS mutation frame on Beta socket -> server replies READ_ONLY_REALTIME_STREAM error
     wsBeta.send(JSON.stringify({ type: 'FORGED_MUTATION', tenantId: alpha.tenantId }));
-    await new Promise((r) => setTimeout(r, 60));
+    await waitForPredicate(() => betaMessages.some((m) => m.code === 'READ_ONLY_REALTIME_STREAM'));
     assert.ok(betaMessages.some((m) => m.code === 'READ_ONLY_REALTIME_STREAM'));
 
     // Trigger branding update in Alpha -> Beta WebSocket receives ZERO Alpha broadcasts or state
@@ -413,7 +421,7 @@ test('Part B: Multi-tenant isolation attacks across two independently provisione
       }),
     });
     assert.equal(brandUpdate.status, 200);
-    await new Promise((r) => setTimeout(r, 100));
+    await waitForPredicate(() => alphaMessages.some((m) => m.type === 'branding:updated'));
 
     assert.ok(alphaMessages.some((m) => m.type === 'branding:updated'));
     assert.equal(betaMessages.some((m) => m.type === 'branding:updated'), false);

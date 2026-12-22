@@ -621,11 +621,22 @@ export function validateStartupConfiguration(
     }
   }
 
-  // 6. GitHub App conditional variable group (all 4 must be present together if any is set)
-  const ghRepo = (env.GITHUB_REPOSITORY || '').trim();
+  // 6. GitHub App conditional variable group (all 4 must be present together if any is set).
+  // Note: GitHub Actions injects GITHUB_REPOSITORY into every workflow job by default; in
+  // non-production CI/test runs where no explicit GITHUB_APP_* credential vars are configured,
+  // treat ambient GITHUB_REPOSITORY alone as CI runner metadata rather than a partial GitHub App config.
+  const rawGhRepo = (env.GITHUB_REPOSITORY || '').trim();
   const ghAppId = (env.GITHUB_APP_ID || '').trim();
   const ghPrivateKey = (env.GITHUB_PRIVATE_KEY || '').trim();
   const ghInstallId = (env.GITHUB_APP_INSTALLATION_ID || '').trim();
+  const isAmbientCiRepoOnly =
+    !isProd &&
+    env.GITHUB_ACTIONS === 'true' &&
+    Boolean(rawGhRepo) &&
+    !ghAppId &&
+    !ghPrivateKey &&
+    !ghInstallId;
+  const ghRepo = isAmbientCiRepoOnly ? '' : rawGhRepo;
 
   const ghVarsPresent = [
     ghRepo ? 'GITHUB_REPOSITORY' : null,

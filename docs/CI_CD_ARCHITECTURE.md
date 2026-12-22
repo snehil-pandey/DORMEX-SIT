@@ -14,7 +14,7 @@
 
 | Workflow File | Trigger Events | Jobs & Responsibilities | Target Guard |
 |---|---|---|---|
-| **`.github/workflows/ci.yml`** | `pull_request` (`main`, `staging`), `push` (`main`, `staging`), `workflow_dispatch` | `repo-validation` -> parallel [`static-quality`, `unit-and-security-tests`, `mongo-integration` (`mongo:8` `rs0`), `playwright-e2e`, `security-audit`, `db-compatibility`, `production-build`] -> mandatory aggregate `ci-gate` | Pull requests & branch pushes (cancels superseded runs per ref) |
+| **`.github/workflows/ci.yml`** | `pull_request` (`main`, `staging`), `push` (`main`, `staging`), `workflow_dispatch` | `repo-validation` -> parallel [`static-quality`, `config-api-integrity`, `unit-and-security-tests`, `mongo-integration` (`mongo:8` `rs0`), `playwright-e2e`, `security-audit`, `db-compatibility`, `production-build`] -> mandatory aggregate `ci-gate` | Pull requests & branch pushes (cancels superseded runs per ref) |
 | **`.github/workflows/security.yml`** | `push` (`main`, `staging`), `pull_request` (`main`, `staging`), weekly `schedule` | GitHub CodeQL (`javascript-typescript` `security-extended`), static secret/credential scanning, `npm audit --audit-level=high` policy enforcement | Security & supply-chain analysis |
 | **`.github/workflows/deploy-preview.yml`** | `pull_request` (`main`, `staging` — **same-repo PRs only**, no fork secret access) | Reuses or builds PR artifact, verifies Docker image build & ephemeral preview container health (`/healthz`, `/readyz`, `/api/health`, SPA `/`, `/institutions`) + preview smoke suite | Safe isolated preview smoke verification |
 | **`.github/workflows/deploy-production.yml`** | `workflow_run` (`CI` completed cleanly on `main`) or guarded `workflow_dispatch` (staging/production with verified CI SHA) | Verifies CI status for target SHA -> Stage 1 Pre-deploy Migration (`migrate:prod` with isolated rollback rules) -> Deploy to `staging` or `production` GitHub Environment (protected manual approvers) -> Retry-bounded `/healthz` + `/readyz` checks + automatic failure summary | Protected `staging` & `production` environments |
@@ -28,45 +28,45 @@
                     +-----------------------+
                     |   1. Repo Validation  |
                     | Lockfile, Env, Docs,  |
-                    | Workflow YAML & SHAs  |
+                    | Dependabot & Workflows|
                     +-----------+-----------+
                                 |
-       +------------+-----------+-----------+-------------+------------+
-       |            |                       |             |            |
-       v            v                       v             v            v
-+-------------+ +-------------+     +--------------+ +----------+ +------------+
-| 2. Static   | | 3. Domain,  |     | 4. Isolated  | | 5. DB    | | 6. Sec     |
-| Quality     | | Auth, Nav,  |     | Mongo 8 rs0  | | Migratn  | | Audit &    |
-| tsc + oxlint| | Sec & DB    |     | Integration  | | Compat & | | Secret     |
-| + Prettier  | | Admin Tests |     | + GridFS     | | Up/Down  | | Scan       |
-+------+------+ +------+------+     +------+-------+ +----+-----+ +-----+------+
-       |               |                   |              |             |
-       +---------------+-------------------+--------------+-------------+
+       +------------+-----------+-----------+-------------+------------+------------+
+       |            |           |           |             |            |            |
+       v            v           v           v             v            v            v
++-------------+ +-------------+ +--------+ +--------------+ +--------+ +----------+ +------------+
+| 2. Static   | | 3. Config & | | 4. Core| | 5. Isolated  | | 6. DB  | | 7. Sec   | | 8. Prod    |
+| Quality     | | API         | | Domain,| | Mongo 8 rs0  | |Migratn | | Audit &  | | Build &    |
+| tsc + oxlint| | Integrity   | | Auth,  | | Integration  | | Compat | | Secret   | | Bundle     |
+| + Prettier  | | Gate (AST)  | | Sec/DB | | + GridFS     | | Up/Down| | Scan     | | Smoke      |
++------+------+ +------+------+ +---+----+ +------+-------+ +---+----+ +----+-----+ +-----+------+
+       |               |            |             |             |           |             |
+       +---------------+------------+-------------+-------------+-----------+-------------+
                                            |
                                            v
                     +---------------------------------------------+
-                    |         7. Production Build & Verify        |
-                    | dist/ + dist-server/*.mjs + Fail-Fast Boot  |
-                    +----------------------+----------------------+
-                                           |
-                                           v
-                    +---------------------------------------------+
-                    |         8. Playwright Browser E2E           |
+                    |         9. Playwright Browser E2E           |
                     | Chromium Real UI, Console/5xx & Role Checks |
                     +----------------------+----------------------+
                                            |
                                            v
                     +---------------------------------------------+
-                    |          9. Mandatory CI Gate               |
+                    |          10. Mandatory CI Gate              |
                     | Single Branch-Protection Required Check     |
                     +---------------------------------------------+
 ```
 
 ### Why This DAG Works
-- **`Repo Validation` fails fast** (in ~15 seconds) if `package-lock.json` is out of sync with `package.json`, `.env.example` drifts from `AUTHORITATIVE_ENV_REGISTRY`, retired `DATABASE_URL` sneaks back into workflows/hosting manifests, or workflow YAML has unpinned actions.
-- **Parallel Verification**: Static analysis, unit/auth/control-plane/database-admin/SIT tests, isolated MongoDB 8 replica-set integration tests, migration validation, security audit, and production build run concurrently cleanly once validation passes.
-- **Compiled E2E Verification**: Playwright E2E boots against compiled/server runtime in complete isolation (`--test` / `os.tmpdir()`) and asserts UI flows, HTTP codes, role boundaries, zero React runtime exceptions, zero 5xx network errors, and uploads screenshots/traces on failure.
-- **Single Branch Protection Target (`CI Gate`)**: GitHub branch protection checks **only** require `CI Gate` + `CodeQL / Analyze (javascript-typescript)` so matrix or job refactors never silently orphan branch protection rules while strictly enforcing all upstream `needs:` jobs (`if: always()` checking every job result == `'success'`).
+- **`Repo Validation` fails fast** (in ~15 seconds) if `package-lock.json` is out of sync with `package.json`, `.env.example` drifts from `AUTHORITATIVE_ENV_REGISTRY`, `.github/dependabot.yml` violates Dependabot v2 schema, retired `DATABASE_URL` sneaks back into workflows/hosting manifests, or workflow YAML has unpinned actions.
+- **`Configuration & API Integrity Gate` (`config-api-integrity`)** runs AST-based scanners (`scripts/ci/run-config-api-integrity-gate.ts`) enforcing:
+  - Zero hardcoded backend URLs, localhost/loopback hosts, private IPs, wildcard CORS, or unvalidated WebSocket endpoints.
+  - Strict frontend API routing through `src/lib/apiClient.ts` (`VITE_API_BASE_URL`), zero competing HTTP libraries, and zero client-server boundary leaks (`NODE_BUILTIN_IN_BROWSER`, `PROCESS_ENV_IN_BROWSER`, server module imports).
+  - Full alignment between `AUTHORITATIVE_ENV_REGISTRY`, `.env.example`, `/docs/ENVIRONMENT_CONFIGURATION.md`, and `/docs/architecture/ENVIRONMENT_CONFIGURATION.md`.
+  - Exact per-file allowlist governance (`scripts/ci/allowlist.ts`, no directory wildcards) and compiled Vite `dist/` bundle inspection (`npm run check:integrity:bundle`).
+  - Developer-assisted safe remediation via `npm run remediate:config [-- --apply]`, classifying unambiguous vs manual-review items without writing secrets or mutating cloud provider secret stores automatically.
+- **Parallel Verification**: Static analysis, Configuration & API Integrity Gate, unit/auth/control-plane/database-admin/SIT tests, isolated MongoDB 8 replica-set integration tests, migration validation, security audit, and production build execute cleanly in parallel.
+- **Compiled E2E Verification**: Playwright E2E boots against isolated runtime (`os.tmpdir()`) and asserts UI flows, HTTP codes, role boundaries, zero React runtime exceptions, zero 5xx network errors, and uploads screenshots/traces on failure.
+- **Single Branch Protection Target (`CI Gate`)**: GitHub branch protection checks **only** require `CI Gate` + `CodeQL / Analyze (javascript-typescript)` while strictly enforcing all 9 upstream jobs.
 
 ---
 
@@ -78,11 +78,11 @@
   - `build-manifest.json` (`commitSha`, `ref`, `nodeVersion`, `builtAt`, `migrationHead: "20261207_008_three_tier_identity_and_db_admin"`)
 - Retention policy:
   - Build release artifacts: **14 days**
-  - JUnit/test logs & audit reports: **14 days**
-  - Playwright failure traces & screenshots: **7 days** (uploaded with `if: failure()` or always summary)
+  - JUnit/test logs, integrity gate & audit reports: **14 days**
+  - Playwright failure traces & screenshots: **7 days** (uploaded on failure)
 
 ---
 
 ## 5. Observability & Diagnostics
 
-Each job writes structured Markdown diagnostics to `$GITHUB_STEP_SUMMARY` showing exact counts (TypeScript errors, linter findings, passed/failed tests across all 7 suites, migration heads validated, vulnerability counts by severity, bundle sizes, Playwright checks). Failure outputs remain unobstructed (`continue-on-error` is never used to hide broken checks).
+Each job writes structured Markdown diagnostics to `$GITHUB_STEP_SUMMARY` showing exact counts (TypeScript errors, linter findings, integrity gate scanner findings, passed/failed tests across all suites, migration heads validated, vulnerability counts by severity, bundle sizes, Playwright checks). Failure outputs remain unobstructed (`continue-on-error` is never used to hide broken checks).

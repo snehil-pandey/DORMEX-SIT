@@ -4142,7 +4142,7 @@ if (isDirectRun) {
   createDormexServer()
     .then(({ httpServer, gracefulShutdown }) => {
       httpServer.listen(port, '0.0.0.0', () => {
-        console.log(`DORMEX Platform Server listening on http://0.0.0.0:${port}`);
+        console.log(`DORMEX Platform Server listening on port ${port}`);
       });
 
       const handleSignal = (sig: string) => {

@@ -773,7 +773,9 @@ export function createCleanSystemConfigurationState(): PlatformStateSnapshot {
       allowInstitutionalLoginBranding: true,
       emailSenderName: 'DORMEX Institutional Operations',
       emailFooterNotice: 'Transactional record issued by DORMEX Core (plat_core_v1).',
-      customDomainPrimary: getRuntimeEnvVar('APP_URL') || 'localhost:3000',
+      customDomainPrimary:
+        getRuntimeEnvVar('APP_URL') ||
+        (getRuntimeEnvVar('NODE_ENV') === 'production' ? 'unconfigured-production-host' : 'localhost:3000'),
       updatedAt: nowIso,
       updatedBy: 'system_init',
       version: 1,
@@ -852,8 +854,15 @@ export function createCleanSystemConfigurationState(): PlatformStateSnapshot {
         {
           id: 'dep_runtime_active',
           name: hasMongoEnv ? 'MongoDB Atlas Transactional Runtime' : 'Isolated Test Runtime',
-          frontendHost: getRuntimeEnvVar('FRONTEND_URL') || getRuntimeEnvVar('APP_URL') || 'http://localhost:3000',
-          backendHost: getRuntimeEnvVar('APP_URL') ? `${getRuntimeEnvVar('APP_URL')}/api` : 'http://localhost:3000/api',
+          frontendHost:
+            getRuntimeEnvVar('FRONTEND_URL') ||
+            getRuntimeEnvVar('APP_URL') ||
+            (getRuntimeEnvVar('NODE_ENV') === 'production' ? '' : 'http://localhost:3000'),
+          backendHost: getRuntimeEnvVar('APP_URL')
+            ? `${getRuntimeEnvVar('APP_URL')}/api`
+            : getRuntimeEnvVar('NODE_ENV') === 'production'
+              ? '/api'
+              : 'http://localhost:3000/api',
           databaseProvider: hasMongoEnv
             ? 'MongoDB Atlas (MONGODB_URI)'
             : 'Isolated Test WAL',

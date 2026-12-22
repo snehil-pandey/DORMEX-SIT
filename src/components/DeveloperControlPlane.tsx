@@ -1787,13 +1787,13 @@ export const DeveloperControlPlane: React.FC<DeveloperControlPlaneProps> = ({
               <div className="border border-slate-300 dark:border-slate-800 bg-white dark:bg-slate-950 p-5 space-y-1.5">
                 <div className="text-slate-500 text-[10px]">SESSION COOKIE SIGNING</div>
                 <div className="font-semibold">
-                  {health?.sessionSecurity?.sessionSecretConfigured ? 'PERSISTENT SESSION_SECRET (HMAC-SHA256)' : 'EPHEMERAL PROCESS KEY (DEV)'}
+                  {health?.sessionSecurity?.sessionSecretConfigured ? 'PERSISTENT SIGNING KEY (HMAC-SHA256)' : 'EPHEMERAL PROCESS KEY (DEV)'}
                 </div>
               </div>
               <div className="border border-slate-300 dark:border-slate-800 bg-white dark:bg-slate-950 p-5 space-y-1.5">
                 <div className="text-slate-500 text-[10px]">CSRF TOKEN SUBKEY</div>
                 <div className="font-semibold">
-                  {health?.sessionSecurity?.csrfKeyDerivation || 'DERIVED_FROM_SESSION_SECRET'}
+                  {health?.sessionSecurity?.csrfKeyDerivation || 'HMAC_SUBKEY_DERIVED'}
                 </div>
               </div>
               <div className="border border-slate-300 dark:border-slate-800 bg-white dark:bg-slate-950 p-5 space-y-1.5">

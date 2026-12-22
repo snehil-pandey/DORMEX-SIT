@@ -72,6 +72,10 @@ if (pkgRaw && lockRaw) {
     'migrate',
     'migrate:prod',
     'migrate:status',
+    'check:integrity',
+    'check:integrity:bundle',
+    'remediate:config',
+    'test:integrity',
     'ci:verify',
   ]) {
     if (!pkg.scripts?.[requiredScript]) {
@@ -223,6 +227,7 @@ if (!fs.existsSync(workflowsDir)) {
         for (const reqJob of [
           'repo-validation',
           'static-quality',
+          'config-api-integrity',
           'unit-and-security-tests',
           'mongo-integration',
           'db-compatibility',
@@ -239,8 +244,86 @@ if (!fs.existsSync(workflowsDir)) {
   }
 }
 
-// Validate dependabot.yml & PR template exist
-readText('.github/dependabot.yml');
+// 6. Validate .github/dependabot.yml against Dependabot v2 schema
+const dependabotRaw = readText('.github/dependabot.yml');
+if (dependabotRaw) {
+  try {
+    const depDoc = yaml.load(dependabotRaw) as Record<string, unknown>;
+    if (!depDoc || typeof depDoc !== 'object' || depDoc.version !== 2) {
+      fail('.github/dependabot.yml must specify version: 2');
+    } else if (!Array.isArray(depDoc.updates) || depDoc.updates.length === 0) {
+      fail('.github/dependabot.yml must specify a non-empty updates array');
+    } else {
+      const validEcosystems = new Set([
+        'npm',
+        'github-actions',
+        'docker',
+        'docker-compose',
+        'bundler',
+        'cargo',
+        'composer',
+        'gomod',
+        'gradle',
+        'maven',
+        'nuget',
+        'pip',
+        'terraform',
+      ]);
+      const validIntervals = new Set(['daily', 'weekly', 'monthly']);
+      const validGroupUpdateTypes = new Set(['major', 'minor', 'patch']);
+      const validIgnoreUpdateTypes = new Set([
+        'version-update:semver-major',
+        'version-update:semver-minor',
+        'version-update:semver-patch',
+      ]);
+
+      for (const [idx, entry] of (depDoc.updates as Array<Record<string, unknown>>).entries()) {
+        const eco = String(entry['package-ecosystem'] || '');
+        if (!validEcosystems.has(eco)) {
+          fail(`.github/dependabot.yml updates[${idx}] has invalid package-ecosystem "${eco}"`);
+        }
+        if (!entry.directory || typeof entry.directory !== 'string') {
+          fail(`.github/dependabot.yml updates[${idx}] is missing directory`);
+        }
+        const sched = entry.schedule as Record<string, unknown> | undefined;
+        if (!sched || !validIntervals.has(String(sched.interval || ''))) {
+          fail(`.github/dependabot.yml updates[${idx}] has invalid schedule.interval`);
+        }
+        const groups = entry.groups as Record<string, Record<string, unknown>> | undefined;
+        if (groups) {
+          for (const [groupName, groupDef] of Object.entries(groups)) {
+            const types = Array.isArray(groupDef['update-types']) ? groupDef['update-types'] : [];
+            for (const t of types) {
+              if (!validGroupUpdateTypes.has(String(t))) {
+                fail(
+                  `.github/dependabot.yml updates[${idx}].groups.${groupName} has invalid update-type "${String(t)}"`
+                );
+              }
+            }
+          }
+        }
+        const ignores = Array.isArray(entry.ignore)
+          ? (entry.ignore as Array<Record<string, unknown>>)
+          : [];
+        for (const ign of ignores) {
+          const types = Array.isArray(ign['update-types']) ? ign['update-types'] : [];
+          for (const t of types) {
+            if (!validIgnoreUpdateTypes.has(String(t))) {
+              fail(
+                `.github/dependabot.yml updates[${idx}].ignore has invalid update-type "${String(t)}" (expected version-update:semver-major|semver-minor|semver-patch)`
+              );
+            }
+          }
+        }
+      }
+    }
+  } catch (err) {
+    fail(
+      `.github/dependabot.yml invalid YAML: ${err instanceof Error ? err.message : String(err)}`
+    );
+  }
+}
+
 readText('.github/PULL_REQUEST_TEMPLATE.md');
 
 const summary = {
