@@ -68,16 +68,18 @@ Every variable listed below has verified AST runtime consumers in Dormex. Disall
 
 ## 4. Platform Placement Matrix (GitHub Actions vs. Vercel vs. Backend Host)
 
-DORMEX deploys the static Vite SPA (`dist/`) to **Vercel** (`vercel.json`) and the persistent Node.js backend (`server.ts`, `worker.ts`, `cron.ts`) to a Node/container host (`render.yaml`, `fly.toml`, `railway.json`, `Dockerfile`) backed by **MongoDB Atlas**.
+DORMEX deploys the static Vite SPA (`dist/`) via **Vercel's native Git integration** (`vercel.json`: `staging` -> Preview, `main` -> Production) and runs the persistent Node.js backend (`server.ts`, `worker.ts`, `cron.ts`) on a Node/container host (`render.yaml`, `fly.toml`, `railway.json`, `Dockerfile`) backed by **MongoDB Atlas**.
 
-- **Vercel (Frontend SPA — Static Build Only)**:
-  - Requires **only** `VITE_API_BASE_URL` (Production -> production API origin; Preview -> staging/preview API origin; Development -> blank for local same-origin proxy).
-  - **Never** add `MONGODB_URI`, `SESSION_SECRET`, `CRON_SECRET`, `GITHUB_PRIVATE_KEY`, `GITHUB_WEBHOOK_SECRET`, `OBJECT_STORAGE_*`, or `DEVELOPER_ADMIN_*` to Vercel, and **never** add `VERCEL_TOKEN` / `VERCEL_ORG_ID` / `VERCEL_PROJECT_ID` to GitHub Actions when Vercel's native Git integration is enabled.
-- **GitHub Actions Secrets & Variables**:
-  - Automatic built-in token: `GITHUB_TOKEN` (scoped per workflow job via `permissions:`).
-  - `staging` Environment Secrets/Vars: `STAGING_MONGODB_URI` (Secret), `STAGING_DEPLOY_WEBHOOK_URL` (Secret), `STAGING_APP_URL` (Variable).
-  - `production` Environment Secrets/Vars: `PROD_MONGODB_URI` (Secret), `PROD_DEPLOY_WEBHOOK_URL` (Secret), `PROD_APP_URL` (Variable).
-  - Repository-level CI Secrets (do **not** add `MONGODB_URI` or `SESSION_SECRET` to PR CI): optional `MONGODB_TEST_URI` only if testing against an external dedicated test cluster (by default CI spawns ephemeral local `mongo:8` `rs0`).
+- **Vercel (Native Git Integration — Static SPA Build Only)**:
+  - Requires **only** `VITE_API_BASE_URL` (Public Frontend Config — not a secret):
+    - **Production (`main`)**: canonical HTTPS origin of the production backend API (e.g. `https://api.dormex.example.edu`).
+    - **Preview (`staging`)**: HTTPS origin of the staging/testing backend API (or blank if testing same-origin).
+    - **Development (`vercel dev`)**: blank/unset for local Vite dev server proxy.
+  - **Never** add `MONGODB_URI`, `SESSION_SECRET`, `CRON_SECRET`, `GITHUB_PRIVATE_KEY`, `GITHUB_WEBHOOK_SECRET`, `OBJECT_STORAGE_*`, or `DEVELOPER_ADMIN_*` to Vercel, and **never** add `VERCEL_TOKEN` / `VERCEL_ORG_ID` / `VERCEL_PROJECT_ID` to GitHub Actions.
+- **GitHub Actions (CI Validation Only — Zero Deployment Secrets Required)**:
+  - `ci.yml` (`mongo-integration` & `production-build`) and `deploy-preview.yml` provision ephemeral local **`mongo:8` (`rs0`)** Docker containers inside the runner with zero Atlas credentials (`MONGODB_URI` / `STAGING_MONGODB_URI` / `PROD_MONGODB_URI` are **not** stored in GitHub Actions).
+  - Automatic built-in token: `GITHUB_TOKEN` (scoped via `permissions: {}` top-level and `contents: read` / `security-events: write` per job).
+  - Optional Repository Variable (non-secret): `PROD_APP_URL` only if enabling live `/healthz` + `/readyz` readiness probes in `.github/workflows/scheduled-maintenance.yml`.
 - **CI Runner / Test / Platform Ambient Variables** (never set manually in production):
-  - `SMOKE_MONGODB_URI`, `SMOKE_PORT`, `ALLOW_MONGODB_URI_TEST_FALLBACK`, `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH`, `GITHUB_ACTIONS`, `NODE_TEST_CONTEXT`, `K_SERVICE`.
+  - `MONGODB_TEST_URI` (set inline in `ci.yml` to `mongodb://127.0.0.1:27017/...`), `SMOKE_MONGODB_URI`, `SMOKE_PORT`, `ALLOW_MONGODB_URI_TEST_FALLBACK`, `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH`, `GITHUB_ACTIONS`, `NODE_TEST_CONTEXT`, `K_SERVICE`.
 

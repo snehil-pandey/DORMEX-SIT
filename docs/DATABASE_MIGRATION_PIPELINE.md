@@ -22,8 +22,8 @@ Runs on every PR against an isolated single-node **`mongo:8` replica set (`rs0`)
 3. Executes `npm run migrate:status` and confirms all 8 migrations report `applied: true`.
 4. Runs `src/domain/mongoIntegration.test.ts` validating ACID multi-document transaction rollbacks, GridFS storage, `$jsonSchema` rejection, and `IXSCAN` index query plans.
 
-### Stage 3: Controlled Staging & Production Delivery (`deploy-production.yml`)
-Executes `node dist-server/migrate.mjs status && node dist-server/migrate.mjs up` **pre-deploy** before shifting web/worker traffic.
+### Stage 3: Controlled Backend Pre-Deploy / Operator Migration
+Backend hosting release commands (`render.yaml` `preDeployCommand: npm run migrate:prod`, `fly.toml` `release_command`) or authorized maintainer runs execute `npm run migrate:status && npm run migrate:prod` before serving traffic. Ordinary GitHub Actions CI never accesses production Atlas credentials.
 
 ---
 

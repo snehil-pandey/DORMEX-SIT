@@ -3,18 +3,16 @@
 ## 1. Branch & Promotion Flow
 
 ```
-Feature Branch ──(PR + CI Gate + CodeQL)──> staging ──(CD: staging env)──> PR/Merge to main ──(CD: production approval + Atlas migrate + verify)──> Production
+PR + CI Gate + CodeQL ──> staging (Vercel Preview) ──> PR to main + CI Gate + CodeQL ──> main (Vercel Production)
 ```
 
 - **Pull Requests (`main`, `staging`)**:
-  - Must pass `.github/workflows/ci.yml` (`CI Gate`), `.github/workflows/security.yml` (`CodeQL SAST`), and `.github/workflows/deploy-preview.yml` (Docker build + isolated preview smoke verification for same-repo PRs).
+  - Must pass `.github/workflows/ci.yml` (`CI Gate`), `.github/workflows/security.yml` (`CodeQL SAST (javascript-typescript)`), and `.github/workflows/deploy-preview.yml` (isolated Docker + ephemeral `mongo:8` container smoke verification for same-repo PRs).
 - **Staging Delivery (`staging`)**:
-  - Triggered via `workflow_run` after `CI` succeeds cleanly on `staging`.
-  - Downloads immutable `app-bundle-<sha>` compiled during CI, runs `node dist-server/migrate.mjs status && node dist-server/migrate.mjs up`, triggers staging deployment hook, and verifies `/healthz` + `/readyz`.
+  - Pushing/merging into `staging` runs `CI` and triggers Vercel's native Git integration for Preview deployment.
 - **Production Delivery (`main`)**:
-  - Triggered via `workflow_run` ONLY when `CI` succeeds cleanly on `main` (or `workflow_dispatch` restricted strictly to `refs/heads/main`).
-  - Pauses on GitHub **`production` Environment** required reviewer approval.
-  - Downloads exact CI artifact `app-bundle-<sha>` (verifies `dist-server/build-manifest.json`), executes forward-only production MongoDB Atlas migrations, deploys, and polls `/healthz` & `/readyz`.
+  - Pushing/merging into `main` runs `CI` and triggers Vercel's native Git integration for Production deployment.
+  - Controlled backend migrations (`npm run migrate:status` -> `npm run migrate:prod`) execute on the backend hosting release hook (`render.yaml` `preDeployCommand`, `fly.toml` `release_command`) or manually by an authorized maintainer against Atlas—never from ordinary PR CI.
 
 ---
 

@@ -86,19 +86,14 @@ EOF
 
 ---
 
-## 3. Protected GitHub Environments (`staging` & `production`)
+## 3. Hosting Integration & GitHub Variables
 
-Configure under **Settings -> Environments**:
-
-1. **`staging` Environment**
-   - **Deployment branches**: Selected branch `staging`
-   - **Environment Secrets**: `STAGING_MONGODB_URI`, `STAGING_DEPLOY_WEBHOOK_URL`
-   - **Environment Variables**: `STAGING_APP_URL`
-2. **`production` Environment**
-   - **Required reviewers**: Repository owner / release approver (mandatory gate before `deploy-production` runs migrations or deploys)
-   - **Deployment branches**: Selected branch `main` only
-   - **Environment Secrets**: `PROD_MONGODB_URI`, `PROD_DEPLOY_WEBHOOK_URL`
-   - **Environment Variables**: `PROD_APP_URL`
+- **Vercel Native Git Integration** handles deployments automatically:
+  - `staging` -> Vercel Preview deployment
+  - `main` -> Vercel Production deployment
+  - Configure only public `VITE_API_BASE_URL` in Vercel (when using a separately hosted Node backend) without adding `VERCEL_TOKEN` or redundant deployment workflows to GitHub Actions.
+- **GitHub Environments / Secrets**: None required for CI. Ordinary CI (`ci.yml`, `security.yml`, `deploy-preview.yml`) uses ephemeral local `mongo:8` (`rs0`) containers with **zero** Atlas secrets.
+- **Optional Repository Variable**: Set `PROD_APP_URL` under **Settings -> Secrets and variables -> Actions -> Variables** only if you want `.github/workflows/scheduled-maintenance.yml` to probe `/healthz` and `/readyz` weekly.
 
 ---
 

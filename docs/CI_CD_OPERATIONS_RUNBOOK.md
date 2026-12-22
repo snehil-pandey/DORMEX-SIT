@@ -50,19 +50,9 @@ Enforced automatically by `scripts/ci/scan-secrets-and-audit.ts`:
   - Required check 2: **`CodeQL SAST (javascript-typescript)`** (from `.github/workflows/security.yml`)
 - [ ] **Do not allow bypassing the above settings** (enforce on admins).
 
-### GitHub Environments (`staging` and `production`)
-- **`staging` Environment**:
-  - Deployment branches: `staging`
-  - Secrets: `STAGING_MONGODB_URI`, `STAGING_DEPLOY_WEBHOOK_URL`
-  - Variables: `STAGING_APP_URL`
-- **`production` Environment**:
-  - Required reviewers: Platform Owner / designated release approvers
-  - Deployment branches: `main` only
-  - Wait timer: optional 5 minutes for production soak confirmation
-  - Secrets: `PROD_MONGODB_URI`, `PROD_DEPLOY_WEBHOOK_URL`
-  - Variables: `PROD_APP_URL`
-
-### GitHub Security Settings
+### Deployment & GitHub Security Settings
+- [ ] Vercel native Git integration deploys `staging` (Preview) and `main` (Production) automatically via `vercel.json` (zero GitHub Actions deploy secrets or redundant deploy workflows).
+- [ ] Optional: set non-secret repository variable `PROD_APP_URL` if enabling weekly `/healthz` + `/readyz` checks in `.github/workflows/scheduled-maintenance.yml`.
 - [ ] Enable **Dependabot alerts** and **Dependabot security updates** (`.github/dependabot.yml` already configured).
 - [ ] Enable **Secret scanning** + **Push protection** in repository security settings.
 

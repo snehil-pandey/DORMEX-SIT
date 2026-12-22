@@ -65,6 +65,6 @@ npm run cron:tick:prod   # One-shot lease-locked scheduled maintenance tick
 
 ## 4. Database Backups, Migrations & CI/CD Workflows
 
-- **Authoritative Pipeline**: `.github/workflows/ci.yml` (`CI Gate`), `.github/workflows/security.yml` (`CodeQL` + audit/secrets), `.github/workflows/deploy-preview.yml` (Docker PR preview smoke), `.github/workflows/deploy-production.yml` (Staging & Production delivery promoting immutable CI artifacts), `.github/workflows/scheduled-maintenance.yml`.
+- **Authoritative Pipeline**: `.github/workflows/ci.yml` (`CI Gate`), `.github/workflows/security.yml` (`CodeQL` + audit/secrets), `.github/workflows/deploy-preview.yml` (Docker container smoke verification), `.github/workflows/scheduled-maintenance.yml` (Vercel handles `staging` Preview and `main` Production deployments natively via Git integration).
 - **Backup & Restore**: Use **MongoDB Atlas Cloud Backup / PITR** (`mongodump --uri="$MONGODB_URI"` / `mongorestore`) plus application-level verified checkpoints in `/dev/database`.
 - **Rollback Guardrail**: `npm run migrate:rollback` refuses destructive rollbacks unless `--confirm-destructive-rollback` is explicitly supplied.
