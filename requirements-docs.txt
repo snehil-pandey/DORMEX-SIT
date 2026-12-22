@@ -1,0 +1,4 @@
+# Isolated documentation build dependencies (separate from package.json)
+mkdocs>=1.6.1,<2.0
+mkdocs-material>=9.6.0,<10.0
+pymdown-extensions>=10.14,<11.0

@@ -10,3 +10,6 @@ artifacts/
 *.log
 .env*
 !.env.example
+site-pages/
+.venv-docs/
+

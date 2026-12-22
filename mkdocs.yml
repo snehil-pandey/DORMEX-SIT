@@ -1,0 +1,123 @@
+site_name: DORMEX Documentation
+site_description: Multi-tenant institutional accommodation, spatial floor-plan governance, and platform operations documentation.
+site_url: https://snehil-pandey.github.io/DORMEX-SIT/docs/
+repo_name: snehil-pandey/DORMEX-SIT
+repo_url: https://github.com/snehil-pandey/DORMEX-SIT
+
+docs_dir: docs
+site_dir: site-pages/docs
+use_directory_urls: true
+strict: true
+
+theme:
+  name: material
+  logo: assets/dormex-mark.svg
+  favicon: assets/dormex-mark.svg
+  language: en
+  palette:
+    - media: '(prefers-color-scheme: light)'
+      scheme: default
+      primary: custom
+      accent: custom
+      toggle:
+        icon: material/brightness-7
+        name: Switch to dark mode
+    - media: '(prefers-color-scheme: dark)'
+      scheme: slate
+      primary: custom
+      accent: custom
+      toggle:
+        icon: material/brightness-4
+        name: Switch to light mode
+  features:
+    - navigation.tabs
+    - navigation.tabs.sticky
+    - navigation.sections
+    - navigation.top
+    - navigation.indexes
+    - search.suggest
+    - search.highlight
+    - content.code.copy
+    - toc.follow
+
+plugins:
+  - search
+
+extra_css:
+  - assets/extra.css
+
+markdown_extensions:
+  - admonition
+  - attr_list
+  - md_in_html
+  - tables
+  - toc:
+      permalink: true
+  - pymdownx.details
+  - pymdownx.inlinehilite
+  - pymdownx.highlight:
+      anchor_linenums: true
+  - pymdownx.tabbed:
+      alternate_style: true
+  - pymdownx.emoji:
+      emoji_index: !!python/name:material.extensions.emoji.twemoji
+      emoji_generator: !!python/name:material.extensions.emoji.to_svg
+  - pymdownx.superfences:
+      custom_fences:
+        - name: mermaid
+          class: mermaid
+          format: !!python/name:pymdownx.superfences.fence_code_format
+
+nav:
+  - Home:
+      - Overview: index.md
+      - Project Report: DORMEX_PROJECT_REPORT.md
+      - Implementation Status: IMPLEMENTATION_STATUS.md
+      - Docs Guide: README.md
+  - UI Showcase:
+      - Complete UI Showcase (75 Screenshots): UI_SHOWCASE.md
+      - Design System: DESIGN_SYSTEM.md
+      - User Workflows: USER_WORKFLOWS.md
+  - Architecture:
+      - System Architecture: ARCHITECTURE.md
+      - Authentication & Identity: AUTHENTICATION.md
+      - Security Model: SECURITY_MODEL.md
+      - Database & Persistence: DATABASE.md
+      - Data Architecture: DATA_ARCHITECTURE.md
+      - Migration Pipeline: DATABASE_MIGRATION_PIPELINE.md
+      - Developer Control Plane: DEVELOPER_CONTROL_PLANE.md
+      - Deep-Dive Specs & ADRs:
+          - ADR 001 — Control Plane & Three-Tier Identity: architecture/ADR_001_CONTROL_PLANE_THREE_TIER_IDENTITY.md
+          - ADR 002 — CI/CD Design: architecture/ADR_002_CI_CD_DESIGN.md
+          - Authorization Model: architecture/AUTHORIZATION_MODEL.md
+          - Backend Architecture: architecture/BACKEND_ARCHITECTURE.md
+          - Configurable Policy Engine: architecture/CONFIGURABLE_POLICY_ENGINE.md
+          - Database Operations Runbook: architecture/DATABASE_OPERATIONS_RUNBOOK.md
+          - Data Model: architecture/DATA_MODEL.md
+          - Developer Portal: architecture/DEVELOPER_PORTAL.md
+          - Experience, Route & API Matrix: architecture/EXPERIENCE_ROUTE_AND_API_MATRIX.md
+          - GitHub Integration: architecture/GITHUB_INTEGRATION.md
+          - Governance, Ownership & Filtering: architecture/GOVERNANCE_OWNERSHIP_AND_FILTERING.md
+          - Institution Request Workflow: architecture/INSTITUTION_REQUEST_WORKFLOW.md
+          - Multi-Tenant Model: architecture/MULTI_TENANT_MODEL.md
+  - API & Config:
+      - API Reference Overview: API_REFERENCE.md
+      - Route & Endpoint Catalog: architecture/ROUTE_AND_ENDPOINT_CATALOG.md
+      - Environment Configuration: ENVIRONMENT_CONFIGURATION.md
+      - Environment Config (Architecture): architecture/ENVIRONMENT_CONFIGURATION.md
+  - Testing & CI/CD:
+      - Testing Guide: TESTING.md
+      - CI/CD Architecture: CI_CD_ARCHITECTURE.md
+      - CI/CD Audit: CI_CD_AUDIT.md
+      - CI/CD Operations Runbook: CI_CD_OPERATIONS_RUNBOOK.md
+      - Branch Protection: BRANCH_PROTECTION.md
+      - Release Process: RELEASE_PROCESS.md
+  - Deployment:
+      - Documentation & App Hosting: DEPLOYMENT.md
+      - Hosting & Operations Runbook: deployment/HOSTING_AND_DEPLOYMENT.md
+  - Audits & Planning:
+      - Requirements Register: REQUIREMENTS_REGISTER.md
+      - Product Roadmap: PRODUCT_ROADMAP.md
+      - Backend Implementation Audit: reports/BACKEND_IMPLEMENTATION_AUDIT.md
+      - Forensic Product Audit: reports/FORENSIC_PRODUCT_AUDIT.md
+      - Zero Dummy Data Audit: reports/ZERO_DUMMY_DATA_AUDIT_REPORT.md

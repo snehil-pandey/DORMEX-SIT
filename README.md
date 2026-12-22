@@ -4,6 +4,10 @@ Multi-tenant, policy-governed campus hostel management, priority-aware seat allo
 
 > *"The visual editor is never the authority. The database and domain rules are the authority; the editor is simply the interface through which authorized people propose and manage changes."*
 
+> **Documentation Website (GitHub Actions → GitHub Pages, separate from Vercel)**:  
+> Planned/configured URL once GitHub Pages (**Source: GitHub Actions**) is enabled on `snehil-pandey/DORMEX-SIT`: **`https://snehil-pandey.github.io/DORMEX-SIT/docs/`**  
+> Source docs: [`docs/index.md`](docs/index.md) · Visual showcase: [`docs/UI_SHOWCASE.md`](docs/UI_SHOWCASE.md) · Hosting setup: [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md)
+
 ---
 
 ## 1. Project Overview
@@ -159,11 +163,12 @@ npm run ci:verify         # Complete local CI gate
 - **Branch Strategy**: Two permanent branches — `staging` (integration & manual QA) and `main` (production). Temporary feature branches merge via PR into `staging`, then promote manually via PR to `main` (zero auto-merge).
 - **CI/CD**: GitHub Actions (`.github/workflows/ci.yml`, `security.yml`, `container-smoke.yml`, `scheduled-maintenance.yml`) validates PRs and pushes without duplicating Vercel deployments.
 - **Hosting Model**:
+  - **Documentation Site (`docs/` → GitHub Pages)**: Hosted independently via `.github/workflows/deploy-docs.yml` (MkDocs Material) at `https://snehil-pandey.github.io/DORMEX-SIT/docs/` once GitHub Pages (**Source: GitHub Actions**) is enabled. Completely isolated from Vercel.
   - **Frontend SPA (`dist/`)**: Vercel (`vercel.json`).
   - **Persistent Backend API + Worker + Cron (`dist-server/*.mjs`)**: Currently running inside Google AI Studio Cloud Run for live dev; blueprints provided for Render (`render.yaml`), Railway (`railway.json`), Fly.io (`fly.toml`), and Docker (`Dockerfile`).
   - **Database & Files**: MongoDB Atlas (`MONGODB_URI`) + GridFS / S3-compatible storage.
 
-See [`docs/deployment/HOSTING_AND_DEPLOYMENT.md`](docs/deployment/HOSTING_AND_DEPLOYMENT.md) and [`docs/BRANCH_PROTECTION.md`](docs/BRANCH_PROTECTION.md) for setup details.
+See [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md), [`docs/deployment/HOSTING_AND_DEPLOYMENT.md`](docs/deployment/HOSTING_AND_DEPLOYMENT.md), and [`docs/BRANCH_PROTECTION.md`](docs/BRANCH_PROTECTION.md) for setup details.
 
 ---
 
@@ -171,16 +176,23 @@ See [`docs/deployment/HOSTING_AND_DEPLOYMENT.md`](docs/deployment/HOSTING_AND_DE
 
 | Document | Contents |
 |---|---|
+| [`docs/index.md`](docs/index.md) | Documentation website homepage (GitHub Pages `/docs/`) |
 | [`docs/UI_SHOWCASE.md`](docs/UI_SHOWCASE.md) | Complete visual showcase, all 57 routes, 6 Mermaid workflow diagrams, 75-screenshot index |
 | [`docs/DORMEX_PROJECT_REPORT.md`](docs/DORMEX_PROJECT_REPORT.md) | Full technical project report, status matrix, limitations & roadmap |
 | [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) | Layered system design & five relationship graphs |
+| [`docs/AUTHENTICATION.md`](docs/AUTHENTICATION.md) | Server-managed sessions, CSRF, scrypt, revocation & 3-tier identity |
 | [`docs/SECURITY_MODEL.md`](docs/SECURITY_MODEL.md) | Zero-trust sessions, CSRF, RBAC/ABAC & trust boundaries |
+| [`docs/DATABASE.md`](docs/DATABASE.md) | MongoDB Atlas, GridFS, 8 migrations, 39 cataloged collections & protected ledgers |
 | [`docs/DATA_ARCHITECTURE.md`](docs/DATA_ARCHITECTURE.md) | 20/15/5 allocation policy, storage adapters & MongoDB collections |
+| [`docs/API_REFERENCE.md`](docs/API_REFERENCE.md) | Overview of 326 Express endpoints, auth headers & error codes |
 | [`docs/USER_WORKFLOWS.md`](docs/USER_WORKFLOWS.md) | Operational lifecycles & revision workflows |
 | [`docs/DESIGN_SYSTEM.md`](docs/DESIGN_SYSTEM.md) | Visual tokens, typography & shared UI primitives |
 | [`docs/DEVELOPER_CONTROL_PLANE.md`](docs/DEVELOPER_CONTROL_PLANE.md) | Platform Control Plane architecture & governance |
 | [`docs/ENVIRONMENT_CONFIGURATION.md`](docs/ENVIRONMENT_CONFIGURATION.md) | Complete environment-variable registry |
+| [`docs/TESTING.md`](docs/TESTING.md) | Unit, security, MongoDB, integrity gate, smoke & E2E testing guide |
 | [`docs/CI_CD_ARCHITECTURE.md`](docs/CI_CD_ARCHITECTURE.md) | Pipeline DAG, artifacts & integrity gate design |
+| [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md) | Docs-only GitHub Pages vs. Vercel frontend vs. backend hosting |
 | [`docs/BRANCH_PROTECTION.md`](docs/BRANCH_PROTECTION.md) | GitHub Rulesets for `staging` and `main` |
 | [`docs/deployment/HOSTING_AND_DEPLOYMENT.md`](docs/deployment/HOSTING_AND_DEPLOYMENT.md) | Hosting-independent deployment & operations runbook |
 | [`docs/IMPLEMENTATION_STATUS.md`](docs/IMPLEMENTATION_STATUS.md) | Subsystem readiness & test verification ledger |
+
