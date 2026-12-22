@@ -7,7 +7,7 @@ This document mirrors `/docs/ENVIRONMENT_CONFIGURATION.md` and `AUTHORITATIVE_EN
 ## 1. Configuration Scope Separation
 
 1. **Public Frontend Configuration (`PUBLIC_FRONTEND`)**: Only `VITE_API_BASE_URL` (optional split-origin API origin). No secrets may ever use a `VITE_` prefix.
-2. **Non-Sensitive Server Configuration (`SERVER_CONFIG`)**: `NODE_ENV`, `PORT`, `APP_URL`, `FRONTEND_URL`, `OBJECT_STORAGE_ENDPOINT`, `OBJECT_STORAGE_BUCKET`, `OBJECT_STORAGE_REGION`, `GITHUB_REPOSITORY`, `GITHUB_APP_ID`, `GITHUB_APP_INSTALLATION_ID`, `DEVELOPER_ADMIN_EMAIL`, `DISABLE_HMR`.
+2. **Non-Sensitive Server Configuration (`SERVER_CONFIG`)**: `NODE_ENV`, `APP_ENV`, `PORT`, `APP_URL`, `FRONTEND_URL`, `OBJECT_STORAGE_ENDPOINT`, `OBJECT_STORAGE_BUCKET`, `OBJECT_STORAGE_REGION`, `GITHUB_REPOSITORY`, `GITHUB_APP_ID`, `GITHUB_APP_INSTALLATION_ID`, `DEVELOPER_ADMIN_EMAIL`, `DISABLE_HMR`.
 3. **Private Server Secrets (`SERVER_SECRET`)**: `MONGODB_URI`, `MONGODB_TEST_URI`, `SESSION_SECRET`, `CRON_SECRET`, `OBJECT_STORAGE_ACCESS_KEY_ID`, `OBJECT_STORAGE_SECRET_ACCESS_KEY`, `GITHUB_PRIVATE_KEY`, `GITHUB_WEBHOOK_SECRET`, `DEVELOPER_ADMIN_PASSWORD`.
 
 ---
@@ -16,10 +16,11 @@ This document mirrors `/docs/ENVIRONMENT_CONFIGURATION.md` and `AUTHORITATIVE_EN
 
 | Variable | Scope | Requirement | Synthetic Example |
 |---|---|---|---|
-| `VITE_API_BASE_URL` | Public Frontend | Optional (split-origin builds only) | `https://api.dormex.example.edu` |
+| `VITE_API_BASE_URL` | Public Frontend | Optional (split-origin builds; **required** on Vercel Preview `VERCEL_ENV=preview`) | `https://api.dormex.example.edu` |
 | `NODE_ENV` | Server Config | Recommended (`production` in staging/prod) | `production` |
+| `APP_ENV` | Server Config | Optional (`staging` enforces fail-fast & blocks local disk fallback) | `staging` |
 | `PORT` | Server Config | Optional (default `3000`) | `3000` |
-| `APP_URL` | Server Config | Required in `production` | `https://dormex.example.edu` |
+| `APP_URL` | Server Config | Required in `production` / `APP_ENV=staging` | `https://dormex.example.edu` |
 | `FRONTEND_URL` | Server Config | Optional (split-origin CORS origin) | `https://app.dormex.example.edu` |
 | `MONGODB_URI` | Server Secret | Required in `production` | `mongodb+srv://user:password@cluster.example.edu/dormex` |
 | `MONGODB_TEST_URI` | Test Secret | Dedicated isolated replica set for tests/CI | `mongodb://127.0.0.1:27017/dormex_ci_test?replicaSet=rs0` |

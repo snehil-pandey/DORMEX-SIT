@@ -139,10 +139,12 @@ export class DurableTransactionalRepository implements PlatformRepository {
       reusedPooledClient: diag.reusedPooledClient,
     });
 
-    const isProd = (process.env.NODE_ENV || 'development').trim().toLowerCase() === 'production';
-    if (isProd && !diag.connected) {
+    const isDeployed =
+      (process.env.NODE_ENV || 'development').trim().toLowerCase() === 'production' ||
+      (process.env.APP_ENV || '').trim().toLowerCase() === 'staging';
+    if (isDeployed && !diag.connected) {
       throw new Error(
-        `DORMEX production startup halted: Authoritative MongoDB Atlas connection failed (${diag.lastError || 'MONGODB_URI missing or unreachable'}). Refusing to fall back to ephemeral instance filesystem.`
+        `DORMEX startup halted: Authoritative MongoDB Atlas connection failed (${diag.lastError || 'MONGODB_URI missing or unreachable'}). Refusing to fall back to ephemeral instance filesystem.`
       );
     }
 
@@ -397,10 +399,13 @@ export class DurableTransactionalRepository implements PlatformRepository {
 
       if (this.mongoAdapter && this.mongoAdapter.isConnected()) {
         await this.mongoAdapter.commitNormalizedSnapshot(workingCopy);
-      } else if ((process.env.NODE_ENV || 'development').trim().toLowerCase() === 'production') {
+      } else if (
+        (process.env.NODE_ENV || 'development').trim().toLowerCase() === 'production' ||
+        (process.env.APP_ENV || '').trim().toLowerCase() === 'staging'
+      ) {
         throw new DomainRuleError(
           'MONGODB_NOT_CONNECTED',
-          'Cannot commit mutation in production without an active MongoDB Atlas connection.',
+          'Cannot commit mutation in deployed staging/production without an active MongoDB Atlas connection.',
           503
         );
       }

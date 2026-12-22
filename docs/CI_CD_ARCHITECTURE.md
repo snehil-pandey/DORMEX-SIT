@@ -10,14 +10,16 @@
 
 ---
 
-## 2. Pipeline Topology & Workflow Matrix
+## 2. Pipeline Topology, Branch Model & Workflow Matrix
+
+DORMEX uses **two permanent branches only**: `staging` (integration & manual QA) and `main` (production, `https://dormex-sit-five.vercel.app/`). Development occurs on temporary feature branches merged via PR into `staging`, manually QA-verified on Vercel Preview, and manually promoted via PR into `main` (zero automatic branch promotion or auto-merge). Vercel native Git integration deploys both `staging` (Preview) and `main` (Production); GitHub Actions performs pure CI/security/container validation.
 
 | Workflow File | Trigger Events | Jobs & Responsibilities | Target Guard |
 |---|---|---|---|
 | **`.github/workflows/ci.yml`** | `pull_request` (`main`, `staging`), `push` (`main`, `staging`), `workflow_dispatch` | `repo-validation` -> parallel [`static-quality`, `config-api-integrity`, `unit-and-security-tests`, `mongo-integration` (`mongo:8` `rs0`), `playwright-e2e`, `security-audit`, `db-compatibility`, `production-build`] -> mandatory aggregate `ci-gate` | Pull requests & branch pushes (cancels superseded runs per ref) |
-| **`.github/workflows/security.yml`** | `push` (`main`, `staging`), `pull_request` (`main`, `staging`), weekly `schedule` | GitHub CodeQL (`javascript-typescript` `security-extended`), static secret/credential scanning, `npm audit --audit-level=high` policy enforcement | Security & supply-chain analysis |
-| **`.github/workflows/deploy-preview.yml`** | `pull_request` (`main`, `staging` — **same-repo PRs only**, no fork secret access) | Builds Docker image and runs ephemeral container health/migration smoke verification (`mongo:8` `rs0`, `/healthz`, `/readyz`, `/api/health`, SPA `/`, `/manifest.webmanifest`, `401` guard) | Safe isolated container smoke verification (Vercel handles Preview & Production deployments natively) |
-| **`.github/workflows/scheduled-maintenance.yml`** | `schedule` (weekly UTC), `workflow_dispatch` | Re-runs lockfile sync, security audit drift, migration integrity verification, and optional `PROD_APP_URL` `/healthz` + `/readyz` probe | Drift & advisory detection |
+| **`.github/workflows/security.yml`** | `push` (`main`, `staging`), `pull_request` (`main`, `staging`), weekly `schedule`, `workflow_dispatch` | GitHub CodeQL SAST (`CodeQL SAST (javascript-typescript)` with `security-extended,security-and-quality`). Secret scanning & `npm audit` run inside `ci.yml` (`security-audit`) and `scheduled-maintenance.yml` to eliminate duplicate runs. | Static Application Security Testing |
+| **`.github/workflows/container-smoke.yml`** | `pull_request` (`main`, `staging` — **same-repo PRs only**, skips fork PRs) | Builds production Docker image and runs ephemeral container health/migration smoke verification (`mongo:8` `rs0`, `migrate.mjs up`, `/healthz`, `/readyz`, `/api/health`, SPA `/`, `/manifest.webmanifest`, `401` guard) | Isolated container smoke verification (non-deploy validation) |
+| **`.github/workflows/scheduled-maintenance.yml`** | `schedule` (weekly UTC), `workflow_dispatch` | Re-runs lockfile sync, security audit drift (`check:security`), migration integrity verification, and optional `PROD_APP_URL` `/healthz` + `/readyz` probe | Weekly drift & advisory detection |
 
 ---
 

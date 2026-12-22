@@ -18,7 +18,7 @@ DORMEX is architected to be **hosting-provider independent** and deployable acro
 > **Retired Variable Note**: Legacy `DATABASE_URL` / PostgreSQL references are retired (`src/domain/envConfig.ts` rejects/warns on `DATABASE_URL`). `MONGODB_URI` is the sole authoritative operational database configuration.
 
 ### Key Portability & Multi-Instance Guarantees
-- **No Ephemeral Disk Persistence in Production**: When `NODE_ENV=production`, startup fails immediately if `MONGODB_URI`, `SESSION_SECRET`, or `APP_URL` are missing or invalid, and `ObjectStorageService` refuses local filesystem storage.
+- **No Ephemeral Disk Persistence in Staging or Production**: When `NODE_ENV=production` or `APP_ENV=staging`, startup fails immediately if `MONGODB_URI`, `SESSION_SECRET`, or `APP_URL` are missing or invalid, and `ObjectStorageService` / `repository.ts` refuse local filesystem storage.
 - **Multi-Instance Shared Sessions**: `dormex_session` cookies are HMAC-SHA256 signed with `SESSION_SECRET` and verified against MongoDB `dormex_sessions` / `dormex_users` so any API replica can serve any authenticated user without sticky sessions.
 - **Distributed Job & Scheduler Coordination**: Background jobs use MongoDB atomic lease locks (`dormex_distributed_locks`, `dormex_background_jobs`) with lease expiration and exponential-backoff retries.
 - **Graceful Shutdown & Readiness Probes**:
@@ -65,6 +65,6 @@ npm run cron:tick:prod   # One-shot lease-locked scheduled maintenance tick
 
 ## 4. Database Backups, Migrations & CI/CD Workflows
 
-- **Authoritative Pipeline**: `.github/workflows/ci.yml` (`CI Gate`), `.github/workflows/security.yml` (`CodeQL` + audit/secrets), `.github/workflows/deploy-preview.yml` (Docker container smoke verification), `.github/workflows/scheduled-maintenance.yml` (Vercel handles `staging` Preview and `main` Production deployments natively via Git integration).
+- **Authoritative Pipeline**: `.github/workflows/ci.yml` (`CI Gate`), `.github/workflows/security.yml` (`CodeQL SAST`), `.github/workflows/container-smoke.yml` (Docker container smoke verification), `.github/workflows/scheduled-maintenance.yml` (Vercel handles `staging` Preview and `main` Production deployments natively via Git integration).
 - **Backup & Restore**: Use **MongoDB Atlas Cloud Backup / PITR** (`mongodump --uri="$MONGODB_URI"` / `mongorestore`) plus application-level verified checkpoints in `/dev/database`.
 - **Rollback Guardrail**: `npm run migrate:rollback` refuses destructive rollbacks unless `--confirm-destructive-rollback` is explicitly supplied.

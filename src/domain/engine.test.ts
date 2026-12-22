@@ -35,6 +35,7 @@ import {
 } from './githubIntegration';
 import {
   AUTHORITATIVE_ENV_REGISTRY,
+  validateEnvironmentIsolation,
   validateStartupConfiguration,
 } from './envConfig';
 import { ObjectStorageService } from './objectStorage';
@@ -3878,6 +3879,60 @@ test('20. Distributed Jobs, Retries, Scheduled Policy Activation, Cron Secret, F
   });
   assert.equal(badViteApi.valid, false);
   assert.ok(badViteApi.errors.some((e) => e.variable === 'VITE_API_BASE_URL'));
+
+  const missingStaging = validateStartupConfiguration({
+    NODE_ENV: 'development',
+    APP_ENV: 'staging',
+  });
+  assert.equal(missingStaging.valid, false);
+  assert.ok(
+    missingStaging.errors.some(
+      (e) => e.variable === 'MONGODB_URI' && e.code === 'MISSING_REQUIRED_STAGING_VAR'
+    )
+  );
+  assert.ok(
+    missingStaging.errors.some(
+      (e) => e.variable === 'SESSION_SECRET' && e.code === 'MISSING_REQUIRED_STAGING_VAR'
+    )
+  );
+  assert.ok(
+    missingStaging.errors.some(
+      (e) => e.variable === 'APP_URL' && e.code === 'MISSING_REQUIRED_STAGING_VAR'
+    )
+  );
+
+  const isolationCollision = validateEnvironmentIsolation(
+    {
+      APP_URL: 'https://api.dormex.example.edu',
+      VITE_API_BASE_URL: 'https://api.dormex.example.edu',
+      MONGODB_URI: 'mongodb+srv://u:p@shared-cluster.example.net/dormex',
+      SESSION_SECRET: 'shared_secret_32_characters_minimum_0001',
+    },
+    {
+      APP_URL: 'https://api.dormex.example.edu',
+      VITE_API_BASE_URL: 'https://api.dormex.example.edu',
+      MONGODB_URI: 'mongodb+srv://u:p@shared-cluster.example.net/dormex',
+      SESSION_SECRET: 'shared_secret_32_characters_minimum_0001',
+    }
+  );
+  assert.equal(isolationCollision.isolated, false);
+  assert.equal(isolationCollision.violations.length, 4);
+
+  const isolationClean = validateEnvironmentIsolation(
+    {
+      APP_URL: 'https://staging-api.dormex.example.edu',
+      VITE_API_BASE_URL: 'https://staging-api.dormex.example.edu',
+      MONGODB_URI: 'mongodb+srv://stg:p@staging-cluster.example.net/dormex_staging',
+      SESSION_SECRET: 'staging_secret_32_characters_minimum_0001',
+    },
+    {
+      APP_URL: 'https://api.dormex.example.edu',
+      VITE_API_BASE_URL: 'https://api.dormex.example.edu',
+      MONGODB_URI: 'mongodb+srv://prd:p@prod-cluster.example.net/dormex',
+      SESSION_SECRET: 'production_secret_32_characters_minimum_0002',
+    }
+  );
+  assert.equal(isolationClean.isolated, true);
 
   // Refuse production local-disk fallback in DurableTransactionalRepository and ObjectStorageService
   const prevNodeEnv = process.env.NODE_ENV;

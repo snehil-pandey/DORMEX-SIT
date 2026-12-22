@@ -22,15 +22,16 @@ Every variable listed below has verified AST runtime consumers in Dormex. Disall
 
 | Exact Name | Purpose | Required / Optional | Runtime Scope | Synthetic Example Placeholder | Environments Used |
 |---|---|---|---|---|---|
-| `VITE_API_BASE_URL` | Public build-time API origin for split-origin SPA deployments (e.g., Vercel SPA calling a separate Render/Railway/Fly API). | Optional | Client (`src/lib/apiClient.ts`, `src/domain/envConfig.ts`) | `https://api.dormex.example.edu` | Split-origin frontend builds |
+| `VITE_API_BASE_URL` | Public build-time API origin for split-origin SPA deployments (e.g., Vercel SPA calling a separate Node API). Required on Vercel Preview (`VERCEL_ENV=preview`) so Preview never falls back to relative/production APIs. | Optional (Required on Vercel Preview) | Client (`src/lib/apiClient.ts`, `src/domain/envConfig.ts`, `vite.config.ts`) | `https://api.dormex.example.edu` | Split-origin frontend builds |
 
 ### B. Non-Sensitive Server Configuration
 
 | Exact Name | Purpose | Required / Optional | Runtime Scope | Synthetic Example Placeholder | Environments Used |
 |---|---|---|---|---|---|
 | `NODE_ENV` | Selects runtime mode (`development` \| `test` \| `production`) for fail-fast production startup checks, TLS cookies, and static serving. | Optional (Recommended in staging/prod) | Server | `production` | Development, Test, Staging, Production |
+| `APP_ENV` | Optional deployment stage discriminator (`development` \| `test` \| `staging` \| `production`). When set to `staging`, enforces fail-fast required vars (`MONGODB_URI`, `SESSION_SECRET`, `APP_URL`) and disables local filesystem fallback even if `NODE_ENV` is unset. | Optional (`staging` on staging backend) | Server (`src/domain/envConfig.ts`, `repository.ts`, `objectStorage.ts`) | `staging` | Staging (optional in Production) |
 | `PORT` | TCP listen port for the Express + WebSocket HTTP server. Defaults to `3000`. | Optional | Server | `3000` | All environments |
-| `APP_URL` | Canonical public URL of the DORMEX server; populates trusted `Origin` allowlists and host metadata. | **Required in production**; Optional in dev/test | Server | `https://dormex.example.edu` | Staging, Production |
+| `APP_URL` | Canonical public URL of the DORMEX server; populates trusted `Origin` allowlists and host metadata. | **Required in production & `APP_ENV=staging`**; Optional in dev/test | Server | `https://dormex.example.edu` | Staging, Production |
 | `FRONTEND_URL` | Secondary trusted CORS/Origin exclusively for split-origin SPA hosting. | Optional | Server | `https://app.dormex.example.edu` | Split-origin deployments |
 | `OBJECT_STORAGE_ENDPOINT` | S3-compatible endpoint URL (AWS S3, Cloudflare R2, MinIO, etc.) for external file uploads. Falls back to MongoDB GridFS (`dormex_files`) when unset. | Conditional (`OBJECT_STORAGE_*` group) | Server | `https://s3.example.com` | Staging / Production with S3 |
 | `OBJECT_STORAGE_BUCKET` | Target bucket name in S3-compatible object storage. | Conditional (`OBJECT_STORAGE_*` group) | Server | `dormex-uploads-example` | Staging / Production with S3 |
@@ -57,29 +58,37 @@ Every variable listed below has verified AST runtime consumers in Dormex. Disall
 
 ---
 
-## 3. Startup Fail-Fast & Integrity Enforcement (`src/domain/envConfig.ts` + CI)
+## 3. Startup Fail-Fast & Integrity Enforcement (`src/domain/envConfig.ts` + `vite.config.ts` + CI)
 
-1. **Production Fail-Fast**: `createDormexServer()`, `src/worker.ts`, `src/cron.ts`, and `src/migrate.ts` execute `assertValidStartupConfiguration()`, failing immediately in `NODE_ENV=production` if `MONGODB_URI`, `SESSION_SECRET`, or `APP_URL` is missing, malformed, or uses placeholder text.
-2. **All-or-Nothing Conditional Groups**: Partial configuration of `OBJECT_STORAGE_*`, `GITHUB_APP_*` (excluding GitHub Actions runner ambient `GITHUB_REPOSITORY` in non-production), or `DEVELOPER_ADMIN_*` fails startup deterministically.
-3. **Production Bundle Secret Check**: Vite builds (`dist/`) are scanned post-build by `npm run check:integrity:bundle` to prove zero server secret identifiers (`MONGODB_URI`, `SESSION_SECRET`, `GITHUB_PRIVATE_KEY`, etc.) appear in client assets.
-4. **Developer Credential Rotation Policy**: Any credential accidentally hardcoded into code must be moved to a protected secret store via `npm run remediate:config -- --apply`, rotated immediately at the upstream provider, and scrubbed from Git history (`git filter-repo`).
+1. **Production & Staging Fail-Fast**: `createDormexServer()`, `src/worker.ts`, `src/cron.ts`, and `src/migrate.ts` execute `assertValidStartupConfiguration()`, failing immediately in `NODE_ENV=production` **or** `APP_ENV=staging` if `MONGODB_URI`, `SESSION_SECRET`, or `APP_URL` is missing, malformed, or uses placeholder text, and refusing local filesystem persistence (`repository.ts` & `objectStorage.ts`).
+2. **Vercel Preview API Origin Guard (`vite.config.ts`)**: During Vercel Preview builds (`VERCEL=1 && VERCEL_ENV=preview`), Vite build fails cleanly unless `VITE_API_BASE_URL` is set to a valid `http(s)://` origin—guaranteeing `staging` Preview builds never ship with missing or fallback production API URLs. (`VERCEL_ENV=production`, local dev, and CI builds remain untouched.)
+3. **Environment Isolation Helper (`validateEnvironmentIsolation`)**: Verifies that Staging and Production configurations never share `APP_URL`, `FRONTEND_URL`, `VITE_API_BASE_URL`, `MONGODB_URI`, `SESSION_SECRET`, `GITHUB_WEBHOOK_SECRET`, or `CRON_SECRET`.
+4. **All-or-Nothing Conditional Groups**: Partial configuration of `OBJECT_STORAGE_*`, `GITHUB_APP_*` (excluding GitHub Actions runner ambient `GITHUB_REPOSITORY` in non-production), or `DEVELOPER_ADMIN_*` fails startup deterministically.
+5. **Production Bundle Secret Check**: Vite builds (`dist/`) are scanned post-build by `npm run check:integrity:bundle` to prove zero server secret identifiers (`MONGODB_URI`, `SESSION_SECRET`, `GITHUB_PRIVATE_KEY`, etc.) appear in client assets.
+6. **Developer Credential Rotation Policy**: Any credential accidentally hardcoded into code must be moved to a protected secret store via `npm run remediate:config -- --apply`, rotated immediately at the upstream provider, and scrubbed from Git history (`git filter-repo`).
 
 ---
 
 ## 4. Platform Placement Matrix (GitHub Actions vs. Vercel vs. Backend Host)
 
-DORMEX deploys the static Vite SPA (`dist/`) via **Vercel's native Git integration** (`vercel.json`: `staging` -> Preview, `main` -> Production) and runs the persistent Node.js backend (`server.ts`, `worker.ts`, `cron.ts`) on a Node/container host (`render.yaml`, `fly.toml`, `railway.json`, `Dockerfile`) backed by **MongoDB Atlas**.
+DORMEX deploys the static Vite SPA (`dist/`) via **Vercel's native Git integration** (`vercel.json`: `staging` -> Preview `VERCEL_ENV=preview`, `main` -> Production `https://dormex-sit-five.vercel.app/`) and runs the persistent Node.js backend (`server.ts`, `worker.ts`, `cron.ts`) on a separately hosted Node/container service backed by **MongoDB Atlas**.
+
+> **Backend Hosting Transparency**: This repository ships deployment manifests for multiple providers (`render.yaml`, `fly.toml`, `railway.json`, `Dockerfile`) because the backend is hosting-provider independent. The exact live production backend provider and URL are configured externally in the Vercel/backend host dashboards and cannot be identified solely from committed repository files.
 
 - **Vercel (Native Git Integration — Static SPA Build Only)**:
-  - Requires **only** `VITE_API_BASE_URL` (Public Frontend Config — not a secret):
-    - **Production (`main`)**: canonical HTTPS origin of the production backend API (e.g. `https://api.dormex.example.edu`).
-    - **Preview (`staging`)**: HTTPS origin of the staging/testing backend API (or blank if testing same-origin).
+  - Requires **only** `VITE_API_BASE_URL` (Public Frontend Config — not a secret), scoped cleanly per Vercel environment:
+    - **Production (`main`, `VERCEL_ENV=production`)**: canonical HTTPS origin of the production backend API.
+    - **Preview (`staging`, `VERCEL_ENV=preview`)**: HTTPS origin of the **staging** backend API (enforced required by `vite.config.ts`). Must never point to production.
     - **Development (`vercel dev`)**: blank/unset for local Vite dev server proxy.
   - **Never** add `MONGODB_URI`, `SESSION_SECRET`, `CRON_SECRET`, `GITHUB_PRIVATE_KEY`, `GITHUB_WEBHOOK_SECRET`, `OBJECT_STORAGE_*`, or `DEVELOPER_ADMIN_*` to Vercel, and **never** add `VERCEL_TOKEN` / `VERCEL_ORG_ID` / `VERCEL_PROJECT_ID` to GitHub Actions.
+- **Separately Hosted Node.js Backend (`staging` vs. `production` services)**:
+  - Each environment runs its own isolated backend service, `APP_URL`, `FRONTEND_URL` (matching the corresponding Vercel origin), `MONGODB_URI` (isolated staging Atlas DB/cluster vs. production Atlas DB/cluster), and distinct `SESSION_SECRET` / webhook / cron secrets.
+  - Set `APP_ENV=staging` on the staging backend and `NODE_ENV=production` on both staging and production backends.
 - **GitHub Actions (CI Validation Only — Zero Deployment Secrets Required)**:
-  - `ci.yml` (`mongo-integration` & `production-build`) and `deploy-preview.yml` provision ephemeral local **`mongo:8` (`rs0`)** Docker containers inside the runner with zero Atlas credentials (`MONGODB_URI` / `STAGING_MONGODB_URI` / `PROD_MONGODB_URI` are **not** stored in GitHub Actions).
+  - `ci.yml` (`mongo-integration` & `production-build`) and `container-smoke.yml` provision ephemeral local **`mongo:8` (`rs0`)** Docker containers inside the runner with zero Atlas credentials (`MONGODB_URI` / `STAGING_MONGODB_URI` / `PROD_MONGODB_URI` are **not** stored in GitHub Actions).
   - Automatic built-in token: `GITHUB_TOKEN` (scoped via `permissions: {}` top-level and `contents: read` / `security-events: write` per job).
   - Optional Repository Variable (non-secret): `PROD_APP_URL` only if enabling live `/healthz` + `/readyz` readiness probes in `.github/workflows/scheduled-maintenance.yml`.
 - **CI Runner / Test / Platform Ambient Variables** (never set manually in production):
-  - `MONGODB_TEST_URI` (set inline in `ci.yml` to `mongodb://127.0.0.1:27017/...`), `SMOKE_MONGODB_URI`, `SMOKE_PORT`, `ALLOW_MONGODB_URI_TEST_FALLBACK`, `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH`, `GITHUB_ACTIONS`, `NODE_TEST_CONTEXT`, `K_SERVICE`.
+  - `MONGODB_TEST_URI` (set inline in `ci.yml` to `mongodb://127.0.0.1:27017/...`), `SMOKE_MONGODB_URI`, `SMOKE_PORT`, `ALLOW_MONGODB_URI_TEST_FALLBACK`, `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH`, `VERCEL`, `VERCEL_ENV`, `GITHUB_ACTIONS`, `NODE_TEST_CONTEXT`, `K_SERVICE`.
+
 

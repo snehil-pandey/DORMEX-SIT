@@ -39,22 +39,18 @@ Enforced automatically by `scripts/ci/scan-secrets-and-audit.ts`:
 
 ## 3. GitHub Branch Protection & Environment Checklist (Manual Owner Setup)
 
-> **Scope Note**: Workspace verification does not include GitHub Repository Admin API access. Repository owners must configure the following settings directly in GitHub **Settings -> Branches / Rulesets / Environments / Code security**. See **`/docs/BRANCH_PROTECTION.md`** for the complete Repository Ruleset specification and `gh api` setup command.
+> **Scope Note**: Workspace verification does not include GitHub Repository Admin API access or live Vercel/backend dashboard credentials. Repository owners must apply the settings below directly in GitHub **Settings -> Rules -> Rulesets / Actions / Code security**. See **`/docs/BRANCH_PROTECTION.md`** for full ruleset configurations and `gh api` commands for both `staging` and `main`, and **`/docs/RELEASE_PROCESS.md`** for the Manual Staging QA Checklist.
 
-### Branch Protection Rules (`main` and `staging`)
-- [ ] **Require a pull request before merging** (`main`: min 1 approval; dismiss stale reviews on new commits).
-- [ ] **Require conversation resolution before merging**.
-- [ ] **Require linear history** (squash/rebase merge preferred; prevent force pushes and branch deletions).
-- [ ] **Require status checks to pass before merging** + **Require branches to be up to date before merging**:
-  - Required check 1: **`CI Gate`** (from `.github/workflows/ci.yml`)
-  - Required check 2: **`CodeQL SAST (javascript-typescript)`** (from `.github/workflows/security.yml`)
-- [ ] **Do not allow bypassing the above settings** (enforce on admins).
+### Dual Branch Rulesets (`staging` and `main`)
+- [ ] **`staging` Ruleset**: Require PR (`>= 0` approvals), conversation resolution, linear history, block force pushes & deletions, require **`CI Gate`** + **`CodeQL SAST (javascript-typescript)`** (up-to-date branch required).
+- [ ] **`main` Ruleset**: Require PR (`>= 1` approval, or solo PR policy in `docs/BRANCH_PROTECTION.md`), dismiss stale reviews on push, conversation resolution, linear history (or consistent merge strategy), block force pushes & deletions, require **`CI Gate`** + **`CodeQL SAST (javascript-typescript)`**.
+- [ ] Disable **Allow auto-merge** under Repository Settings so `staging -> main` promotions remain strictly manual.
 
-### Deployment & GitHub Security Settings
-- [ ] Vercel native Git integration deploys `staging` (Preview) and `main` (Production) automatically via `vercel.json` (zero GitHub Actions deploy secrets or redundant deploy workflows).
-- [ ] Optional: set non-secret repository variable `PROD_APP_URL` if enabling weekly `/healthz` + `/readyz` checks in `.github/workflows/scheduled-maintenance.yml`.
-- [ ] Enable **Dependabot alerts** and **Dependabot security updates** (`.github/dependabot.yml` already configured).
-- [ ] Enable **Secret scanning** + **Push protection** in repository security settings.
+### Environment Isolation & GitHub Security Settings
+- [ ] **Vercel**: Set `VITE_API_BASE_URL` cleanly per environment (`Preview` for `staging` backend; `Production` for `main` backend). Preview builds fail fast in `vite.config.ts` if `VITE_API_BASE_URL` is missing/invalid.
+- [ ] **Backend Hosts**: Set `APP_ENV=staging` + staging `MONGODB_URI`/`SESSION_SECRET`/`APP_URL`/`FRONTEND_URL` on staging backend, separate from production backend. Run `validateEnvironmentIsolation(stagingEnv, prodEnv)` during release audits.
+- [ ] Optional: set non-secret repository variable `PROD_APP_URL` if enabling weekly `/healthz` + `/readyz` checks in `.github/workflows/scheduled-maintenance.yml` (`container-smoke.yml` & `ci.yml` require zero Atlas secrets).
+- [ ] Enable **Dependabot alerts**, **Dependabot security updates** (`.github/dependabot.yml`), **Secret scanning**, and **Push protection**.
 
 ---
 

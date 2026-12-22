@@ -379,12 +379,14 @@ export class ObjectStorageService {
     const digest = sha256Hex(buffer);
     const createdAt = new Date().toISOString();
     const provider = this.getActiveProviderType();
-    const isProd = (process.env.NODE_ENV || 'development').trim().toLowerCase() === 'production';
+    const isDeployed =
+      (process.env.NODE_ENV || 'development').trim().toLowerCase() === 'production' ||
+      (process.env.APP_ENV || '').trim().toLowerCase() === 'staging';
 
-    if (provider === 'local_dev' && isProd) {
+    if (provider === 'local_dev' && isDeployed) {
       throw new DomainRuleError(
         'EPHEMERAL_STORAGE_FORBIDDEN_IN_PROD',
-        'Local instance filesystem storage is disabled in production. Configure OBJECT_STORAGE_* or MongoDB Atlas.',
+        'Local instance filesystem storage is disabled in production and staging environments. Configure OBJECT_STORAGE_* or MongoDB Atlas.',
         503
       );
     }

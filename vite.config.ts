@@ -5,7 +5,24 @@ import path from 'path';
 import {defineConfig} from 'vite';
 import {VitePWA} from 'vite-plugin-pwa';
 
-export default defineConfig(() => {
+export default defineConfig(({ command }) => {
+  if (command === 'build' && process.env.VERCEL === '1' && process.env.VERCEL_ENV === 'preview') {
+    const previewApiBase = (process.env.VITE_API_BASE_URL || '').trim();
+    let validPreviewUrl = false;
+    if (previewApiBase) {
+      try {
+        const parsed = new URL(previewApiBase);
+        validPreviewUrl = parsed.protocol === 'http:' || parsed.protocol === 'https:';
+      } catch {
+        validPreviewUrl = false;
+      }
+    }
+    if (!validPreviewUrl) {
+      throw new Error(
+        'DORMEX Preview build halted: VITE_API_BASE_URL must be configured to a valid http(s):// staging backend origin in Vercel Preview environment variables (never omit or reuse production API).'
+      );
+    }
+  }
   return {
     plugins: [
       react(),

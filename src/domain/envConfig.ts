@@ -68,6 +68,18 @@ export const AUTHORITATIVE_ENV_REGISTRY: readonly EnvVarDefinition[] = [
     requiredEnvironments: 'Recommended in staging/production (NODE_ENV=production)',
   },
   {
+    name: 'APP_ENV',
+    scope: 'SERVER_CONFIG',
+    purpose:
+      'Optional deployment stage identifier (development, test, staging, or production) distinguishing an isolated staging server from production while enforcing production-grade fail-fast guarantees on staging.',
+    requirement: 'OPTIONAL',
+    consumers: ['src/domain/envConfig.ts', 'src/domain/repository.ts', 'src/domain/objectStorage.ts'],
+    isSecret: false,
+    expectedFormat: 'development | test | staging | production',
+    missingBehavior: 'Defaults to active NODE_ENV without altering existing production deployments.',
+    requiredEnvironments: 'Recommended on staging backend (APP_ENV=staging)',
+  },
+  {
     name: 'PORT',
     scope: 'SERVER_CONFIG',
     purpose: 'TCP listen port for the portable HTTP/WebSocket backend server (injected automatically by Render, Railway, Fly.io, Cloud Run, and Docker).',
@@ -359,18 +371,6 @@ function isValidHttpUrl(raw: string): boolean {
   }
 }
 
-function isValidPostgresUrl(raw: string): boolean {
-  try {
-    const parsed = new URL(raw);
-    return (
-      (parsed.protocol === 'postgres:' || parsed.protocol === 'postgresql:') &&
-      Boolean(parsed.hostname)
-    );
-  } catch {
-    return false;
-  }
-}
-
 function isValidMongoUri(raw: string): boolean {
   const trimmed = raw.trim();
   if (!trimmed.startsWith('mongodb://') && !trimmed.startsWith('mongodb+srv://')) {
@@ -418,7 +418,22 @@ export function validateStartupConfiguration(
     });
   }
 
+  const rawAppEnv = (env.APP_ENV || '').trim().toLowerCase();
+  if (rawAppEnv && !['development', 'test', 'staging', 'production'].includes(rawAppEnv)) {
+    errors.push({
+      variable: 'APP_ENV',
+      severity: 'ERROR',
+      code: 'INVALID_APP_ENV',
+      message: 'APP_ENV must be one of "development", "test", "staging", or "production".',
+    });
+  }
+
   const isProd = environment === 'production';
+  const isStaging = rawAppEnv === 'staging';
+  const requiresDeployedSecrets = isProd || isStaging;
+  const missingReqCode = isProd ? 'MISSING_REQUIRED_PRODUCTION_VAR' : 'MISSING_REQUIRED_STAGING_VAR';
+  const missingScopeLabel = isProd ? 'production' : 'staging';
+
   const configuredVariables = AUTHORITATIVE_ENV_REGISTRY
     .map((def) => def.name)
     .filter((name) => Boolean((env[name] || '').trim()));
@@ -440,12 +455,12 @@ export function validateStartupConfiguration(
   // 1. MONGODB_URI (Sole authoritative operational database)
   const mongoUri = (env.MONGODB_URI || '').trim();
   const mongoConfigured = Boolean(mongoUri);
-  if (isProd && !mongoUri) {
+  if (requiresDeployedSecrets && !mongoUri) {
     errors.push({
       variable: 'MONGODB_URI',
       severity: 'ERROR',
-      code: 'MISSING_REQUIRED_PRODUCTION_VAR',
-      message: 'MONGODB_URI is required in production for authoritative MongoDB Atlas persistence.',
+      code: missingReqCode,
+      message: `MONGODB_URI is required in ${missingScopeLabel} for authoritative MongoDB Atlas persistence.`,
     });
   } else if (mongoUri) {
     if (isPlaceholderSecretValue(mongoUri) || mongoUri.includes('<db_password>') || mongoUri.includes('<password>')) {
@@ -477,13 +492,13 @@ export function validateStartupConfiguration(
 
   // 2. SESSION_SECRET
   const sessionSecret = (env.SESSION_SECRET || '').trim();
-  if (isProd && !sessionSecret) {
+  if (requiresDeployedSecrets && !sessionSecret) {
     errors.push({
       variable: 'SESSION_SECRET',
       severity: 'ERROR',
-      code: 'MISSING_REQUIRED_PRODUCTION_VAR',
+      code: missingReqCode,
       message:
-        'SESSION_SECRET (minimum 32 characters) is required in production for signed HttpOnly sessions and CSRF tokens.',
+        `SESSION_SECRET (minimum 32 characters) is required in ${missingScopeLabel} for signed HttpOnly sessions and CSRF tokens.`,
     });
   } else if (sessionSecret) {
     if (isPlaceholderSecretValue(sessionSecret)) {
@@ -505,12 +520,12 @@ export function validateStartupConfiguration(
 
   // 3. APP_URL, optional FRONTEND_URL & public VITE_API_BASE_URL
   const appUrl = (env.APP_URL || '').trim();
-  if (isProd && !appUrl) {
+  if (requiresDeployedSecrets && !appUrl) {
     errors.push({
       variable: 'APP_URL',
       severity: 'ERROR',
-      code: 'MISSING_REQUIRED_PRODUCTION_VAR',
-      message: 'APP_URL is required in production to establish the canonical trusted origin.',
+      code: missingReqCode,
+      message: `APP_URL is required in ${missingScopeLabel} to establish the canonical trusted origin.`,
     });
   } else if (appUrl && !isValidHttpUrl(appUrl)) {
     errors.push({
@@ -860,4 +875,54 @@ export function assertValidStartupConfiguration(
     );
   }
   return result;
+}
+
+/**
+ * Verifies strict separation between Staging and Production configurations without logging secret values.
+ */
+export function validateEnvironmentIsolation(
+  stagingEnv: Record<string, string | undefined>,
+  productionEnv: Record<string, string | undefined>
+): { isolated: boolean; violations: StartupConfigValidationIssue[] } {
+  const violations: StartupConfigValidationIssue[] = [];
+  const normalizeUrl = (val: string | undefined): string => {
+    const trimmed = (val || '').trim();
+    if (!trimmed) return '';
+    try {
+      return new URL(trimmed).origin.toLowerCase();
+    } catch {
+      return trimmed.replace(/\/+$/, '').toLowerCase();
+    }
+  };
+
+  for (const urlVar of ['APP_URL', 'FRONTEND_URL', 'VITE_API_BASE_URL'] as const) {
+    const stg = normalizeUrl(stagingEnv[urlVar]);
+    const prd = normalizeUrl(productionEnv[urlVar]);
+    if (stg && prd && stg === prd) {
+      violations.push({
+        variable: urlVar,
+        severity: 'ERROR',
+        code: 'STAGING_PRODUCTION_ORIGIN_COLLISION',
+        message: `Staging ${urlVar} must not point to the same origin as Production.`,
+      });
+    }
+  }
+
+  for (const secretVar of ['MONGODB_URI', 'SESSION_SECRET', 'GITHUB_WEBHOOK_SECRET', 'CRON_SECRET'] as const) {
+    const stg = (stagingEnv[secretVar] || '').trim();
+    const prd = (productionEnv[secretVar] || '').trim();
+    if (stg && prd && stg === prd) {
+      violations.push({
+        variable: secretVar,
+        severity: 'ERROR',
+        code: 'STAGING_PRODUCTION_SECRET_REUSE',
+        message: `Staging ${secretVar} must be strictly separate from Production.`,
+      });
+    }
+  }
+
+  return {
+    isolated: violations.length === 0,
+    violations,
+  };
 }
