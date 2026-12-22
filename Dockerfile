@@ -2,7 +2,7 @@
 # Portable multi-stage production image for DORMEX
 # Supports API server (default), continuous background worker, cron tick, and controlled migrations.
 
-FROM node:22-alpine AS builder
+FROM node:26-alpine AS builder
 WORKDIR /app
 
 # Install full dependencies (dev + prod) for deterministic Vite + esbuild compilation
@@ -18,7 +18,7 @@ RUN npm run build
 # Prune devDependencies so production runtime layer stays minimal and excludes Vite dev server
 RUN npm prune --omit=dev --no-audit --no-fund
 
-FROM node:22-alpine AS runtime
+FROM node:26-alpine AS runtime
 WORKDIR /app
 
 ENV NODE_ENV=production
