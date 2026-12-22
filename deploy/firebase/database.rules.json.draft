@@ -1,0 +1,41 @@
+{
+  "rules": {
+    ".read": false,
+    ".write": false,
+    "livePools": {
+      "$tenantId": {
+        "$poolId": {
+          ".read": "auth != null && auth.token.tenantId == $tenantId",
+          ".write": false
+        }
+      }
+    },
+    "liveSeats": {
+      "$tenantId": {
+        "$buildingId": {
+          ".read": "auth != null && auth.token.tenantId == $tenantId",
+          ".write": false
+        }
+      }
+    },
+    "presence": {
+      "$tenantId": {
+        "$scope": {
+          "$uid": {
+            ".read": "auth != null && auth.token.tenantId == $tenantId && auth.token.accountCategory == 'OFFICE_PERSONNEL'",
+            ".write": "auth != null && auth.uid == $uid && auth.token.tenantId == $tenantId && auth.token.accountCategory == 'OFFICE_PERSONNEL'",
+            ".validate": "newData.hasChildren(['displayName', 'updatedAt']) && newData.child('displayName').isString() && newData.child('displayName').val().length <= 120 && newData.child('updatedAt').val() == now"
+          }
+        }
+      }
+    },
+    "userSignals": {
+      "$tenantId": {
+        "$uid": {
+          ".read": "auth != null && auth.uid == $uid && auth.token.tenantId == $tenantId",
+          ".write": false
+        }
+      }
+    }
+  }
+}

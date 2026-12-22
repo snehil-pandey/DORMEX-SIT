@@ -1,0 +1,209 @@
+rules_version = '2';
+
+// DRAFT REFERENCE ONLY — NOT DEPLOYED AND NOT ACTIVE.
+// Designed for DORMEX Firestore tenant-isolated security model.
+// Requires Firebase Auth custom claims minted exclusively by a TRUSTED SERVER (Admin SDK).
+// Never deploy with open test-mode rules (`allow read, write: if true`).
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ------------------------------------------------------------------
+    // Core Auth & Claim Helpers (Trust Boundary: Server-Issued Claims)
+    // ------------------------------------------------------------------
+    function isSignedIn() {
+      return request.auth != null && request.auth.uid != null;
+    }
+
+    function accountCategory() {
+      return isSignedIn() ? request.auth.token.accountCategory : null;
+    }
+
+    function claimTenantId() {
+      return isSignedIn() ? request.auth.token.tenantId : null;
+    }
+
+    function canonicalRole() {
+      return isSignedIn() ? request.auth.token.canonicalRole : null;
+    }
+
+    function claimStudentId() {
+      return isSignedIn() ? request.auth.token.studentId : null;
+    }
+
+    function isPlatformStaff() {
+      return isSignedIn()
+        && accountCategory() == 'PLATFORM_STAFF'
+        && claimTenantId() == '__PLATFORM__';
+    }
+
+    function isInTenant(tenantId) {
+      return isSignedIn() && claimTenantId() == tenantId;
+    }
+
+    function isOfficeStaffInTenant(tenantId) {
+      return isInTenant(tenantId)
+        && accountCategory() == 'OFFICE_PERSONNEL'
+        && canonicalRole() in ['CHIEF_WARDEN', 'WARDEN', 'DEPUTY_WARDEN', 'HOSTEL_OFFICE'];
+    }
+
+    function isChiefWardenInTenant(tenantId) {
+      return isInTenant(tenantId)
+        && accountCategory() == 'OFFICE_PERSONNEL'
+        && canonicalRole() == 'CHIEF_WARDEN';
+    }
+
+    function isOrdinaryStudentSelf(tenantId, studentId) {
+      return isInTenant(tenantId)
+        && accountCategory() == 'ORDINARY_USER'
+        && canonicalRole() == 'STUDENT'
+        && claimStudentId() == studentId;
+    }
+
+    function hasPermission(perm) {
+      return isSignedIn()
+        && request.auth.token.permissions is list
+        && perm in request.auth.token.permissions;
+    }
+
+    function keepsImmutableTenantAndId(tenantId) {
+      return request.resource.data.tenantId == tenantId
+        && (!('tenantId' in resource.data) || request.resource.data.tenantId == resource.data.tenantId)
+        && (!('id' in resource.data) || request.resource.data.id == resource.data.id);
+    }
+
+    // ------------------------------------------------------------------
+    // Default Deny Everything
+    // ------------------------------------------------------------------
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ------------------------------------------------------------------
+    // Platform Operations Plane (PLATFORM_STAFF only)
+    // ------------------------------------------------------------------
+    match /platform/{doc=**} {
+      allow read: if isPlatformStaff();
+      // Mutating platform config, operators, approvals, and snapshots requires server Admin SDK
+      allow write: if false;
+    }
+
+    // ------------------------------------------------------------------
+    // Tenant Metadata (Read by tenant members; writes server-only)
+    // ------------------------------------------------------------------
+    match /tenants/{tenantId} {
+      allow get: if isInTenant(tenantId) || isPlatformStaff();
+      allow list: if isPlatformStaff();
+      allow write: if false;
+
+      // Students: self-read or authorized office personnel; never allow client to forge eligibility/priority/seat
+      match /students/{studentId} {
+        allow get: if isOrdinaryStudentSelf(tenantId, studentId) || isOfficeStaffInTenant(tenantId);
+        allow list: if isOfficeStaffInTenant(tenantId);
+        allow create: if false;
+        allow delete: if false;
+        allow update: if isOrdinaryStudentSelf(tenantId, studentId)
+          && keepsImmutableTenantAndId(tenantId)
+          && request.resource.data.diff(resource.data).affectedKeys()
+            .hasOnly(['wishlistRoomNumbers', 'invitedRoommateStudentId', 'preferredPool'])
+          && request.resource.data.isEligibleForAllocation == resource.data.isEligibleForAllocation
+          && request.resource.data.assignedPriorityRank == resource.data.assignedPriorityRank
+          && request.resource.data.quotaCategory == resource.data.quotaCategory
+          && request.resource.data.allocatedSeatId == resource.data.allocatedSeatId
+          && request.resource.data.documentsVerified == resource.data.documentsVerified
+          && request.resource.data.applicationStatus == resource.data.applicationStatus;
+      }
+
+      // Infrastructure catalog: readable inside tenant, mutations require server validation/revisions
+      match /buildings/{id} {
+        allow read: if isInTenant(tenantId);
+        allow write: if false;
+      }
+      match /floors/{id} {
+        allow read: if isInTenant(tenantId);
+        allow write: if false;
+      }
+      match /rooms/{id} {
+        allow read: if isInTenant(tenantId);
+        allow write: if false;
+      }
+      match /seats/{id} {
+        allow read: if isInTenant(tenantId);
+        // CRITICAL: Seat claims, occupancy counters, and 20/15/5 quota increments MUST execute in a trusted server transaction.
+        allow write: if false;
+      }
+
+      // Allocation cycles, pools, waiting room, decisions, and penalty cases:
+      // Read-scoped to tenant (or self); ALL mutations blocked from direct browser writes
+      // to prevent forged turn expiry, bypassed priority windows, duplicate seats, or tampered penalties.
+      match /allocationCycles/{id} {
+        allow read: if isInTenant(tenantId);
+        allow write: if false;
+      }
+      match /allocationPools/{id} {
+        allow read: if isInTenant(tenantId);
+        allow write: if false;
+      }
+      match /waitingRoom/{entryId} {
+        allow get: if isOfficeStaffInTenant(tenantId)
+          || isOrdinaryStudentSelf(tenantId, resource.data.studentId);
+        allow list: if isOfficeStaffInTenant(tenantId);
+        allow write: if false;
+      }
+      match /allocationDecisions/{id} {
+        allow read: if isOfficeStaffInTenant(tenantId);
+        allow write: if false;
+      }
+      match /penaltyCases/{id} {
+        allow get: if isOfficeStaffInTenant(tenantId)
+          || isOrdinaryStudentSelf(tenantId, resource.data.studentId);
+        allow list: if isOfficeStaffInTenant(tenantId);
+        allow write: if false;
+      }
+
+      // Complaints & Room Change Requests: students may submit bounded requests for themselves only
+      match /complaints/{id} {
+        allow get: if isOfficeStaffInTenant(tenantId)
+          || isOrdinaryStudentSelf(tenantId, resource.data.studentId);
+        allow list: if isOfficeStaffInTenant(tenantId);
+        allow create: if isOrdinaryStudentSelf(tenantId, request.resource.data.studentId)
+          && request.resource.data.tenantId == tenantId
+          && request.resource.data.status == 'OPEN'
+          && request.resource.data.description is string
+          && request.resource.data.description.size() > 0
+          && request.resource.data.description.size() <= 2000;
+        allow update, delete: if false;
+      }
+
+      // Immutable Hash-Chained Audit Ledger (append-only by server Admin SDK)
+      match /auditEvents/{seq} {
+        allow read: if isChiefWardenInTenant(tenantId)
+          || (isPlatformStaff() && hasPermission('platform.audit.read'));
+        allow write: if false;
+      }
+      match /auditMeta/{doc} {
+        allow read: if isChiefWardenInTenant(tenantId) || isPlatformStaff();
+        allow write: if false;
+      }
+
+      // Roles, Users, Delegations, Policies, Revisions & 5 Relationship Graphs:
+      // Zero direct client writes (prevents privilege escalation & cross-graph corruption).
+      match /users/{uid} {
+        allow get: if isInTenant(tenantId) && (request.auth.uid == uid || isOfficeStaffInTenant(tenantId));
+        allow list: if isOfficeStaffInTenant(tenantId);
+        allow write: if false;
+      }
+      match /roles/{id} {
+        allow read: if isOfficeStaffInTenant(tenantId) || isPlatformStaff();
+        allow write: if false;
+      }
+      match /notifications/{id} {
+        allow read: if isOfficeStaffInTenant(tenantId)
+          || isOrdinaryStudentSelf(tenantId, resource.data.recipientStudentId);
+        allow update: if isOrdinaryStudentSelf(tenantId, resource.data.recipientStudentId)
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['read']);
+        allow create, delete: if false;
+      }
+    }
+  }
+}

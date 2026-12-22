@@ -115,6 +115,7 @@ nav:
   - Deployment:
       - Documentation & App Hosting: DEPLOYMENT.md
       - Cloud Run Production Plan: deployment/CLOUD_RUN_PRODUCTION_PLAN.md
+      - Firebase Spark Migration Plan: deployment/FIREBASE_SPARK_MIGRATION_PLAN.md
       - Deployment Architecture Audit: deployment/DEPLOYMENT_ARCHITECTURE.md
       - Environment Variables Matrix: deployment/ENVIRONMENT_VARIABLES.md
       - Platform Configuration Guide: deployment/PLATFORM_CONFIGURATION_GUIDE.md

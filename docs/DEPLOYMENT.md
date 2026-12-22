@@ -35,6 +35,7 @@ Because this workspace has no GitHub admin credentials, enable GitHub Pages once
 
 For full backend/frontend/worker deployment instructions, provider blueprints, and operational runbooks, see:
 - [Google Cloud Run Production Deployment Plan (Target Architecture)](deployment/CLOUD_RUN_PRODUCTION_PLAN.md)
+- [Firebase Spark Plan Migration Audit, Feasibility & Plan](deployment/FIREBASE_SPARK_MIGRATION_PLAN.md)
 - [Deployment Architecture Audit](deployment/DEPLOYMENT_ARCHITECTURE.md)
 - [Environment Variables & Placement Matrix](deployment/ENVIRONMENT_VARIABLES.md)
 - [Platform Configuration Guide (Vercel, Render, Atlas, GitHub, AI Studio)](deployment/PLATFORM_CONFIGURATION_GUIDE.md)
