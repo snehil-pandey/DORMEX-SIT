@@ -45,7 +45,7 @@
     "ci:verify": "npm run check:ci-config && npm run check:integrity && npm run test:integrity && npm run lint && npm run lint:static && npm run format:check && npm run check:migrations && npm run check:security && npm run test:core && npm run build && npm run check:integrity:bundle && npm run smoke:prod && npm run test:e2e"
   },
   "dependencies": {
-    "@google/genai": "^2.4.0",
+    "@google/genai": "^3.12.0",
     "@tailwindcss/vite": "^4.3.3",
     "@types/pg": "^8.23.1",
     "@types/ws": "^8.18.2",
