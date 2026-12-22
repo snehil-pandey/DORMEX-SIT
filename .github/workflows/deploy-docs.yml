@@ -28,12 +28,18 @@ on:
       - 'README.md'
       - '.github/workflows/deploy-docs.yml'
   workflow_dispatch:
+    inputs:
+      publish:
+        description: 'Publish built documentation to GitHub Pages after validation succeeds'
+        required: false
+        type: boolean
+        default: true
 
 permissions: {}
 
 concurrency:
-  group: github-pages-docs
-  cancel-in-progress: false
+  group: docs-${{ github.event_name == 'pull_request' && github.ref || 'pages-deploy' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   build:
@@ -42,7 +48,6 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: read
-      pages: read
     steps:
       - name: Checkout repository
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
@@ -81,19 +86,29 @@ jobs:
           </html>
           EOF
 
-      - name: Configure GitHub Pages metadata
-        if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'workflow_dispatch'
-        uses: actions/configure-pages@983d7736d9b0ae728b81ab479565c72886d7745b # v5.0.0
+      - name: Record build summary
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          GIT_REF: ${{ github.ref }}
+          DEPLOY_ELIGIBLE: ${{ (github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'workflow_dispatch' && inputs.publish != false) }}
+        run: |
+          {
+            echo "### DORMEX Documentation Build"
+            printf -- '- Event: `%s`\n' "$EVENT_NAME"
+            printf -- '- Ref: `%s`\n' "$GIT_REF"
+            echo '- Output directory: `site-pages/docs/`'
+            printf -- '- Pages deploy eligible: `%s`\n' "$DEPLOY_ELIGIBLE"
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload GitHub Pages documentation artifact
-        if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'workflow_dispatch'
+        if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'workflow_dispatch' && inputs.publish != false)
         uses: actions/upload-pages-artifact@56afc609e74202658d3ffba0e8f6dda462b719fa # v3.0.1
         with:
           path: site-pages
 
   deploy:
     name: Deploy Documentation to GitHub Pages
-    if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'workflow_dispatch'
+    if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'workflow_dispatch' && inputs.publish != false)
     needs: build
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -104,6 +119,26 @@ jobs:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
+      - name: Verify GitHub Pages configuration
+        uses: actions/configure-pages@983d7736d9b0ae728b81ab479565c72886d7745b # v5.0.0
+
       - name: Deploy artifact to GitHub Pages
         id: deployment
         uses: actions/deploy-pages@d6db90164ac5ed86f2b6aed7e0febac5b3c0c03e # v4.0.5
+
+      - name: Verify GitHub Pages deployment output
+        env:
+          PAGE_URL: ${{ steps.deployment.outputs.page_url }}
+        run: |
+          if [ -z "$PAGE_URL" ]; then
+            echo "::error::GitHub Pages deployment did not return a page_url."
+            exit 1
+          fi
+          DOCS_URL="${PAGE_URL%/}/docs/"
+          {
+            echo "### GitHub Pages Deployment Verified"
+            printf -- '- Root redirect URL: %s\n' "$PAGE_URL"
+            printf -- '- Documentation URL: %s\n' "$DOCS_URL"
+            echo "- Application / Vercel impact: **None (documentation-only)**"
+          } >> "$GITHUB_STEP_SUMMARY"
+          echo "Published documentation to ${DOCS_URL}"

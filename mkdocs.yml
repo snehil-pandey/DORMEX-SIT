@@ -73,7 +73,7 @@ nav:
       - Overview: index.md
       - Project Report: DORMEX_PROJECT_REPORT.md
       - Implementation Status: IMPLEMENTATION_STATUS.md
-      - Docs Guide: README.md
+      - Docs Guide: DOCS_GUIDE.md
   - UI Showcase:
       - Complete UI Showcase (75 Screenshots): UI_SHOWCASE.md
       - Design System: DESIGN_SYSTEM.md
@@ -114,6 +114,11 @@ nav:
       - Release Process: RELEASE_PROCESS.md
   - Deployment:
       - Documentation & App Hosting: DEPLOYMENT.md
+      - Deployment Architecture Audit: deployment/DEPLOYMENT_ARCHITECTURE.md
+      - Environment Variables Matrix: deployment/ENVIRONMENT_VARIABLES.md
+      - Platform Configuration Guide: deployment/PLATFORM_CONFIGURATION_GUIDE.md
+      - Production Troubleshooting: deployment/PRODUCTION_TROUBLESHOOTING.md
+      - Deployment Checklist: deployment/DEPLOYMENT_CHECKLIST.md
       - Hosting & Operations Runbook: deployment/HOSTING_AND_DEPLOYMENT.md
   - Audits & Planning:
       - Requirements Register: REQUIREMENTS_REGISTER.md

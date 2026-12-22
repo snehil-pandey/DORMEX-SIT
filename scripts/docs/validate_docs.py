@@ -61,6 +61,7 @@ def validate_mkdocs_nav() -> tuple[list[str], int]:
 
     lines = MKDOCS_YML.read_text(encoding="utf-8").splitlines()
     in_nav = False
+    seen_targets: dict[str, int] = {}
     for lineno, line in enumerate(lines, start=1):
         if line.strip() == "nav:":
             in_nav = True
@@ -76,6 +77,25 @@ def validate_mkdocs_nav() -> tuple[list[str], int]:
             target = DOCS_DIR / rel
             if not target.is_file():
                 errors.append(f"mkdocs.yml:{lineno}: nav target missing: docs/{rel}")
+            norm_rel = rel.replace("\\", "/")
+            if norm_rel in seen_targets:
+                errors.append(
+                    f"mkdocs.yml:{lineno}: duplicate nav target docs/{rel} "
+                    f"(already listed at line {seen_targets[norm_rel]})"
+                )
+            else:
+                seen_targets[norm_rel] = lineno
+
+    # Detect sibling index.md + README.md collisions (MkDocs maps both to index.html and excludes README.md)
+    for dirpath, _dirnames, filenames in os.walk(DOCS_DIR):
+        lower_map = {name.lower(): name for name in filenames}
+        if "index.md" in lower_map and "readme.md" in lower_map:
+            rel_dir = Path(dirpath).relative_to(ROOT).as_posix()
+            errors.append(
+                f"{rel_dir}: conflicting '{lower_map['index.md']}' and '{lower_map['readme.md']}' "
+                "(MkDocs excludes README.md under strict mode)"
+            )
+
     return (errors, nav_count)
 
 

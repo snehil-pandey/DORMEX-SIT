@@ -34,6 +34,11 @@ Because this workspace has no GitHub admin credentials, enable GitHub Pages once
 ## 3. Application Deployment Details
 
 For full backend/frontend/worker deployment instructions, provider blueprints, and operational runbooks, see:
+- [Deployment Architecture Audit](deployment/DEPLOYMENT_ARCHITECTURE.md)
+- [Environment Variables & Placement Matrix](deployment/ENVIRONMENT_VARIABLES.md)
+- [Platform Configuration Guide (Vercel, Render, Atlas, GitHub, AI Studio)](deployment/PLATFORM_CONFIGURATION_GUIDE.md)
+- [Production Failure Diagnosis & Troubleshooting](deployment/PRODUCTION_TROUBLESHOOTING.md)
+- [Ordered Deployment Configuration Checklist](deployment/DEPLOYMENT_CHECKLIST.md)
 - [Hosting & Deployment Runbook](deployment/HOSTING_AND_DEPLOYMENT.md)
 - [CI/CD Engineering Architecture](CI_CD_ARCHITECTURE.md)
 - [GitHub Branch Protection & Rulesets](BRANCH_PROTECTION.md)
