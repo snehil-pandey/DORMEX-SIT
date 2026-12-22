@@ -66,7 +66,7 @@
   - Developer-assisted safe remediation via `npm run remediate:config [-- --apply]`, classifying unambiguous vs manual-review items without writing secrets or mutating cloud provider secret stores automatically.
 - **Parallel Verification**: Static analysis, Configuration & API Integrity Gate, unit/auth/control-plane/database-admin/SIT tests, isolated MongoDB 8 replica-set integration tests, migration validation, security audit, and production build execute cleanly in parallel.
 - **Compiled E2E Verification**: Playwright E2E boots against isolated runtime (`os.tmpdir()`) and asserts UI flows, HTTP codes, role boundaries, zero React runtime exceptions, zero 5xx network errors, and uploads screenshots/traces on failure.
-- **Single Branch Protection Target (`CI Gate`)**: GitHub branch protection checks **only** require `CI Gate` + `CodeQL / Analyze (javascript-typescript)` while strictly enforcing all 9 upstream jobs.
+- **Single Branch Protection Target (`CI Gate`)**: GitHub branch protection checks **only** require `CI Gate` + `CodeQL SAST (javascript-typescript)` while strictly enforcing all 9 upstream jobs. See `/docs/BRANCH_PROTECTION.md` for full Repository Ruleset setup.
 
 ---
 

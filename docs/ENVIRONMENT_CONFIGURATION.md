@@ -63,3 +63,21 @@ Every variable listed below has verified AST runtime consumers in Dormex. Disall
 2. **All-or-Nothing Conditional Groups**: Partial configuration of `OBJECT_STORAGE_*`, `GITHUB_APP_*` (excluding GitHub Actions runner ambient `GITHUB_REPOSITORY` in non-production), or `DEVELOPER_ADMIN_*` fails startup deterministically.
 3. **Production Bundle Secret Check**: Vite builds (`dist/`) are scanned post-build by `npm run check:integrity:bundle` to prove zero server secret identifiers (`MONGODB_URI`, `SESSION_SECRET`, `GITHUB_PRIVATE_KEY`, etc.) appear in client assets.
 4. **Developer Credential Rotation Policy**: Any credential accidentally hardcoded into code must be moved to a protected secret store via `npm run remediate:config -- --apply`, rotated immediately at the upstream provider, and scrubbed from Git history (`git filter-repo`).
+
+---
+
+## 4. Platform Placement Matrix (GitHub Actions vs. Vercel vs. Backend Host)
+
+DORMEX deploys the static Vite SPA (`dist/`) to **Vercel** (`vercel.json`) and the persistent Node.js backend (`server.ts`, `worker.ts`, `cron.ts`) to a Node/container host (`render.yaml`, `fly.toml`, `railway.json`, `Dockerfile`) backed by **MongoDB Atlas**.
+
+- **Vercel (Frontend SPA — Static Build Only)**:
+  - Requires **only** `VITE_API_BASE_URL` (Production -> production API origin; Preview -> staging/preview API origin; Development -> blank for local same-origin proxy).
+  - **Never** add `MONGODB_URI`, `SESSION_SECRET`, `CRON_SECRET`, `GITHUB_PRIVATE_KEY`, `GITHUB_WEBHOOK_SECRET`, `OBJECT_STORAGE_*`, or `DEVELOPER_ADMIN_*` to Vercel, and **never** add `VERCEL_TOKEN` / `VERCEL_ORG_ID` / `VERCEL_PROJECT_ID` to GitHub Actions when Vercel's native Git integration is enabled.
+- **GitHub Actions Secrets & Variables**:
+  - Automatic built-in token: `GITHUB_TOKEN` (scoped per workflow job via `permissions:`).
+  - `staging` Environment Secrets/Vars: `STAGING_MONGODB_URI` (Secret), `STAGING_DEPLOY_WEBHOOK_URL` (Secret), `STAGING_APP_URL` (Variable).
+  - `production` Environment Secrets/Vars: `PROD_MONGODB_URI` (Secret), `PROD_DEPLOY_WEBHOOK_URL` (Secret), `PROD_APP_URL` (Variable).
+  - Repository-level CI Secrets (do **not** add `MONGODB_URI` or `SESSION_SECRET` to PR CI): optional `MONGODB_TEST_URI` only if testing against an external dedicated test cluster (by default CI spawns ephemeral local `mongo:8` `rs0`).
+- **CI Runner / Test / Platform Ambient Variables** (never set manually in production):
+  - `SMOKE_MONGODB_URI`, `SMOKE_PORT`, `ALLOW_MONGODB_URI_TEST_FALLBACK`, `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH`, `GITHUB_ACTIONS`, `NODE_TEST_CONTEXT`, `K_SERVICE`.
+

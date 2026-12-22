@@ -39,7 +39,7 @@ Enforced automatically by `scripts/ci/scan-secrets-and-audit.ts`:
 
 ## 3. GitHub Branch Protection & Environment Checklist (Manual Owner Setup)
 
-> **Scope Note**: Workspace verification does not include GitHub Repository Admin API access. Repository owners must configure the following settings directly in GitHub **Settings -> Branches / Environments / Code security**:
+> **Scope Note**: Workspace verification does not include GitHub Repository Admin API access. Repository owners must configure the following settings directly in GitHub **Settings -> Branches / Rulesets / Environments / Code security**. See **`/docs/BRANCH_PROTECTION.md`** for the complete Repository Ruleset specification and `gh api` setup command.
 
 ### Branch Protection Rules (`main` and `staging`)
 - [ ] **Require a pull request before merging** (`main`: min 1 approval; dismiss stale reviews on new commits).
