@@ -129,13 +129,13 @@ export const InstitutionLifecyclePanel: React.FC<InstitutionLifecyclePanelProps>
     try {
       const [rdRes, auRes, prRes] = await Promise.all([
         fetch(`/api/v1/developer/control-plane/institutions/${encodeURIComponent(tid)}/readiness`, {
-          credentials: 'same-origin',
+          credentials: 'include',
         }).then((r) => r.json()),
         fetch(`/api/v1/developer/control-plane/institutions/${encodeURIComponent(tid)}/audit?limit=40`, {
-          credentials: 'same-origin',
+          credentials: 'include',
         }).then((r) => r.json()),
         fetch(`/api/v1/developer/control-plane/provisioning-runs?tenantId=${encodeURIComponent(tid)}`, {
-          credentials: 'same-origin',
+          credentials: 'include',
         }).then((r) => r.json()),
       ]);
       if (rdRes.ok) setReadiness(rdRes.readiness);
@@ -174,7 +174,7 @@ export const InstitutionLifecyclePanel: React.FC<InstitutionLifecyclePanelProps>
         'Content-Type': 'application/json',
         'X-CSRF-Token': csrfToken,
       },
-      credentials: 'same-origin',
+      credentials: 'include',
       body: JSON.stringify(body),
     });
     const data = await res.json();

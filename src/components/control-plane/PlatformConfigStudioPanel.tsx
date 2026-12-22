@@ -98,9 +98,9 @@ export const PlatformConfigStudioPanel: React.FC<PlatformConfigStudioPanelProps>
           ? '?includeArchived=true'
           : `?roleNamespace=${encodeURIComponent(roleNamespaceFilter)}&includeArchived=true`;
       const [studioRes, regRes, rolesRes] = await Promise.all([
-        fetch(`/api/v1/developer/control-plane/studio${qs}`, { credentials: 'same-origin' }),
-        fetch('/api/v1/developer/control-plane/permission-registry', { credentials: 'same-origin' }),
-        fetch(`/api/v1/developer/control-plane/roles${roleQs}`, { credentials: 'same-origin' }),
+        fetch(`/api/v1/developer/control-plane/studio${qs}`, { credentials: 'include' }),
+        fetch('/api/v1/developer/control-plane/permission-registry', { credentials: 'include' }),
+        fetch(`/api/v1/developer/control-plane/roles${roleQs}`, { credentials: 'include' }),
       ]);
       const data = await studioRes.json();
       if (studioRes.ok && data.ok) {
@@ -132,7 +132,7 @@ export const PlatformConfigStudioPanel: React.FC<PlatformConfigStudioPanelProps>
         'Content-Type': 'application/json',
         'X-CSRF-Token': csrfToken,
       },
-      credentials: 'same-origin',
+      credentials: 'include',
       body: JSON.stringify(body),
     });
     const data = await res.json();
@@ -149,7 +149,7 @@ export const PlatformConfigStudioPanel: React.FC<PlatformConfigStudioPanelProps>
         'Content-Type': 'application/json',
         'X-CSRF-Token': csrfToken,
       },
-      credentials: 'same-origin',
+      credentials: 'include',
       body: JSON.stringify(body),
     });
     const data = await res.json();

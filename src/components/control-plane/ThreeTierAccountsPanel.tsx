@@ -87,13 +87,13 @@ export const ThreeTierAccountsPanel: React.FC<ThreeTierAccountsPanelProps> = ({
           `/api/v1/developer/control-plane/roles?roleNamespace=INSTITUTIONAL_ROLE&tenantId=${encodeURIComponent(
             selectedTenantId
           )}`,
-          { credentials: 'same-origin' }
+          { credentials: 'include' }
         ),
         fetch(
           `/api/v1/developer/control-plane/roles?roleNamespace=USER_CATEGORY&tenantId=${encodeURIComponent(
             selectedTenantId
           )}`,
-          { credentials: 'same-origin' }
+          { credentials: 'include' }
         ),
       ]);
       const instRolesData = await instRolesRes.json();
@@ -105,11 +105,11 @@ export const ThreeTierAccountsPanel: React.FC<ThreeTierAccountsPanelProps> = ({
         const [perRes, hierRes] = await Promise.all([
           fetch(
             `/api/v1/developer/control-plane/institutions/${encodeURIComponent(selectedTenantId)}/office-personnel`,
-            { credentials: 'same-origin' }
+            { credentials: 'include' }
           ),
           fetch(
             `/api/v1/developer/control-plane/institutions/${encodeURIComponent(selectedTenantId)}/hierarchy`,
-            { credentials: 'same-origin' }
+            { credentials: 'include' }
           ),
         ]);
         const perData = await perRes.json();
@@ -119,7 +119,7 @@ export const ThreeTierAccountsPanel: React.FC<ThreeTierAccountsPanelProps> = ({
       } else {
         const usrRes = await fetch(
           `/api/v1/developer/control-plane/institutions/${encodeURIComponent(selectedTenantId)}/users`,
-          { credentials: 'same-origin' }
+          { credentials: 'include' }
         );
         const usrData = await usrRes.json();
         if (usrRes.ok && usrData.ok) {
@@ -152,7 +152,7 @@ export const ThreeTierAccountsPanel: React.FC<ThreeTierAccountsPanelProps> = ({
         'Content-Type': 'application/json',
         'X-CSRF-Token': csrfToken,
       },
-      credentials: 'same-origin',
+      credentials: 'include',
       body: JSON.stringify(body),
     });
     const data = await res.json();

@@ -88,10 +88,10 @@ export const OrganizationHierarchyPanel: React.FC<OrganizationHierarchyPanelProp
     try {
       const [hRes, sRes] = await Promise.all([
         fetch(`/api/v1/developer/control-plane/institutions/${encodeURIComponent(tid)}/hierarchy`, {
-          credentials: 'same-origin',
+          credentials: 'include',
         }).then((r) => r.json()),
         fetch(`/api/v1/developer/control-plane/studio?tenantId=${encodeURIComponent(tid)}`, {
-          credentials: 'same-origin',
+          credentials: 'include',
         }).then((r) => r.json()),
       ]);
       if (hRes.ok) {
@@ -134,7 +134,7 @@ export const OrganizationHierarchyPanel: React.FC<OrganizationHierarchyPanelProp
         'Content-Type': 'application/json',
         'X-CSRF-Token': csrfToken,
       },
-      credentials: 'same-origin',
+      credentials: 'include',
       body: JSON.stringify(body),
     });
     const data = await res.json();

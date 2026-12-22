@@ -116,6 +116,30 @@ export const AUTHORITATIVE_ENV_REGISTRY: readonly EnvVarDefinition[] = [
     requiredEnvironments: 'Split-origin deployments only',
   },
   {
+    name: 'ADDITIONAL_ALLOWED_ORIGINS',
+    scope: 'SERVER_CONFIG',
+    purpose:
+      'Optional comma-separated list of additional exact http:// or https:// frontend origins (never wildcards) approved for CORS, mutating CSRF Origin checks, and WebSocket upgrades (e.g. approved Vercel preview aliases).',
+    requirement: 'OPTIONAL',
+    consumers: ['src/domain/envConfig.ts', 'server.ts'],
+    isSecret: false,
+    expectedFormat: 'Comma-separated exact http(s):// origins (no wildcards or trailing slashes)',
+    missingBehavior: 'Only APP_URL, FRONTEND_URL, and active request Host are trusted.',
+    requiredEnvironments: 'Optional (explicitly approved split-origin preview domains)',
+  },
+  {
+    name: 'AUTO_MIGRATE_ON_STARTUP',
+    scope: 'SERVER_CONFIG',
+    purpose:
+      'Controls whether the HTTP server automatically runs pending MongoDB migrations during startup. Set to "false" on Cloud Run HTTP services when migrations are executed separately via the migrate Cloud Run Job (`node dist-server/migrate.mjs up`).',
+    requirement: 'OPTIONAL',
+    consumers: ['src/domain/envConfig.ts', 'src/domain/repository.ts'],
+    isSecret: false,
+    expectedFormat: 'true | false',
+    missingBehavior: 'Defaults to true for local dev and backward compatibility with automated smoke tests.',
+    requiredEnvironments: 'Recommended "false" on Cloud Run production HTTP services',
+  },
+  {
     name: 'VITE_API_BASE_URL',
     scope: 'PUBLIC_FRONTEND',
     purpose:
@@ -477,6 +501,24 @@ export function validateStartupConfiguration(
         code: 'INVALID_MONGODB_URI',
         message: 'MONGODB_URI must be a valid mongodb:// or mongodb+srv:// connection URI.',
       });
+    } else if (requiresDeployedSecrets) {
+      try {
+        const parsedMongo = new URL(
+          mongoUri.replace(/^mongodb\+srv:\/\//, 'https://').replace(/^mongodb:\/\//, 'http://')
+        );
+        const dbSegment = parsedMongo.pathname.replace(/^\/+/, '').split('/')[0] || '';
+        if (!dbSegment) {
+          warnings.push({
+            variable: 'MONGODB_URI',
+            severity: 'WARNING',
+            code: 'MONGODB_URI_MISSING_DB_NAME',
+            message:
+              'MONGODB_URI does not specify an explicit database name path (/<db_name>). MongoDB defaults to "test" when omitted.',
+          });
+        }
+      } catch {
+        // Already covered by isValidMongoUri
+      }
     }
   }
 
@@ -553,6 +595,45 @@ export function validateStartupConfiguration(
       severity: 'ERROR',
       code: 'INVALID_URL',
       message: 'VITE_API_BASE_URL must be a valid http:// or https:// URL.',
+    });
+  }
+
+  const additionalAllowedOrigins = (env.ADDITIONAL_ALLOWED_ORIGINS || '').trim();
+  if (additionalAllowedOrigins) {
+    const entries = additionalAllowedOrigins
+      .split(',')
+      .map((item) => item.trim())
+      .filter(Boolean);
+    for (const entry of entries) {
+      if (entry.includes('*')) {
+        errors.push({
+          variable: 'ADDITIONAL_ALLOWED_ORIGINS',
+          severity: 'ERROR',
+          code: 'WILDCARD_ORIGIN_FORBIDDEN',
+          message:
+            'ADDITIONAL_ALLOWED_ORIGINS must contain exact http(s):// origins only; wildcards (*) are forbidden.',
+        });
+        break;
+      }
+      if (!isValidHttpUrl(entry)) {
+        errors.push({
+          variable: 'ADDITIONAL_ALLOWED_ORIGINS',
+          severity: 'ERROR',
+          code: 'INVALID_URL',
+          message: `ADDITIONAL_ALLOWED_ORIGINS entry "${entry}" must be a valid http:// or https:// origin URL.`,
+        });
+        break;
+      }
+    }
+  }
+
+  const autoMigrateFlag = (env.AUTO_MIGRATE_ON_STARTUP || '').trim().toLowerCase();
+  if (autoMigrateFlag && autoMigrateFlag !== 'true' && autoMigrateFlag !== 'false') {
+    errors.push({
+      variable: 'AUTO_MIGRATE_ON_STARTUP',
+      severity: 'ERROR',
+      code: 'INVALID_BOOLEAN_FLAG',
+      message: 'AUTO_MIGRATE_ON_STARTUP must be "true" or "false" when set.',
     });
   }
 

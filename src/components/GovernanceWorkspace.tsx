@@ -140,12 +140,12 @@ export const GovernanceWorkspace: React.FC<GovernanceWorkspaceProps> = ({
   const loadGovernanceData = useCallback(async () => {
     try {
       const [asgnRes, shareRes, polRes, delRes, supRes] = await Promise.all([
-        fetch(`/api/v1/institutions/${encodeURIComponent(tenant.tenantId)}/assignments`, { credentials: 'same-origin' }),
-        fetch(`/api/v1/institutions/${encodeURIComponent(tenant.tenantId)}/sharing-agreements`, { credentials: 'same-origin' }),
-        fetch(`/api/v1/institutions/${encodeURIComponent(tenant.tenantId)}/policies`, { credentials: 'same-origin' }),
-        fetch(`/api/v1/institutions/${encodeURIComponent(tenant.tenantId)}/delegations`, { credentials: 'same-origin' }),
+        fetch(`/api/v1/institutions/${encodeURIComponent(tenant.tenantId)}/assignments`, { credentials: 'include' }),
+        fetch(`/api/v1/institutions/${encodeURIComponent(tenant.tenantId)}/sharing-agreements`, { credentials: 'include' }),
+        fetch(`/api/v1/institutions/${encodeURIComponent(tenant.tenantId)}/policies`, { credentials: 'include' }),
+        fetch(`/api/v1/institutions/${encodeURIComponent(tenant.tenantId)}/delegations`, { credentials: 'include' }),
         currentUser.canonicalRole === 'CHIEF_WARDEN'
-          ? fetch(`/api/v1/institutions/${encodeURIComponent(tenant.tenantId)}/support-access`, { credentials: 'same-origin' })
+          ? fetch(`/api/v1/institutions/${encodeURIComponent(tenant.tenantId)}/support-access`, { credentials: 'include' })
           : Promise.resolve(null),
       ]);
       if (asgnRes.ok) {
@@ -177,7 +177,7 @@ export const GovernanceWorkspace: React.FC<GovernanceWorkspaceProps> = ({
         `/api/v1/institutions/${encodeURIComponent(tenant.tenantId)}/policies/resolve`,
         {
           method: 'POST',
-          credentials: 'same-origin',
+          credentials: 'include',
           headers: headers(),
           body: JSON.stringify({ chain }),
         }
@@ -201,11 +201,11 @@ export const GovernanceWorkspace: React.FC<GovernanceWorkspaceProps> = ({
       const [govRes, impRes] = await Promise.all([
         fetch(
           `/api/v1/institutions/${encodeURIComponent(tenant.tenantId)}/resources/BUILDING/${encodeURIComponent(selectedBuildingId)}/governance`,
-          { credentials: 'same-origin' }
+          { credentials: 'include' }
         ),
         fetch(
           `/api/v1/institutions/${encodeURIComponent(tenant.tenantId)}/resources/BUILDING/${encodeURIComponent(selectedBuildingId)}/impact`,
-          { credentials: 'same-origin' }
+          { credentials: 'include' }
         ),
       ]);
       if (govRes.ok) {
@@ -236,7 +236,7 @@ export const GovernanceWorkspace: React.FC<GovernanceWorkspaceProps> = ({
       `/api/v1/institutions/${encodeURIComponent(tenant.tenantId)}/resources/BUILDING/${encodeURIComponent(selectedBuildingId)}/governance`,
       {
         method: 'PUT',
-        credentials: 'same-origin',
+        credentials: 'include',
         headers: headers(),
         body: JSON.stringify({
           expectedVersion: currentGovVersion,
@@ -274,7 +274,7 @@ export const GovernanceWorkspace: React.FC<GovernanceWorkspaceProps> = ({
     setBanner(null);
     const res = await fetch(`/api/v1/institutions/${encodeURIComponent(tenant.tenantId)}/assignments`, {
       method: 'POST',
-      credentials: 'same-origin',
+      credentials: 'include',
       headers: headers(),
       body: JSON.stringify({
         resourceType: 'BUILDING',
@@ -300,7 +300,7 @@ export const GovernanceWorkspace: React.FC<GovernanceWorkspaceProps> = ({
       `/api/v1/institutions/${encodeURIComponent(tenant.tenantId)}/assignments/${encodeURIComponent(assignmentId)}/revoke`,
       {
         method: 'POST',
-        credentials: 'same-origin',
+        credentials: 'include',
         headers: headers(),
         body: JSON.stringify({ reason: 'Revoked from Institutional Governance Workspace.' }),
       }
@@ -320,7 +320,7 @@ export const GovernanceWorkspace: React.FC<GovernanceWorkspaceProps> = ({
     const targetId = policyScope === 'BUILDING' && selectedBuildingId ? selectedBuildingId : tenant.tenantId;
     const res = await fetch(`/api/v1/institutions/${encodeURIComponent(tenant.tenantId)}/policies`, {
       method: 'PUT',
-      credentials: 'same-origin',
+      credentials: 'include',
       headers: headers(),
       body: JSON.stringify({
         scopeLevel: policyScope,
@@ -346,7 +346,7 @@ export const GovernanceWorkspace: React.FC<GovernanceWorkspaceProps> = ({
     const effectiveEnd = new Date(Date.now() + Math.max(1, delegateHours) * 3600_000).toISOString();
     const res = await fetch(`/api/v1/institutions/${encodeURIComponent(tenant.tenantId)}/delegations`, {
       method: 'POST',
-      credentials: 'same-origin',
+      credentials: 'include',
       headers: headers(),
       body: JSON.stringify({
         delegateUserId,
@@ -373,7 +373,7 @@ export const GovernanceWorkspace: React.FC<GovernanceWorkspaceProps> = ({
       `/api/v1/institutions/${encodeURIComponent(tenant.tenantId)}/delegations/${encodeURIComponent(delegationId)}/revoke`,
       {
         method: 'POST',
-        credentials: 'same-origin',
+        credentials: 'include',
         headers: headers(),
         body: JSON.stringify({ reason: 'Revoked by administrator.' }),
       }
@@ -392,7 +392,7 @@ export const GovernanceWorkspace: React.FC<GovernanceWorkspaceProps> = ({
       `/api/v1/institutions/${encodeURIComponent(tenant.tenantId)}/handover/accept`,
       {
         method: 'POST',
-        credentials: 'same-origin',
+        credentials: 'include',
         headers: headers(),
         body: JSON.stringify({ notes: handoverNotes }),
       }
@@ -418,7 +418,7 @@ export const GovernanceWorkspace: React.FC<GovernanceWorkspaceProps> = ({
       `/api/v1/institutions/${encodeURIComponent(tenant.tenantId)}/support-access/${encodeURIComponent(grantId)}/decide`,
       {
         method: 'POST',
-        credentials: 'same-origin',
+        credentials: 'include',
         headers: headers(),
         body: JSON.stringify({ decision, durationMinutes: 60 }),
       }
@@ -440,7 +440,7 @@ export const GovernanceWorkspace: React.FC<GovernanceWorkspaceProps> = ({
       `/api/v1/institutions/${encodeURIComponent(tenant.tenantId)}/notifications/operational`,
       {
         method: 'POST',
-        credentials: 'same-origin',
+        credentials: 'include',
         headers: headers(),
         body: JSON.stringify({
           recipientRole: 'ALL',

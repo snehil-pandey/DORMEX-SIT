@@ -73,8 +73,8 @@ export const ApprovalCenterPanel: React.FC<ApprovalCenterPanelProps> = ({
     setLoading(true);
     try {
       const [apRes, opRes] = await Promise.all([
-        fetch('/api/v1/developer/control-plane/approvals', { credentials: 'same-origin' }).then((r) => r.json()),
-        fetch('/api/v1/developer/control-plane/operators', { credentials: 'same-origin' }).then((r) => r.json()),
+        fetch('/api/v1/developer/control-plane/approvals', { credentials: 'include' }).then((r) => r.json()),
+        fetch('/api/v1/developer/control-plane/operators', { credentials: 'include' }).then((r) => r.json()),
       ]);
       if (apRes.ok) {
         setApprovals(apRes.approvals || []);
@@ -103,7 +103,7 @@ export const ApprovalCenterPanel: React.FC<ApprovalCenterPanelProps> = ({
         'Content-Type': 'application/json',
         'X-CSRF-Token': csrfToken,
       },
-      credentials: 'same-origin',
+      credentials: 'include',
       body: JSON.stringify(body),
     });
     const data = await res.json();

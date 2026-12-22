@@ -197,7 +197,7 @@ export const DeveloperControlPlane: React.FC<DeveloperControlPlaneProps> = ({
     setVerifyingChain(true);
     try {
       const res = await fetch('/api/v1/developer/control-plane/audit/verify-chain', {
-        credentials: 'same-origin',
+        credentials: 'include',
       });
       const data = await res.json();
       if (!res.ok || !data.ok) {
@@ -240,13 +240,13 @@ export const DeveloperControlPlane: React.FC<DeveloperControlPlaneProps> = ({
     setLoadingData(true);
     try {
       const [ovRes, hlRes, arRes, inRes, prRes, modRes, auRes] = await Promise.all([
-        fetch('/api/v1/developer/overview', { credentials: 'same-origin' }).then((r) => r.json()),
-        fetch('/api/v1/developer/health', { credentials: 'same-origin' }).then((r) => r.json()),
-        fetch('/api/v1/developer/institution-requests', { credentials: 'same-origin' }).then((r) => r.json()),
-        fetch('/api/v1/developer/institutions', { credentials: 'same-origin' }).then((r) => r.json()),
-        fetch('/api/v1/developer/requests', { credentials: 'same-origin' }).then((r) => r.json()),
-        fetch('/api/v1/developer/modules', { credentials: 'same-origin' }).then((r) => r.json()),
-        fetch('/api/v1/developer/audit?limit=80', { credentials: 'same-origin' }).then((r) => r.json()),
+        fetch('/api/v1/developer/overview', { credentials: 'include' }).then((r) => r.json()),
+        fetch('/api/v1/developer/health', { credentials: 'include' }).then((r) => r.json()),
+        fetch('/api/v1/developer/institution-requests', { credentials: 'include' }).then((r) => r.json()),
+        fetch('/api/v1/developer/institutions', { credentials: 'include' }).then((r) => r.json()),
+        fetch('/api/v1/developer/requests', { credentials: 'include' }).then((r) => r.json()),
+        fetch('/api/v1/developer/modules', { credentials: 'include' }).then((r) => r.json()),
+        fetch('/api/v1/developer/audit?limit=80', { credentials: 'include' }).then((r) => r.json()),
       ]);
       if (ovRes.ok) setOverview(ovRes.overview);
       if (hlRes.ok) setHealth(hlRes.health);
@@ -282,7 +282,7 @@ export const DeveloperControlPlane: React.FC<DeveloperControlPlaneProps> = ({
       const res = await fetch('/api/v1/developer/auth/claim-owner', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        credentials: 'same-origin',
+        credentials: 'include',
         body: JSON.stringify({ name: claimName, email: claimEmail, password: claimPassword }),
       });
       const data = await res.json();
@@ -306,7 +306,7 @@ export const DeveloperControlPlane: React.FC<DeveloperControlPlaneProps> = ({
       const res = await fetch('/api/v1/developer/auth/login', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        credentials: 'same-origin',
+        credentials: 'include',
         body: JSON.stringify({ email: loginEmail, password: loginPassword }),
       });
       const data = await res.json();
@@ -330,7 +330,7 @@ export const DeveloperControlPlane: React.FC<DeveloperControlPlaneProps> = ({
       const res = await fetch('/api/v1/developer/auth/accept-invite', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        credentials: 'same-origin',
+        credentials: 'include',
         body: JSON.stringify({
           email: inviteEmail,
           invitationToken: inviteToken,
@@ -359,7 +359,7 @@ export const DeveloperControlPlane: React.FC<DeveloperControlPlaneProps> = ({
         'Content-Type': 'application/json',
         'X-CSRF-Token': currentAuth.csrfToken,
       },
-      credentials: 'same-origin',
+      credentials: 'include',
       body: JSON.stringify({ status }),
     });
     const data = await res.json();
@@ -394,7 +394,7 @@ export const DeveloperControlPlane: React.FC<DeveloperControlPlaneProps> = ({
         'Content-Type': 'application/json',
         'X-CSRF-Token': currentAuth.csrfToken,
       },
-      credentials: 'same-origin',
+      credentials: 'include',
       body: JSON.stringify({
         sourceRequestId: provSourceReqId || undefined,
         institutionName: provInstName,
@@ -436,7 +436,7 @@ export const DeveloperControlPlane: React.FC<DeveloperControlPlaneProps> = ({
           'Content-Type': 'application/json',
           'X-CSRF-Token': currentAuth.csrfToken,
         },
-        credentials: 'same-origin',
+        credentials: 'include',
         body: JSON.stringify({
           reason: action === 'suspend' ? 'Suspended via /devographics portal.' : 'Reactivated via /devographics portal.',
         }),
@@ -474,7 +474,7 @@ export const DeveloperControlPlane: React.FC<DeveloperControlPlaneProps> = ({
         'Content-Type': 'application/json',
         'X-CSRF-Token': currentAuth.csrfToken,
       },
-      credentials: 'same-origin',
+      credentials: 'include',
       body: JSON.stringify(body),
     });
     const data = await res.json();
@@ -501,7 +501,7 @@ export const DeveloperControlPlane: React.FC<DeveloperControlPlaneProps> = ({
         'Content-Type': 'application/json',
         'X-CSRF-Token': currentAuth.csrfToken,
       },
-      credentials: 'same-origin',
+      credentials: 'include',
       body: JSON.stringify({
         lifecycleState: triageState,
         internalNote: triageNote || undefined,
@@ -529,7 +529,7 @@ export const DeveloperControlPlane: React.FC<DeveloperControlPlaneProps> = ({
         'Content-Type': 'application/json',
         'X-CSRF-Token': currentAuth.csrfToken,
       },
-      credentials: 'same-origin',
+      credentials: 'include',
     });
     const data = await res.json();
     if (res.ok && data.ok) {
@@ -544,7 +544,7 @@ export const DeveloperControlPlane: React.FC<DeveloperControlPlaneProps> = ({
   };
 
   const handleExportPortableJson = async () => {
-    const res = await fetch('/api/developer/export-json', { credentials: 'same-origin' });
+    const res = await fetch('/api/developer/export-json', { credentials: 'include' });
     const data = await res.json();
     if (res.ok) {
       const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });

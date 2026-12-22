@@ -131,7 +131,9 @@ export class DurableTransactionalRepository implements PlatformRepository {
       };
     }
 
-    const diag = await this.mongoAdapter.connectAndMigrate();
+    const autoMigrateDisabled =
+      (process.env.AUTO_MIGRATE_ON_STARTUP || '').trim().toLowerCase() === 'false';
+    const diag = await this.mongoAdapter.connectAndMigrate({ runMigrations: !autoMigrateDisabled });
     this.state.storageCapabilities = buildRuntimeStorageCapabilities({
       mongoConnected: diag.connected,
       mongoDbName: diag.databaseNameRedacted,
@@ -149,16 +151,19 @@ export class DurableTransactionalRepository implements PlatformRepository {
     }
 
     if (diag.connected) {
-      this.appliedMigrations = MONGO_MIGRATIONS.map((mm) => ({
+      const appliedByVersion = new Map(diag.appliedMigrations.map((a) => [a.version, a]));
+      this.appliedMigrations = (
+        autoMigrateDisabled
+          ? MONGO_MIGRATIONS.filter((mm) => appliedByVersion.has(mm.version))
+          : MONGO_MIGRATIONS
+      ).map((mm) => ({
         version: mm.version,
         description: mm.description,
         provider: 'mongodb' as const,
         upSqlOrScript: `MongoDB migration ${mm.version}`,
         downSqlOrScript: `MongoDB rollback ${mm.version}`,
         reversible: !mm.destructiveDown,
-        appliedAt:
-          diag.appliedMigrations.find((a) => a.version === mm.version)?.appliedAt ||
-          new Date().toISOString(),
+        appliedAt: appliedByVersion.get(mm.version)?.appliedAt || new Date().toISOString(),
       }));
 
       const existingMongoSnapshot = await this.mongoAdapter.loadNormalizedSnapshot();

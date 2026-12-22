@@ -135,8 +135,8 @@ export const DatabaseAdminPanel: React.FC<DatabaseAdminPanelProps> = ({
     setLoading(true);
     try {
       const [ovRes, snapRes] = await Promise.all([
-        fetch('/api/v1/developer/control-plane/database/overview', { credentials: 'same-origin' }),
-        fetch('/api/v1/developer/control-plane/database/snapshots', { credentials: 'same-origin' }),
+        fetch('/api/v1/developer/control-plane/database/overview', { credentials: 'include' }),
+        fetch('/api/v1/developer/control-plane/database/snapshots', { credentials: 'include' }),
       ]);
       const ovData = await ovRes.json();
       const snapData = await snapRes.json();
@@ -176,7 +176,7 @@ export const DatabaseAdminPanel: React.FC<DatabaseAdminPanelProps> = ({
         `/api/v1/developer/control-plane/database/collections/${encodeURIComponent(
           selectedCollection
         )}/documents?${qs.toString()}`,
-        { credentials: 'same-origin' }
+        { credentials: 'include' }
       );
       const data = await res.json();
       if (res.ok && data.ok) {
@@ -209,7 +209,7 @@ export const DatabaseAdminPanel: React.FC<DatabaseAdminPanelProps> = ({
         'Content-Type': 'application/json',
         'X-CSRF-Token': csrfToken,
       },
-      credentials: 'same-origin',
+      credentials: 'include',
       body: body !== undefined ? JSON.stringify(body) : undefined,
     });
     const data = await res.json();
@@ -226,7 +226,7 @@ export const DatabaseAdminPanel: React.FC<DatabaseAdminPanelProps> = ({
         `/api/v1/developer/control-plane/database/collections/${encodeURIComponent(
           selectedCollection
         )}/documents/${encodeURIComponent(docId)}`,
-        { credentials: 'same-origin' }
+        { credentials: 'include' }
       );
       const data = await res.json();
       if (!res.ok || !data.ok) throw new Error(data.error?.message || 'Unable to inspect document.');
@@ -340,7 +340,7 @@ export const DatabaseAdminPanel: React.FC<DatabaseAdminPanelProps> = ({
   const handleRunIntegrityChecks = async () => {
     try {
       const res = await fetch('/api/v1/developer/control-plane/database/integrity-checks', {
-        credentials: 'same-origin',
+        credentials: 'include',
       });
       const data = await res.json();
       if (!res.ok || !data.ok) throw new Error(data.error?.message || 'Integrity check failed.');
@@ -395,7 +395,7 @@ export const DatabaseAdminPanel: React.FC<DatabaseAdminPanelProps> = ({
       });
       if (exportTenantId) qs.set('tenantId', exportTenantId);
       const res = await fetch(`/api/v1/developer/control-plane/database/export?${qs.toString()}`, {
-        credentials: 'same-origin',
+        credentials: 'include',
       });
       const data = await res.json();
       if (!res.ok || !data.ok) throw new Error(data.error?.message || 'Export failed.');

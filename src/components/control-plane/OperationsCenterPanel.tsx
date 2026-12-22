@@ -40,7 +40,7 @@ export const OperationsCenterPanel: React.FC<OperationsCenterPanelProps> = ({
     setError(null);
     try {
       const res = await fetch('/api/v1/developer/control-plane/operations', {
-        credentials: 'same-origin',
+        credentials: 'include',
       });
       const data = await res.json();
       if (!res.ok || !data.ok) {
@@ -67,7 +67,7 @@ export const OperationsCenterPanel: React.FC<OperationsCenterPanelProps> = ({
           'Content-Type': 'application/json',
           'X-CSRF-Token': csrfToken,
         },
-        credentials: 'same-origin',
+        credentials: 'include',
         body: JSON.stringify({ reason: 'Platform operator safe retry from Operations Center.' }),
       });
       const data = await res.json();

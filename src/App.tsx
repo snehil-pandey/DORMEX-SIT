@@ -341,15 +341,30 @@ export default function App() {
     const wsUrl = resolveWebSocketUrl('/ws');
     let ws: WebSocket | null = null;
     let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+    let disposed = false;
+    let reconnectAttempt = 0;
+
+    const scheduleReconnect = () => {
+      if (disposed) return;
+      const baseDelayMs = Math.min(30_000, 1000 * Math.pow(2, Math.min(reconnectAttempt, 5)));
+      const jitterMs = Math.floor(Math.random() * 500);
+      reconnectAttempt += 1;
+      reconnectTimer = setTimeout(connectWs, baseDelayMs + jitterMs);
+    };
 
     const connectWs = () => {
+      if (disposed) return;
       try {
         ws = new WebSocket(wsUrl);
-        ws.onopen = () => setWsConnected(true);
+        ws.onopen = () => {
+          reconnectAttempt = 0;
+          setWsConnected(true);
+        };
         ws.onmessage = (event) => {
           try {
             const parsed = JSON.parse(event.data);
             if (parsed.type === 'session:revoked' || parsed.event === 'session:revoked') {
+              disposed = true;
               setAuthSession(null);
               navigate('/login');
               setFeedbackToast({
@@ -364,6 +379,7 @@ export default function App() {
             if (parsed.state && authSession.user.tenantId !== '__PLATFORM__') {
               const liveAuthCheck = computeActiveInstitutionalAuthority(authSession, parsed.state);
               if (!liveAuthCheck.authorized) {
+                disposed = true;
                 setAuthSession(null);
                 navigate('/login');
                 setFeedbackToast({
@@ -381,18 +397,23 @@ export default function App() {
             // ignore malformed frame
           }
         };
-        ws.onclose = () => {
+        ws.onclose = (event) => {
           setWsConnected(false);
-          reconnectTimer = setTimeout(connectWs, 3000);
+          if (disposed || event.code === 4001) {
+            return;
+          }
+          scheduleReconnect();
         };
       } catch {
         setWsConnected(false);
+        scheduleReconnect();
       }
     };
 
     connectWs();
 
     return () => {
+      disposed = true;
       if (reconnectTimer) clearTimeout(reconnectTimer);
       if (ws) ws.close();
     };

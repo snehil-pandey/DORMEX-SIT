@@ -171,6 +171,39 @@ export async function createDormexServer(options?: {
     mongoAdapter,
   });
 
+  const buildTrustedOrigins = (headers: http.IncomingHttpHeaders, isSecure = false): Set<string> => {
+    const trusted = new Set<string>();
+    const rawHost = headers['x-forwarded-host'] || headers.host || '';
+    const host = (Array.isArray(rawHost) ? rawHost[0] : rawHost).split(',')[0].trim();
+    const rawProto = headers['x-forwarded-proto'];
+    const proto =
+      (Array.isArray(rawProto) ? rawProto[0] : rawProto)?.split(',')[0].trim() ||
+      (isSecure ? 'https' : 'http');
+    if (host) {
+      trusted.add(`${proto}://${host}`);
+      trusted.add(`https://${host}`);
+      trusted.add(`http://${host}`);
+    }
+    const configuredCandidates: string[] = [];
+    if (process.env.FRONTEND_URL) configuredCandidates.push(process.env.FRONTEND_URL);
+    if (process.env.APP_URL) configuredCandidates.push(process.env.APP_URL);
+    if (process.env.ADDITIONAL_ALLOWED_ORIGINS) {
+      for (const item of process.env.ADDITIONAL_ALLOWED_ORIGINS.split(',')) {
+        if (item.trim()) configuredCandidates.push(item.trim());
+      }
+    }
+    for (const candidate of configuredCandidates) {
+      const trimmed = candidate.trim();
+      if (!trimmed || trimmed.includes('*')) continue;
+      try {
+        trusted.add(new URL(trimmed).origin);
+      } catch {
+        // Ignore malformed URL env value (validated at startup)
+      }
+    }
+    return trusted;
+  };
+
   const wss = new WebSocketServer({ noServer: true });
   httpServer.on('upgrade', (req, socket, head) => {
     try {
@@ -180,6 +213,18 @@ export async function createDormexServer(options?: {
       }
       const pathname = new URL(req.url || '/', 'http://localhost').pathname;
       if (pathname === '/ws') {
+        const originHeader = req.headers.origin;
+        if (originHeader) {
+          const trustedOrigins = buildTrustedOrigins(
+            req.headers,
+            req.headers['x-forwarded-proto'] === 'https'
+          );
+          if (!trustedOrigins.has(originHeader)) {
+            socket.write('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
+            socket.destroy();
+            return;
+          }
+        }
         wss.handleUpgrade(req, socket, head, (ws) => {
           wss.emit('connection', ws, req);
         });
@@ -331,24 +376,7 @@ export async function createDormexServer(options?: {
 
     const originHeader = req.headers.origin;
     if (originHeader) {
-      const trustedOrigins = new Set<string>();
-      const host = (req.headers['x-forwarded-host'] as string) || req.headers.host || '';
-      const proto = (req.headers['x-forwarded-proto'] as string) || (req.secure ? 'https' : 'http');
-      if (host) {
-        trustedOrigins.add(`${proto}://${host}`);
-        trustedOrigins.add(`https://${host}`);
-        trustedOrigins.add(`http://${host}`);
-      }
-      for (const candidate of [process.env.FRONTEND_URL, process.env.APP_URL]) {
-        if (candidate && candidate.trim()) {
-          try {
-            trustedOrigins.add(new URL(candidate.trim()).origin);
-          } catch {
-            // Ignore malformed URL env value
-          }
-        }
-      }
-
+      const trustedOrigins = buildTrustedOrigins(req.headers, req.secure);
       const isTrusted = trustedOrigins.has(originHeader);
       if (isTrusted) {
         res.setHeader('Access-Control-Allow-Origin', originHeader);
@@ -356,6 +384,17 @@ export async function createDormexServer(options?: {
         res.setHeader('Access-Control-Allow-Credentials', 'true');
         res.setHeader('Access-Control-Allow-Headers', 'Content-Type, X-CSRF-Token, X-Correlation-Id, X-Requested-With');
         res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, PATCH, DELETE, OPTIONS');
+      } else if (req.method === 'OPTIONS') {
+        res.status(403).json({
+          ok: false,
+          correlationId: corrId,
+          error: {
+            code: 'UNTRUSTED_ORIGIN',
+            message:
+              'Cross-origin preflight rejected. Configure FRONTEND_URL or ADDITIONAL_ALLOWED_ORIGINS with exact approved origins.',
+          },
+        });
+        return;
       } else if (
         ['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method.toUpperCase()) &&
         req.path.startsWith('/api/') &&
@@ -367,7 +406,8 @@ export async function createDormexServer(options?: {
           correlationId: corrId,
           error: {
             code: 'UNTRUSTED_ORIGIN',
-            message: 'Cross-origin mutating request rejected. Configure APP_URL (or FRONTEND_URL for split-origin deployments) for trusted origins.',
+            message:
+              'Cross-origin mutating request rejected. Configure APP_URL, FRONTEND_URL, or ADDITIONAL_ALLOWED_ORIGINS for trusted origins.',
           },
         });
         return;
@@ -4147,7 +4187,7 @@ if (isDirectRun) {
 
       const handleSignal = (sig: string) => {
         console.log(`[DORMEX] Received ${sig}; draining connections and shutting down cleanly...`);
-        const forceExitTimer = setTimeout(() => process.exit(1), 15_000);
+        const forceExitTimer = setTimeout(() => process.exit(1), 9_000);
         forceExitTimer.unref();
         gracefulShutdown(sig)
           .then(() => process.exit(0))

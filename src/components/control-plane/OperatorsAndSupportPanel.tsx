@@ -116,9 +116,9 @@ export const OperatorsAndSupportPanel: React.FC<OperatorsAndSupportPanelProps> =
     try {
       if (mode === 'operators') {
         const [opRes, rolesRes] = await Promise.all([
-          fetch('/api/v1/developer/control-plane/operators', { credentials: 'same-origin' }),
+          fetch('/api/v1/developer/control-plane/operators', { credentials: 'include' }),
           fetch('/api/v1/developer/control-plane/roles?roleNamespace=PLATFORM_ROLE', {
-            credentials: 'same-origin',
+            credentials: 'include',
           }),
         ]);
         const data = await opRes.json();
@@ -135,7 +135,7 @@ export const OperatorsAndSupportPanel: React.FC<OperatorsAndSupportPanelProps> =
         }
       } else {
         const res = await fetch('/api/v1/developer/support-access', {
-          credentials: 'same-origin',
+          credentials: 'include',
         });
         const data = await res.json();
         if (res.ok && data.ok) {
@@ -160,7 +160,7 @@ export const OperatorsAndSupportPanel: React.FC<OperatorsAndSupportPanelProps> =
         'Content-Type': 'application/json',
         'X-CSRF-Token': csrfToken,
       },
-      credentials: 'same-origin',
+      credentials: 'include',
       body: JSON.stringify(body),
     });
     const data = await res.json();
@@ -305,7 +305,7 @@ export const OperatorsAndSupportPanel: React.FC<OperatorsAndSupportPanelProps> =
     try {
       const res = await fetch(
         `/api/v1/developer/control-plane/institutions/${encodeURIComponent(tenantId)}/support-inspect?operation=${encodeURIComponent(operation)}`,
-        { credentials: 'same-origin' }
+        { credentials: 'include' }
       );
       const data = await res.json();
       if (!res.ok || !data.ok) {

@@ -1804,7 +1804,7 @@ export class MongoStorageAdapter {
     return new TenantScopedStore<T>(this.db, collectionName, tenantId);
   }
 
-  public async connectAndMigrate(): Promise<MongoConnectionDiagnostics> {
+  public async connectAndMigrate(options?: { runMigrations?: boolean }): Promise<MongoConnectionDiagnostics> {
     if (!this.isConfigured()) {
       this.connected = false;
       this.lastError = 'MONGODB_URI is not configured.';
@@ -1865,13 +1865,37 @@ export class MongoStorageAdapter {
       this.connected = true;
       this.lastError = null;
 
-      await this.runPendingMigrations();
+      if (options?.runMigrations === false) {
+        await this.loadAppliedMigrationsReadOnly();
+      } else {
+        await this.runPendingMigrations();
+      }
       return this.getDiagnostics();
     } catch (err) {
       this.connected = false;
       this.lastError = err instanceof Error ? err.message : 'MongoDB connection failed.';
       return this.getDiagnostics();
     }
+  }
+
+  public async loadAppliedMigrationsReadOnly(): Promise<AppliedMongoMigration[]> {
+    if (!this.db) {
+      throw new Error('MongoDB database is not connected.');
+    }
+    const existing = await this.db
+      .collection<AppliedMongoMigration>(MONGO_COLLECTIONS.SCHEMA_MIGRATIONS)
+      .find({})
+      .sort({ version: 1 })
+      .toArray()
+      .catch(() => [] as AppliedMongoMigration[]);
+    this.appliedMigrations = existing.map((r) => ({
+      version: r.version,
+      description: r.description,
+      checksumSha256: r.checksumSha256,
+      destructiveDown: Boolean(r.destructiveDown),
+      appliedAt: r.appliedAt,
+    }));
+    return [...this.appliedMigrations];
   }
 
   public async runPendingMigrations(): Promise<AppliedMongoMigration[]> {

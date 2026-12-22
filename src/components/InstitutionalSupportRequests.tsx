@@ -82,7 +82,7 @@ export const InstitutionalSupportRequests: React.FC<InstitutionalSupportRequests
     try {
       const res = await fetch(
         `/api/v1/institutions/${encodeURIComponent(tenant.tenantId)}/platform-requests`,
-        { credentials: 'same-origin' }
+        { credentials: 'include' }
       );
       const data = await res.json();
       if (!res.ok || !data.ok) {
@@ -117,7 +117,7 @@ export const InstitutionalSupportRequests: React.FC<InstitutionalSupportRequests
             'Content-Type': 'application/json',
             'X-CSRF-Token': auth.csrfToken,
           },
-          credentials: 'same-origin',
+          credentials: 'include',
           body: JSON.stringify({
             category,
             priority,
@@ -186,7 +186,7 @@ export const InstitutionalSupportRequests: React.FC<InstitutionalSupportRequests
             'Content-Type': 'application/json',
             'X-CSRF-Token': auth.csrfToken,
           },
-          credentials: 'same-origin',
+          credentials: 'include',
           body: JSON.stringify({ body: commentBody }),
         }
       );

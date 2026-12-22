@@ -103,9 +103,13 @@ async function fetchWithPolicy(
     const controller = typeof AbortController !== 'undefined' && !init.signal ? new AbortController() : null;
     const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
     try {
+      const resolvedCredentials: RequestCredentials =
+        base && typeof input === 'string' && input.startsWith('/api/') && init.credentials === 'same-origin'
+          ? 'include'
+          : init.credentials || API_CLIENT_POLICY.defaultCredentials;
       const response = await runner(targetInput, {
-        credentials: init.credentials || API_CLIENT_POLICY.defaultCredentials,
         ...init,
+        credentials: resolvedCredentials,
         signal: init.signal || controller?.signal,
       });
       if (isTransientStatus(response.status) && attempt < maxAttempts) {

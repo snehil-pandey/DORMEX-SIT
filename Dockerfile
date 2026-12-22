@@ -21,6 +21,7 @@ RUN npm prune --omit=dev --no-audit --no-fund
 FROM node:22-alpine AS runtime
 WORKDIR /app
 
+# Cloud Run injects PORT (typically 8080). Defaults to 3000 when run locally.
 ENV NODE_ENV=production
 ENV PORT=3000
 
@@ -33,14 +34,14 @@ COPY --from=builder --chown=node:node /app/dist-server ./dist-server
 # Run as unprivileged user
 USER node
 
-EXPOSE 3000
+EXPOSE 3000 8080
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
   CMD node -e "fetch('http://127.0.0.1:' + (process.env.PORT || 3000) + '/healthz').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"
 
-# Override CMD per service role:
-#   API Server:        ["node", "dist-server/server.mjs"]
-#   Background Worker: ["node", "dist-server/worker.mjs"]
-#   Scheduled Tick:    ["node", "dist-server/cron.mjs"]
-#   DB Migrations:     ["node", "dist-server/migrate.mjs", "up"]
+# Override args/CMD per Cloud Run resource role:
+#   HTTP + WS Service: ["node", "dist-server/server.mjs"]
+#   Migrate Job:       ["node", "dist-server/migrate.mjs", "up"]
+#   One-Shot Tick Job: ["node", "dist-server/cron.mjs"]
+#   (Cloud Scheduler -> POST /api/v1/internal/scheduler/tick avoids extra containers)
 CMD ["node", "dist-server/server.mjs"]

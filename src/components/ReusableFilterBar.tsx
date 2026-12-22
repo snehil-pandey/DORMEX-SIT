@@ -140,11 +140,11 @@ export const ReusableFilterBar: React.FC<ReusableFilterBarProps> = ({
     try {
       const [schemaRes, viewsRes] = await Promise.all([
         fetch(`/api/v1/institutions/${encodeURIComponent(tenantId)}/query/schema`, {
-          credentials: 'same-origin',
+          credentials: 'include',
         }),
         fetch(
           `/api/v1/institutions/${encodeURIComponent(tenantId)}/views?entityType=${encodeURIComponent(entityType)}`,
-          { credentials: 'same-origin' }
+          { credentials: 'include' }
         ),
       ]);
       if (schemaRes.ok) {
@@ -168,7 +168,7 @@ export const ReusableFilterBar: React.FC<ReusableFilterBarProps> = ({
         const payload = customQuery || buildQuery();
         const res = await fetch(`/api/v1/institutions/${encodeURIComponent(tenantId)}/query`, {
           method: 'POST',
-          credentials: 'same-origin',
+          credentials: 'include',
           headers: authHeaders(true),
           body: JSON.stringify(payload),
         });
@@ -227,7 +227,7 @@ export const ReusableFilterBar: React.FC<ReusableFilterBarProps> = ({
     try {
       const res = await fetch(`/api/v1/institutions/${encodeURIComponent(tenantId)}/views`, {
         method: 'POST',
-        credentials: 'same-origin',
+        credentials: 'include',
         headers: authHeaders(true),
         body: JSON.stringify({
           name: newViewName.trim(),
@@ -257,7 +257,7 @@ export const ReusableFilterBar: React.FC<ReusableFilterBarProps> = ({
         `/api/v1/institutions/${encodeURIComponent(tenantId)}/views/${encodeURIComponent(viewId)}`,
         {
           method: 'DELETE',
-          credentials: 'same-origin',
+          credentials: 'include',
           headers: authHeaders(false),
         }
       );
@@ -280,7 +280,7 @@ export const ReusableFilterBar: React.FC<ReusableFilterBarProps> = ({
         `/api/v1/institutions/${encodeURIComponent(tenantId)}/query?format=csv`,
         {
           method: 'POST',
-          credentials: 'same-origin',
+          credentials: 'include',
           headers: authHeaders(true),
           body: JSON.stringify(buildQuery(1)),
         }

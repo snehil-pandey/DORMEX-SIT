@@ -114,6 +114,7 @@ nav:
       - Release Process: RELEASE_PROCESS.md
   - Deployment:
       - Documentation & App Hosting: DEPLOYMENT.md
+      - Cloud Run Production Plan: deployment/CLOUD_RUN_PRODUCTION_PLAN.md
       - Deployment Architecture Audit: deployment/DEPLOYMENT_ARCHITECTURE.md
       - Environment Variables Matrix: deployment/ENVIRONMENT_VARIABLES.md
       - Platform Configuration Guide: deployment/PLATFORM_CONFIGURATION_GUIDE.md
