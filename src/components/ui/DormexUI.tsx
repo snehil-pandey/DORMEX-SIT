@@ -82,7 +82,7 @@ export const PublicTopBar: React.FC<PublicTopBarProps> = ({
         <button
           type="button"
           onClick={() => onNavigate(brandPath)}
-          className="font-serif text-xl font-medium tracking-tight text-stone-950 dark:text-white whitespace-nowrap shrink-0 cursor-pointer"
+          className="font-serif text-xl font-medium tracking-tight text-stone-950 dark:text-white whitespace-nowrap truncate max-w-[190px] sm:max-w-none cursor-pointer"
         >
           {brandName}
         </button>

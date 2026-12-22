@@ -626,6 +626,12 @@ test(
   async () => {
     let report: IsolatedLiveMongoSuiteReport | null = null;
 
+    if (process.env.GITHUB_ACTIONS === 'true' && !explicitTestUri) {
+      assert.fail(
+        'CONFIGURATION_FAILURE: MONGODB_TEST_URI must be explicitly configured in GitHub Actions CI (ephemeral isolated rs0 container). Never fall back to production.'
+      );
+    }
+
     if (liveMongoUri) {
       report = await runIsolatedLiveMongoSuite({ connectionUri: liveMongoUri });
     } else {

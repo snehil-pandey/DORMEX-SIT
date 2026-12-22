@@ -110,6 +110,32 @@ async function main() {
       .first()
       .waitFor({ state: 'visible', timeout: 15000 });
 
+    // 2b. Verify session persists across reload, Sign Out revokes session, invalid login shows UI error alert, and valid re-login restores access
+    await page.reload({ waitUntil: 'networkidle' });
+    await page
+      .getByText('Platform Operations Center')
+      .first()
+      .waitFor({ state: 'visible', timeout: 10000 });
+
+    await page.getByRole('button', { name: 'Sign Out' }).click();
+    await page.locator('#dev-login-email').waitFor({ state: 'visible', timeout: 10000 });
+
+    allow401Or403 = true;
+    await page.locator('#dev-login-email').fill('ci-owner@dormex.test');
+    await page.locator('#dev-login-pass').fill('WrongPassword!123');
+    await page.getByRole('button', { name: /Authenticate Developer Session/i }).click();
+    await page
+      .getByText(/Invalid platform developer email or password/i)
+      .waitFor({ state: 'visible', timeout: 10000 });
+    allow401Or403 = false;
+
+    await page.locator('#dev-login-pass').fill('CiOwnerStrongPass#2026');
+    await page.getByRole('button', { name: /Authenticate Developer Session/i }).click();
+    await page
+      .getByText('Platform Operations Center')
+      .first()
+      .waitFor({ state: 'visible', timeout: 15000 });
+
     // 3. Navigate through critical Control Plane workspaces & verify rendering + zero runtime errors
     for (const devPath of [
       '/dev/institutions',
@@ -324,13 +350,32 @@ async function main() {
 
     await instCtx.close();
 
-    // 7. Visit newly provisioned public tenant portal (/i/e2e-uni) cleanly
+    // 7. Verify provisioned institution persists in UI across reload & public tenant portal renders cleanly
     allow401Or403 = false;
+    await page.goto(`${baseUrl}/dev/institutions`, { waitUntil: 'networkidle' });
+    await page
+      .getByText('E2E Verification University')
+      .first()
+      .waitFor({ state: 'visible', timeout: 10000 });
+
     await page.goto(`${baseUrl}/i/e2e-uni`, { waitUntil: 'networkidle' });
     await page
       .getByText('E2E Verification University')
       .first()
       .waitFor({ state: 'visible', timeout: 10000 });
+
+    // 8. Responsive mobile viewport check (390x844) across public & tenant routes
+    await page.setViewportSize({ width: 390, height: 844 });
+    for (const mobilePath of ['/', '/i/e2e-uni']) {
+      await page.goto(`${baseUrl}${mobilePath}`, { waitUntil: 'networkidle' });
+      const mobileOverflow = await page.evaluate(
+        () => document.documentElement.scrollWidth - document.documentElement.clientWidth
+      );
+      assert.ok(
+        mobileOverflow <= 2,
+        `Mobile horizontal overflow detected on ${mobilePath}: ${mobileOverflow}px`
+      );
+    }
 
     assert.equal(pageErrors.length, 0, `Unhandled browser page errors: ${pageErrors.join(' | ')}`);
     assert.equal(

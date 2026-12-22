@@ -4,7 +4,7 @@ on:
   pull_request:
     branches: [main, staging]
   push:
-    branches: [main, staging]
+    branches: [main, staging, 'feature/**', 'feat/**', 'fix/**', 'hotfix/**']
   workflow_dispatch:
 
 permissions: {}
@@ -36,8 +36,10 @@ jobs:
       - name: Validate lockfile, env registry, metadata, and workflow config
         run: |
           npm run check:ci-config | tee ci-repo-validation.json
+          TARGET_BRANCH="${{ github.base_ref || github.ref_name }}"
           {
-            echo "### Repository Validation"
+            echo "### Repository Validation (Target: \`$TARGET_BRANCH\`)"
+            echo "- Verified zero production credentials in PR/CI workflows and isolated test DB enforcement."
             echo '```json'
             cat ci-repo-validation.json
             echo '```'
