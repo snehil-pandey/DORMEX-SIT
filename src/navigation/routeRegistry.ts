@@ -1016,7 +1016,7 @@ export const ROUTE_REGISTRY: readonly RouteDefinition[] = [
     requiresAuth: true,
     allowedRoles: ['DEVELOPER_OBSERVER'],
     devSection: 'database',
-    keywords: ['mongodb', 'atlas', 'collections', 'query', 'aggregate', 'snapshots', 'backup', 'restore'],
+    keywords: ['firebase', 'firestore', 'rtdb', 'collections', 'query', 'snapshots', 'backup', 'restore'],
   },
   {
     id: 'dev.support',

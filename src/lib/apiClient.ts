@@ -5,14 +5,12 @@
  * Authoritative Frontend API Client & Configuration System for DORMEX.
  *
  * Centralizes:
- * - Environment-aware API base URL & WebSocket endpoint resolution (`VITE_API_BASE_URL`)
+ * - Same-origin `/api/*` and WebSocket endpoint resolution
  * - Request timeouts, idempotent GET retry policy, and consistent error normalization
  * - Session cookie credentials (`credentials: 'include'`) and CSRF header forwarding
- * - Unified fetch adapter routing both same-origin and split-origin `/api/*` requests
  *
  * Security Invariant:
- * - Only non-secret public API origin is read via `import.meta.env.VITE_API_BASE_URL`.
- * - Zero server secrets are ever imported or exposed to browser bundles.
+ * - Zero server secrets or unnecessary env vars are read in browser bundles.
  */
 
 export const API_CLIENT_POLICY = {
@@ -41,11 +39,7 @@ export class ApiClientError extends Error {
 }
 
 export function getApiBaseUrl(): string {
-  const raw =
-    typeof import.meta !== 'undefined' && import.meta.env
-      ? String(import.meta.env.VITE_API_BASE_URL || '').trim()
-      : '';
-  return raw.replace(/\/+$/, '');
+  return '';
 }
 
 export function resolveApiUrl(apiPath: string): string {
@@ -213,9 +207,9 @@ export const apiClient = {
 };
 
 /**
- * Installs DORMEX's centralized API fetch adapter across browser runtimes for both
- * same-origin and split-origin (`VITE_API_BASE_URL`) deployments, enforcing consistent
- * credentials, timeout protection, and transient GET retries for all `/api/*` requests.
+ * Installs DORMEX's centralized API fetch adapter across browser runtimes for
+ * same-origin `/api/*` requests, enforcing consistent credentials, timeout
+ * protection, and transient GET retries.
  */
 export function installGovernedApiFetchAdapter(): void {
   if (adapterInstalled || typeof window === 'undefined') return;

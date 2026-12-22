@@ -5,29 +5,7 @@ import path from 'path';
 import {defineConfig} from 'vite';
 import {VitePWA} from 'vite-plugin-pwa';
 
-export default defineConfig(({ command }) => {
-  if (
-    command === 'build' &&
-    process.env.VERCEL === '1' &&
-    (process.env.VERCEL_ENV === 'preview' || process.env.VERCEL_ENV === 'production')
-  ) {
-    const targetApiBase = (process.env.VITE_API_BASE_URL || '').trim();
-    let validApiUrl = false;
-    if (targetApiBase) {
-      try {
-        const parsed = new URL(targetApiBase);
-        validApiUrl = parsed.protocol === 'http:' || parsed.protocol === 'https:';
-      } catch {
-        validApiUrl = false;
-      }
-    }
-    if (!validApiUrl) {
-      const envLabel = process.env.VERCEL_ENV === 'production' ? 'Production' : 'Preview';
-      throw new Error(
-        `DORMEX ${envLabel} build halted: VITE_API_BASE_URL must be configured to a valid http(s):// backend origin in Vercel ${envLabel} environment variables.`
-      );
-    }
-  }
+export default defineConfig(() => {
   return {
     plugins: [
       react(),
@@ -71,6 +49,11 @@ export default defineConfig(({ command }) => {
           globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],
           navigateFallbackDenylist: [/^\/api\//],
           runtimeCaching: [
+            {
+              // Authoritative allocation, waiting-room, auth, and admin endpoints MUST NEVER be cached.
+              urlPattern: ({url}) => url.pathname.startsWith('/api/'),
+              handler: 'NetworkOnly',
+            },
             {
               urlPattern: /^https:\/\/fonts\.googleapis\.com\/.*/i,
               handler: 'CacheFirst',

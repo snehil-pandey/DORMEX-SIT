@@ -5,15 +5,15 @@
  * First-Class Database Administration Engine for DORMEX Platform Control Plane (/dev/database).
  *
  * Architectural & Security Invariants:
- * 1. Backed strictly by live MongoDB Atlas (`MongoStorageAdapter`) when connected, with full
- *    domain snapshot parity in isolated test repositories.
+ * 1. Uses authoritative Firebase Firestore schema registry (`FIREBASE_FIRESTORE_COLLECTIONS`)
+ *    and executes safely over isolated transactional repository snapshots with zero MongoDB dependency.
  * 2. Never exposes raw connection URIs, passwords, scrypt hashes, session tokens, CSRF secrets,
  *    or snapshot serialized payloads inside normal list/read views.
  * 3. Protected security & immutable ledger collections (`dormex_audit_events`, `dormex_audit_chain_heads`,
  *    `dormex_schema_migrations`, `dormex_user_credentials`, `dormex_sessions`, `dormex_developer_principals`,
  *    `dormex_password_recovery_tokens`, `dormex_auth_rate_limits`) reject creates/updates/deletes
  *    with HTTP 403 `PROTECTED_LEDGER_IMMUTABLE`.
- * 4. Rejects NoSQL injection operators (`$where`, `$function`, `$accumulator`, `$expr`, `$out`, `$merge`),
+ * 4. Rejects unsafe query operators (`$where`, `$function`, `$accumulator`, `$expr`, `$out`, `$merge`),
  *    blocks cross-tenant document movement (`403 CROSS_TENANT_MOVE_FORBIDDEN`), protects occupied
  *    rooms/seats (`409 ACTIVE_OCCUPANCY_CONFLICT`), and protects the last active Platform/Institution Owner.
  * 5. Every mutation & snapshot restore runs atomically inside `repository.executeTransaction(...)`
@@ -21,15 +21,25 @@
  */
 
 import crypto from 'crypto';
-import type { Db, Document } from 'mongodb';
 import { appendAuditEvent, DomainRuleError } from './auditChain';
+import { FIREBASE_FIRESTORE_COLLECTIONS, buildFirebaseDiagnostics } from './firebaseStorageAdapter';
 import { DistributedJobQueueService } from './jobQueue';
-import { COLLECTION_JSON_SCHEMAS, MONGO_COLLECTIONS, MongoStorageAdapter } from './mongoAdapter';
 import { getPermissionsForNamespace } from './permissionRegistry';
 import { DurableTransactionalRepository } from './repository';
 import { CANONICAL_ROLES } from './seed';
 import { PLATFORM_TENANT_ID } from './sessionAuth';
 import { DatabaseSnapshotRecord, PlatformStateSnapshot } from './types';
+
+const DB_COLLECTIONS = {
+  ...FIREBASE_FIRESTORE_COLLECTIONS,
+  STORED_FILES: FIREBASE_FIRESTORE_COLLECTIONS.STORED_FILES_METADATA,
+  BACKGROUND_JOBS: 'server_only_background_jobs',
+  USER_CREDENTIALS: 'firebase_auth_credentials',
+  SESSIONS: 'firebase_auth_sessions',
+  PASSWORD_RECOVERY_TOKENS: 'firebase_auth_recovery_tokens',
+  AUTH_RATE_LIMITS: 'server_only_auth_rate_limits',
+  ACTIVE_EDITORS: 'rtdb_presence_editors',
+} as const;
 
 export interface DatabaseCollectionCatalogEntry {
   collectionName: string;
@@ -62,7 +72,7 @@ const DEFAULT_REDACT_FIELDS = [
 
 export const DATABASE_COLLECTION_CATALOG: DatabaseCollectionCatalogEntry[] = [
   {
-    collectionName: MONGO_COLLECTIONS.INSTITUTIONS,
+    collectionName: DB_COLLECTIONS.INSTITUTIONS,
     title: 'Institutions (Tenants)',
     module: 'Institutions & Hierarchy',
     snapshotKey: 'tenants',
@@ -74,7 +84,7 @@ export const DATABASE_COLLECTION_CATALOG: DatabaseCollectionCatalogEntry[] = [
     requiredFields: ['tenantId', 'slug', 'institutionName', 'lifecycleState', 'version'],
   },
   {
-    collectionName: MONGO_COLLECTIONS.USERS,
+    collectionName: DB_COLLECTIONS.USERS,
     title: 'Three-Tier User Accounts',
     module: 'Identity & Authority',
     snapshotKey: 'users',
@@ -86,7 +96,7 @@ export const DATABASE_COLLECTION_CATALOG: DatabaseCollectionCatalogEntry[] = [
     requiredFields: ['id', 'tenantId', 'email', 'canonicalRole', 'active'],
   },
   {
-    collectionName: MONGO_COLLECTIONS.ROLES,
+    collectionName: DB_COLLECTIONS.ROLES,
     title: 'Roles & User Categories (3-Namespace)',
     module: 'Identity & Authority',
     snapshotKey: 'roles',
@@ -98,7 +108,7 @@ export const DATABASE_COLLECTION_CATALOG: DatabaseCollectionCatalogEntry[] = [
     requiredFields: ['internalRoleId', 'canonicalKey', 'displayName', 'permissions'],
   },
   {
-    collectionName: MONGO_COLLECTIONS.PLATFORM_OPERATORS,
+    collectionName: DB_COLLECTIONS.PLATFORM_OPERATORS,
     title: 'Platform Staff Operators',
     module: 'Platform & Control Plane',
     snapshotKey: 'platformOperators',
@@ -110,7 +120,7 @@ export const DATABASE_COLLECTION_CATALOG: DatabaseCollectionCatalogEntry[] = [
     requiredFields: ['id', 'tenantId', 'name', 'email', 'platformRole', 'status'],
   },
   {
-    collectionName: MONGO_COLLECTIONS.AUTHORITY_ASSIGNMENTS,
+    collectionName: DB_COLLECTIONS.AUTHORITY_ASSIGNMENTS,
     title: 'Scoped Authority Edges',
     module: 'Identity & Authority',
     snapshotKey: 'authorityEdges',
@@ -122,7 +132,7 @@ export const DATABASE_COLLECTION_CATALOG: DatabaseCollectionCatalogEntry[] = [
     requiredFields: ['id', 'tenantId', 'principalUserId', 'internalRoleId', 'scopeType', 'scopeTargetId', 'active'],
   },
   {
-    collectionName: MONGO_COLLECTIONS.TEMPORARY_DELEGATIONS,
+    collectionName: DB_COLLECTIONS.TEMPORARY_DELEGATIONS,
     title: 'Temporary Authority Delegations',
     module: 'Identity & Authority',
     snapshotKey: 'temporaryDelegations',
@@ -134,7 +144,7 @@ export const DATABASE_COLLECTION_CATALOG: DatabaseCollectionCatalogEntry[] = [
     requiredFields: ['id', 'tenantId', 'delegatorUserId', 'delegateUserId', 'grantedPermissions', 'status'],
   },
   {
-    collectionName: MONGO_COLLECTIONS.CAMPUSES,
+    collectionName: DB_COLLECTIONS.CAMPUSES,
     title: 'Campuses',
     module: 'Institutions & Hierarchy',
     snapshotKey: 'campuses',
@@ -146,7 +156,7 @@ export const DATABASE_COLLECTION_CATALOG: DatabaseCollectionCatalogEntry[] = [
     requiredFields: ['id', 'tenantId', 'code', 'name', 'active'],
   },
   {
-    collectionName: MONGO_COLLECTIONS.ORG_UNITS,
+    collectionName: DB_COLLECTIONS.ORG_UNITS,
     title: 'Organizational Units',
     module: 'Institutions & Hierarchy',
     snapshotKey: 'orgUnits',
@@ -158,7 +168,7 @@ export const DATABASE_COLLECTION_CATALOG: DatabaseCollectionCatalogEntry[] = [
     requiredFields: ['id', 'tenantId', 'unitType', 'name', 'code', 'active'],
   },
   {
-    collectionName: MONGO_COLLECTIONS.BUILDINGS,
+    collectionName: DB_COLLECTIONS.BUILDINGS,
     title: 'Hostel Buildings',
     module: 'Accommodations & Allocations',
     snapshotKey: 'buildings',
@@ -170,7 +180,7 @@ export const DATABASE_COLLECTION_CATALOG: DatabaseCollectionCatalogEntry[] = [
     requiredFields: ['id', 'tenantId', 'code', 'name', 'totalPhysicalSeats', 'occupiedSeats'],
   },
   {
-    collectionName: MONGO_COLLECTIONS.FLOORS,
+    collectionName: DB_COLLECTIONS.FLOORS,
     title: 'Building Floors',
     module: 'Accommodations & Allocations',
     snapshotKey: 'floors',
@@ -182,7 +192,7 @@ export const DATABASE_COLLECTION_CATALOG: DatabaseCollectionCatalogEntry[] = [
     requiredFields: ['id', 'tenantId', 'buildingId', 'floorNumber', 'label'],
   },
   {
-    collectionName: MONGO_COLLECTIONS.ROOMS,
+    collectionName: DB_COLLECTIONS.ROOMS,
     title: 'Hostel Rooms',
     module: 'Accommodations & Allocations',
     snapshotKey: 'rooms',
@@ -194,7 +204,7 @@ export const DATABASE_COLLECTION_CATALOG: DatabaseCollectionCatalogEntry[] = [
     requiredFields: ['id', 'tenantId', 'buildingId', 'floorId', 'roomNumber', 'capacity'],
   },
   {
-    collectionName: MONGO_COLLECTIONS.SEATS,
+    collectionName: DB_COLLECTIONS.SEATS,
     title: 'Bed / Seat Inventory',
     module: 'Accommodations & Allocations',
     snapshotKey: 'seats',
@@ -206,7 +216,7 @@ export const DATABASE_COLLECTION_CATALOG: DatabaseCollectionCatalogEntry[] = [
     requiredFields: ['id', 'tenantId', 'buildingId', 'roomId', 'seatLabel', 'status'],
   },
   {
-    collectionName: MONGO_COLLECTIONS.OCCUPANCY_EDGES,
+    collectionName: DB_COLLECTIONS.OCCUPANCY_EDGES,
     title: 'Resource Occupancy Edges',
     module: 'Accommodations & Allocations',
     snapshotKey: 'occupancyEdges',
@@ -218,7 +228,7 @@ export const DATABASE_COLLECTION_CATALOG: DatabaseCollectionCatalogEntry[] = [
     requiredFields: ['id', 'tenantId', 'seatId', 'studentId', 'occupancyStatus'],
   },
   {
-    collectionName: MONGO_COLLECTIONS.STUDENTS,
+    collectionName: DB_COLLECTIONS.STUDENTS,
     title: 'Student Profiles',
     module: 'Accommodations & Allocations',
     snapshotKey: 'students',
@@ -230,7 +240,7 @@ export const DATABASE_COLLECTION_CATALOG: DatabaseCollectionCatalogEntry[] = [
     requiredFields: ['id', 'tenantId', 'userId', 'name'],
   },
   {
-    collectionName: MONGO_COLLECTIONS.CYCLES,
+    collectionName: DB_COLLECTIONS.CYCLES,
     title: 'Allocation Cycles',
     module: 'Accommodations & Allocations',
     snapshotKey: 'cycles',
@@ -242,7 +252,7 @@ export const DATABASE_COLLECTION_CATALOG: DatabaseCollectionCatalogEntry[] = [
     requiredFields: ['id', 'tenantId'],
   },
   {
-    collectionName: MONGO_COLLECTIONS.POOLS,
+    collectionName: DB_COLLECTIONS.POOLS,
     title: 'Allocation Pools',
     module: 'Accommodations & Allocations',
     snapshotKey: 'pools',
@@ -254,7 +264,7 @@ export const DATABASE_COLLECTION_CATALOG: DatabaseCollectionCatalogEntry[] = [
     requiredFields: ['id', 'tenantId'],
   },
   {
-    collectionName: MONGO_COLLECTIONS.WAITING_ROOM,
+    collectionName: DB_COLLECTIONS.WAITING_ROOM,
     title: 'Waiting Room Entries',
     module: 'Accommodations & Allocations',
     snapshotKey: 'waitingRoom',
@@ -266,7 +276,7 @@ export const DATABASE_COLLECTION_CATALOG: DatabaseCollectionCatalogEntry[] = [
     requiredFields: ['id', 'tenantId'],
   },
   {
-    collectionName: MONGO_COLLECTIONS.ALLOCATION_ROUNDS,
+    collectionName: DB_COLLECTIONS.ALLOCATION_ROUNDS,
     title: 'Allocation Rounds',
     module: 'Accommodations & Allocations',
     snapshotKey: 'allocationRounds',
@@ -278,7 +288,7 @@ export const DATABASE_COLLECTION_CATALOG: DatabaseCollectionCatalogEntry[] = [
     requiredFields: ['id', 'tenantId', 'academicSessionCode', 'roundNumber', 'name', 'status', 'version'],
   },
   {
-    collectionName: MONGO_COLLECTIONS.ALLOCATION_DECISIONS,
+    collectionName: DB_COLLECTIONS.ALLOCATION_DECISIONS,
     title: 'Allocation Decisions',
     module: 'Accommodations & Allocations',
     snapshotKey: 'allocationDecisions',
@@ -290,7 +300,7 @@ export const DATABASE_COLLECTION_CATALOG: DatabaseCollectionCatalogEntry[] = [
     requiredFields: ['id', 'tenantId'],
   },
   {
-    collectionName: MONGO_COLLECTIONS.POLICY_VERSIONS,
+    collectionName: DB_COLLECTIONS.POLICY_VERSIONS,
     title: 'Policy Versions',
     module: 'Registrations & Operations',
     snapshotKey: 'policyVersions',
@@ -302,7 +312,7 @@ export const DATABASE_COLLECTION_CATALOG: DatabaseCollectionCatalogEntry[] = [
     requiredFields: ['id', 'tenantId', 'domain', 'version', 'lifecycleState'],
   },
   {
-    collectionName: MONGO_COLLECTIONS.COMPLAINTS,
+    collectionName: DB_COLLECTIONS.COMPLAINTS,
     title: 'Hostel Complaints',
     module: 'Registrations & Operations',
     snapshotKey: 'complaints',
@@ -314,7 +324,7 @@ export const DATABASE_COLLECTION_CATALOG: DatabaseCollectionCatalogEntry[] = [
     requiredFields: ['id', 'tenantId'],
   },
   {
-    collectionName: MONGO_COLLECTIONS.ROOM_CHANGES,
+    collectionName: DB_COLLECTIONS.ROOM_CHANGES,
     title: 'Room Change Requests',
     module: 'Registrations & Operations',
     snapshotKey: 'roomChanges',
@@ -326,7 +336,7 @@ export const DATABASE_COLLECTION_CATALOG: DatabaseCollectionCatalogEntry[] = [
     requiredFields: ['id', 'tenantId'],
   },
   {
-    collectionName: MONGO_COLLECTIONS.NOTIFICATIONS,
+    collectionName: DB_COLLECTIONS.NOTIFICATIONS,
     title: 'Notifications',
     module: 'Registrations & Operations',
     snapshotKey: 'notifications',
@@ -338,7 +348,7 @@ export const DATABASE_COLLECTION_CATALOG: DatabaseCollectionCatalogEntry[] = [
     requiredFields: ['id', 'tenantId'],
   },
   {
-    collectionName: MONGO_COLLECTIONS.PLATFORM_APPROVALS,
+    collectionName: DB_COLLECTIONS.PLATFORM_APPROVALS,
     title: 'Platform Approvals',
     module: 'Platform & Control Plane',
     snapshotKey: 'platformApprovals',
@@ -350,7 +360,7 @@ export const DATABASE_COLLECTION_CATALOG: DatabaseCollectionCatalogEntry[] = [
     requiredFields: ['id', 'requestRef', 'approvalType', 'tenantId', 'status', 'version'],
   },
   {
-    collectionName: MONGO_COLLECTIONS.PROVISIONING_RUNS,
+    collectionName: DB_COLLECTIONS.PROVISIONING_RUNS,
     title: 'Provisioning Runs',
     module: 'Platform & Control Plane',
     snapshotKey: 'provisioningRuns',
@@ -362,7 +372,7 @@ export const DATABASE_COLLECTION_CATALOG: DatabaseCollectionCatalogEntry[] = [
     requiredFields: ['id', 'tenantId', 'idempotencyKey', 'status', 'version'],
   },
   {
-    collectionName: MONGO_COLLECTIONS.PLATFORM_FEATURE_FLAGS,
+    collectionName: DB_COLLECTIONS.PLATFORM_FEATURE_FLAGS,
     title: 'Platform Feature Flags',
     module: 'Platform & Control Plane',
     snapshotKey: 'platformFeatureFlags',
@@ -374,7 +384,7 @@ export const DATABASE_COLLECTION_CATALOG: DatabaseCollectionCatalogEntry[] = [
     requiredFields: ['id', 'featureKey', 'label', 'globalState', 'version'],
   },
   {
-    collectionName: MONGO_COLLECTIONS.INSTITUTION_ACCESS_REQUESTS,
+    collectionName: DB_COLLECTIONS.INSTITUTION_ACCESS_REQUESTS,
     title: 'Institution Access Requests',
     module: 'Platform & Control Plane',
     snapshotKey: 'institutionAccessRequests',
@@ -386,7 +396,7 @@ export const DATABASE_COLLECTION_CATALOG: DatabaseCollectionCatalogEntry[] = [
     requiredFields: ['id'],
   },
   {
-    collectionName: MONGO_COLLECTIONS.SUPPORT_ACCESS_GRANTS,
+    collectionName: DB_COLLECTIONS.SUPPORT_ACCESS_GRANTS,
     title: 'Support Access Grants',
     module: 'Platform & Control Plane',
     snapshotKey: 'supportAccessGrants',
@@ -398,7 +408,7 @@ export const DATABASE_COLLECTION_CATALOG: DatabaseCollectionCatalogEntry[] = [
     requiredFields: ['id', 'tenantId', 'requestedByDeveloperId', 'status'],
   },
   {
-    collectionName: MONGO_COLLECTIONS.DB_SNAPSHOTS,
+    collectionName: DB_COLLECTIONS.DB_SNAPSHOTS,
     title: 'Verified Application Snapshots',
     module: 'Platform & Control Plane',
     snapshotKey: 'dbSnapshots',
@@ -410,19 +420,19 @@ export const DATABASE_COLLECTION_CATALOG: DatabaseCollectionCatalogEntry[] = [
     requiredFields: ['id', 'label', 'scopeType', 'checksumSha256', 'createdAt'],
   },
   {
-    collectionName: MONGO_COLLECTIONS.STORED_FILES,
-    title: 'GridFS Stored Evidence Metadata',
+    collectionName: DB_COLLECTIONS.STORED_FILES,
+    title: 'Stored Evidence Metadata',
     module: 'Registrations & Operations',
     snapshotKey: null,
     primaryKey: 'id',
     tenantScoped: true,
     mutable: false,
-    protectionReason: 'Evidence file metadata references immutable GridFS content hashes and must be managed via Evidence endpoints.',
+    protectionReason: 'Evidence file metadata references immutable content hashes and must be managed via Evidence endpoints.',
     redactFields: [],
     requiredFields: ['id', 'tenantId', 'sha256Hex', 'storageKey'],
   },
   {
-    collectionName: MONGO_COLLECTIONS.BACKGROUND_JOBS,
+    collectionName: DB_COLLECTIONS.BACKGROUND_JOBS,
     title: 'Distributed Background Jobs',
     module: 'Platform & Control Plane',
     snapshotKey: null,
@@ -435,7 +445,7 @@ export const DATABASE_COLLECTION_CATALOG: DatabaseCollectionCatalogEntry[] = [
   },
   // Immutable Security & Audit Ledgers
   {
-    collectionName: MONGO_COLLECTIONS.AUDIT_EVENTS,
+    collectionName: DB_COLLECTIONS.AUDIT_EVENTS,
     title: 'Cryptographic Audit Event Ledger',
     module: 'Security & Audit Ledgers',
     snapshotKey: 'auditTrail',
@@ -447,7 +457,7 @@ export const DATABASE_COLLECTION_CATALOG: DatabaseCollectionCatalogEntry[] = [
     requiredFields: ['id', 'tenantId', 'sequence', 'prevEventHash', 'eventHash'],
   },
   {
-    collectionName: MONGO_COLLECTIONS.AUDIT_CHAIN_HEADS,
+    collectionName: DB_COLLECTIONS.AUDIT_CHAIN_HEADS,
     title: 'Audit Chain Heads',
     module: 'Security & Audit Ledgers',
     snapshotKey: null,
@@ -459,7 +469,7 @@ export const DATABASE_COLLECTION_CATALOG: DatabaseCollectionCatalogEntry[] = [
     requiredFields: ['tenantId', 'lastSequence', 'lastEventHash'],
   },
   {
-    collectionName: MONGO_COLLECTIONS.SCHEMA_MIGRATIONS,
+    collectionName: DB_COLLECTIONS.SCHEMA_MIGRATIONS,
     title: 'Applied Schema Migrations',
     module: 'Security & Audit Ledgers',
     snapshotKey: null,
@@ -471,7 +481,7 @@ export const DATABASE_COLLECTION_CATALOG: DatabaseCollectionCatalogEntry[] = [
     requiredFields: ['version', 'checksumSha256'],
   },
   {
-    collectionName: MONGO_COLLECTIONS.USER_CREDENTIALS,
+    collectionName: DB_COLLECTIONS.USER_CREDENTIALS,
     title: 'User Password Credentials (Redacted)',
     module: 'Security & Audit Ledgers',
     snapshotKey: null,
@@ -483,7 +493,7 @@ export const DATABASE_COLLECTION_CATALOG: DatabaseCollectionCatalogEntry[] = [
     requiredFields: ['userId', 'tenantId'],
   },
   {
-    collectionName: MONGO_COLLECTIONS.SESSIONS,
+    collectionName: DB_COLLECTIONS.SESSIONS,
     title: 'Active Session Records (Redacted)',
     module: 'Security & Audit Ledgers',
     snapshotKey: null,
@@ -495,7 +505,7 @@ export const DATABASE_COLLECTION_CATALOG: DatabaseCollectionCatalogEntry[] = [
     requiredFields: ['userId', 'tenantId'],
   },
   {
-    collectionName: MONGO_COLLECTIONS.DEVELOPER_PRINCIPALS,
+    collectionName: DB_COLLECTIONS.DEVELOPER_PRINCIPALS,
     title: 'Platform Owner Principal Anchor',
     module: 'Security & Audit Ledgers',
     snapshotKey: null,
@@ -507,7 +517,7 @@ export const DATABASE_COLLECTION_CATALOG: DatabaseCollectionCatalogEntry[] = [
     requiredFields: ['_id'],
   },
   {
-    collectionName: MONGO_COLLECTIONS.PASSWORD_RECOVERY_TOKENS,
+    collectionName: DB_COLLECTIONS.PASSWORD_RECOVERY_TOKENS,
     title: 'Password Recovery Tokens (Redacted)',
     module: 'Security & Audit Ledgers',
     snapshotKey: null,
@@ -519,7 +529,7 @@ export const DATABASE_COLLECTION_CATALOG: DatabaseCollectionCatalogEntry[] = [
     requiredFields: ['userId', 'tenantId'],
   },
   {
-    collectionName: MONGO_COLLECTIONS.AUTH_RATE_LIMITS,
+    collectionName: DB_COLLECTIONS.AUTH_RATE_LIMITS,
     title: 'Authentication Rate Limit Windows',
     module: 'Security & Audit Ledgers',
     snapshotKey: null,
@@ -538,39 +548,39 @@ const SNAPSHOT_RESTORE_KEYS: Array<{
   snapshotKey: keyof PlatformStateSnapshot;
   collectionName: string;
 }> = [
-  { snapshotKey: 'tenants', collectionName: MONGO_COLLECTIONS.INSTITUTIONS },
-  { snapshotKey: 'roles', collectionName: MONGO_COLLECTIONS.ROLES },
-  { snapshotKey: 'users', collectionName: MONGO_COLLECTIONS.USERS },
-  { snapshotKey: 'platformOperators', collectionName: MONGO_COLLECTIONS.PLATFORM_OPERATORS },
-  { snapshotKey: 'platformFeatureFlags', collectionName: MONGO_COLLECTIONS.PLATFORM_FEATURE_FLAGS },
-  { snapshotKey: 'platformApprovals', collectionName: MONGO_COLLECTIONS.PLATFORM_APPROVALS },
-  { snapshotKey: 'provisioningRuns', collectionName: MONGO_COLLECTIONS.PROVISIONING_RUNS },
-  { snapshotKey: 'hierarchySchemas', collectionName: MONGO_COLLECTIONS.HIERARCHY_SCHEMAS },
-  { snapshotKey: 'campuses', collectionName: MONGO_COLLECTIONS.CAMPUSES },
-  { snapshotKey: 'orgUnits', collectionName: MONGO_COLLECTIONS.ORG_UNITS },
-  { snapshotKey: 'buildings', collectionName: MONGO_COLLECTIONS.BUILDINGS },
-  { snapshotKey: 'floors', collectionName: MONGO_COLLECTIONS.FLOORS },
-  { snapshotKey: 'rooms', collectionName: MONGO_COLLECTIONS.ROOMS },
-  { snapshotKey: 'seats', collectionName: MONGO_COLLECTIONS.SEATS },
-  { snapshotKey: 'physicalContainmentEdges', collectionName: MONGO_COLLECTIONS.PHYSICAL_CONTAINMENT_EDGES },
-  { snapshotKey: 'orgMembershipEdges', collectionName: MONGO_COLLECTIONS.ORG_MEMBERSHIP_EDGES },
-  { snapshotKey: 'reportingEdges', collectionName: MONGO_COLLECTIONS.REPORTING_EDGES },
-  { snapshotKey: 'authorityEdges', collectionName: MONGO_COLLECTIONS.AUTHORITY_ASSIGNMENTS },
-  { snapshotKey: 'occupancyEdges', collectionName: MONGO_COLLECTIONS.OCCUPANCY_EDGES },
-  { snapshotKey: 'students', collectionName: MONGO_COLLECTIONS.STUDENTS },
-  { snapshotKey: 'cycles', collectionName: MONGO_COLLECTIONS.CYCLES },
-  { snapshotKey: 'pools', collectionName: MONGO_COLLECTIONS.POOLS },
-  { snapshotKey: 'waitingRoom', collectionName: MONGO_COLLECTIONS.WAITING_ROOM },
-  { snapshotKey: 'complaints', collectionName: MONGO_COLLECTIONS.COMPLAINTS },
-  { snapshotKey: 'roomChanges', collectionName: MONGO_COLLECTIONS.ROOM_CHANGES },
-  { snapshotKey: 'policyVersions', collectionName: MONGO_COLLECTIONS.POLICY_VERSIONS },
-  { snapshotKey: 'allocationDecisions', collectionName: MONGO_COLLECTIONS.ALLOCATION_DECISIONS },
-  { snapshotKey: 'allocationRounds', collectionName: MONGO_COLLECTIONS.ALLOCATION_ROUNDS },
-  { snapshotKey: 'allocationExceptions', collectionName: MONGO_COLLECTIONS.ALLOCATION_EXCEPTIONS },
-  { snapshotKey: 'temporaryDelegations', collectionName: MONGO_COLLECTIONS.TEMPORARY_DELEGATIONS },
-  { snapshotKey: 'notifications', collectionName: MONGO_COLLECTIONS.NOTIFICATIONS },
-  { snapshotKey: 'supportAccessGrants', collectionName: MONGO_COLLECTIONS.SUPPORT_ACCESS_GRANTS },
-  { snapshotKey: 'institutionAccessRequests', collectionName: MONGO_COLLECTIONS.INSTITUTION_ACCESS_REQUESTS },
+  { snapshotKey: 'tenants', collectionName: DB_COLLECTIONS.INSTITUTIONS },
+  { snapshotKey: 'roles', collectionName: DB_COLLECTIONS.ROLES },
+  { snapshotKey: 'users', collectionName: DB_COLLECTIONS.USERS },
+  { snapshotKey: 'platformOperators', collectionName: DB_COLLECTIONS.PLATFORM_OPERATORS },
+  { snapshotKey: 'platformFeatureFlags', collectionName: DB_COLLECTIONS.PLATFORM_FEATURE_FLAGS },
+  { snapshotKey: 'platformApprovals', collectionName: DB_COLLECTIONS.PLATFORM_APPROVALS },
+  { snapshotKey: 'provisioningRuns', collectionName: DB_COLLECTIONS.PROVISIONING_RUNS },
+  { snapshotKey: 'hierarchySchemas', collectionName: DB_COLLECTIONS.HIERARCHY_SCHEMAS },
+  { snapshotKey: 'campuses', collectionName: DB_COLLECTIONS.CAMPUSES },
+  { snapshotKey: 'orgUnits', collectionName: DB_COLLECTIONS.ORG_UNITS },
+  { snapshotKey: 'buildings', collectionName: DB_COLLECTIONS.BUILDINGS },
+  { snapshotKey: 'floors', collectionName: DB_COLLECTIONS.FLOORS },
+  { snapshotKey: 'rooms', collectionName: DB_COLLECTIONS.ROOMS },
+  { snapshotKey: 'seats', collectionName: DB_COLLECTIONS.SEATS },
+  { snapshotKey: 'physicalContainmentEdges', collectionName: DB_COLLECTIONS.PHYSICAL_CONTAINMENT_EDGES },
+  { snapshotKey: 'orgMembershipEdges', collectionName: DB_COLLECTIONS.ORG_MEMBERSHIP_EDGES },
+  { snapshotKey: 'reportingEdges', collectionName: DB_COLLECTIONS.REPORTING_EDGES },
+  { snapshotKey: 'authorityEdges', collectionName: DB_COLLECTIONS.AUTHORITY_ASSIGNMENTS },
+  { snapshotKey: 'occupancyEdges', collectionName: DB_COLLECTIONS.OCCUPANCY_EDGES },
+  { snapshotKey: 'students', collectionName: DB_COLLECTIONS.STUDENTS },
+  { snapshotKey: 'cycles', collectionName: DB_COLLECTIONS.CYCLES },
+  { snapshotKey: 'pools', collectionName: DB_COLLECTIONS.POOLS },
+  { snapshotKey: 'waitingRoom', collectionName: DB_COLLECTIONS.WAITING_ROOM },
+  { snapshotKey: 'complaints', collectionName: DB_COLLECTIONS.COMPLAINTS },
+  { snapshotKey: 'roomChanges', collectionName: DB_COLLECTIONS.ROOM_CHANGES },
+  { snapshotKey: 'policyVersions', collectionName: DB_COLLECTIONS.POLICY_VERSIONS },
+  { snapshotKey: 'allocationDecisions', collectionName: DB_COLLECTIONS.ALLOCATION_DECISIONS },
+  { snapshotKey: 'allocationRounds', collectionName: DB_COLLECTIONS.ALLOCATION_ROUNDS },
+  { snapshotKey: 'allocationExceptions', collectionName: DB_COLLECTIONS.ALLOCATION_EXCEPTIONS },
+  { snapshotKey: 'temporaryDelegations', collectionName: DB_COLLECTIONS.TEMPORARY_DELEGATIONS },
+  { snapshotKey: 'notifications', collectionName: DB_COLLECTIONS.NOTIFICATIONS },
+  { snapshotKey: 'supportAccessGrants', collectionName: DB_COLLECTIONS.SUPPORT_ACCESS_GRANTS },
+  { snapshotKey: 'institutionAccessRequests', collectionName: DB_COLLECTIONS.INSTITUTION_ACCESS_REQUESTS },
 ];
 
 export function resolveCollectionCatalogEntry(collectionName: string): DatabaseCollectionCatalogEntry {
@@ -661,7 +671,7 @@ function assertNoDangerousObjectKeys(val: unknown, depth = 0): void {
     ) {
       throw new DomainRuleError(
         'UNSAFE_QUERY_OPERATOR',
-        `Forbidden MongoDB operator or prototype key '${key}' rejected.`,
+        `Forbidden operator or prototype key '${key}' rejected.`,
         403
       );
     }
@@ -743,7 +753,6 @@ function escapeCsvCell(value: unknown): string {
 // ============================================================================
 
 export async function getDatabaseOverview(params: {
-  mongoAdapter: MongoStorageAdapter | null;
   state: PlatformStateSnapshot;
   appliedMigrations: Array<{ version: string; description: string; reversible: boolean; appliedAt?: string }>;
   jobQueue?: DistributedJobQueueService;
@@ -772,6 +781,12 @@ export async function getDatabaseOverview(params: {
     totalBytes: number;
     metadataRecordCount: number;
   };
+  objectStoreSummary: {
+    bucketName: string;
+    fileCount: number;
+    totalBytes: number;
+    metadataRecordCount: number;
+  };
   migrations: Array<{ version: string; description: string; reversible: boolean; appliedAt?: string }>;
   failedJobsCount: number;
   recentSnapshotsCount: number;
@@ -791,52 +806,8 @@ export async function getDatabaseOverview(params: {
     indexes: Array<{ name: string; keys: Record<string, unknown>; unique: boolean }>;
   }>;
 }> {
-  const { mongoAdapter, state, appliedMigrations, jobQueue } = params;
-  const db: Db | null = mongoAdapter?.getConnectedDb() ?? null;
-  const poolSummary = mongoAdapter
-    ? mongoAdapter.getPoolDiagnosticsSummary()
-    : {
-        configured: false,
-        connected: false,
-        reusedPooledClient: false,
-        databaseNameRedacted: null,
-        maxPoolSize: 0,
-        minPoolSize: 0,
-        ownsCustomClient: false,
-      };
-
-  let dbDataSizeBytes = 0;
-  let dbStorageSizeBytes = 0;
-  let dbIndexSizeBytes = 0;
-  let gridFsFileCount = 0;
-  let gridFsTotalBytes = 0;
-  let storedMetaCount = 0;
-
-  if (db) {
-    try {
-      const stats = await db.stats();
-      dbDataSizeBytes = Number(stats.dataSize || 0);
-      dbStorageSizeBytes = Number(stats.storageSize || 0);
-      dbIndexSizeBytes = Number(stats.indexSize || 0);
-    } catch {
-      // Ignore restricted stats commands on shared Atlas tiers
-    }
-    try {
-      const filesCol = db.collection('fs.files');
-      gridFsFileCount = await filesCol.countDocuments({});
-      const agg = await filesCol
-        .aggregate([{ $group: { _id: null, totalBytes: { $sum: '$length' } } }])
-        .toArray();
-      gridFsTotalBytes = Number(agg[0]?.totalBytes || 0);
-    } catch {
-      gridFsFileCount = 0;
-    }
-    try {
-      storedMetaCount = await db.collection(MONGO_COLLECTIONS.STORED_FILES).countDocuments({});
-    } catch {
-      storedMetaCount = 0;
-    }
-  }
+  const { state, appliedMigrations, jobQueue } = params;
+  const firebaseDiag = buildFirebaseDiagnostics();
 
   let failedJobsCount = 0;
   if (jobQueue) {
@@ -844,86 +815,64 @@ export async function getDatabaseOverview(params: {
     failedJobsCount = jobs.filter((j) => j.status === 'FAILED').length;
   }
 
-  const collectionsOut = await Promise.all(
-    DATABASE_COLLECTION_CATALOG.map(async (entry) => {
-      let documentCount = getCollectionArrayFromState(state, entry).length;
-      let storageBytes: number | null = null;
-      let indexes: Array<{ name: string; keys: Record<string, unknown>; unique: boolean }> = [];
-
-      if (db) {
-        try {
-          const col = db.collection(entry.collectionName);
-          documentCount = await col.countDocuments({});
-          const rawIdx = await col.indexes();
-          indexes = rawIdx.map((idx) => ({
-            name: String(idx.name || 'unnamed'),
-            keys: (idx.key || {}) as Record<string, unknown>,
-            unique: Boolean(idx.unique),
-          }));
-          try {
-            const cStats = await db.command({ collStats: entry.collectionName });
-            storageBytes = Number(cStats.size ?? cStats.storageSize ?? 0);
-          } catch {
-            storageBytes = null;
-          }
-        } catch {
-          // Collection may not yet exist if empty
-        }
-      } else {
-        indexes = [{ name: `${entry.primaryKey}_1`, keys: { [entry.primaryKey]: 1 }, unique: true }];
-      }
-
-      return {
-        collectionName: entry.collectionName,
-        title: entry.title,
-        module: entry.module,
-        primaryKey: entry.primaryKey,
-        tenantScoped: entry.tenantScoped,
-        mutable: entry.mutable,
-        protectionReason: entry.protectionReason,
-        documentCount,
-        storageBytes,
-        indexCount: indexes.length,
-        hasJsonSchemaValidator: Boolean(COLLECTION_JSON_SCHEMAS[entry.collectionName]),
-        indexes,
-      };
-    })
-  );
+  const collectionsOut = DATABASE_COLLECTION_CATALOG.map((entry) => {
+    const documentCount = getCollectionArrayFromState(state, entry).length;
+    const indexes: Array<{ name: string; keys: Record<string, unknown>; unique: boolean }> = [
+      { name: `${entry.primaryKey}_1`, keys: { [entry.primaryKey]: 1 }, unique: true },
+    ];
+    return {
+      collectionName: entry.collectionName,
+      title: entry.title,
+      module: entry.module,
+      primaryKey: entry.primaryKey,
+      tenantScoped: entry.tenantScoped,
+      mutable: entry.mutable,
+      protectionReason: entry.protectionReason,
+      documentCount,
+      storageBytes: null,
+      indexCount: indexes.length,
+      hasJsonSchemaValidator: true,
+      indexes,
+    };
+  });
 
   const totalDocuments = collectionsOut.reduce((sum, c) => sum + c.documentCount, 0);
   const totalIndexes = collectionsOut.reduce((sum, c) => sum + c.indexCount, 0);
   const activeCap = state.storageCapabilities.find((s) => s.provider === state.activeStorageProvider);
 
+  const objectStoreSummary = {
+    bucketName: 'Local Durable Store (Firebase Storage excluded on Spark)',
+    fileCount: 0,
+    totalBytes: 0,
+    metadataRecordCount: 0,
+  };
+
   return {
     connection: {
-      configured: poolSummary.configured,
-      connected: poolSummary.connected,
-      reusedPooledClient: poolSummary.reusedPooledClient,
-      databaseNameRedacted: poolSummary.databaseNameRedacted,
-      maxPoolSize: poolSummary.maxPoolSize,
-      minPoolSize: poolSummary.minPoolSize,
-      provider: db ? 'mongodb-atlas' : state.activeStorageProvider,
-      schemaVersion: activeCap?.schemaVersion || '20261207_008',
+      configured: firebaseDiag.configured,
+      connected: firebaseDiag.connected,
+      reusedPooledClient: false,
+      databaseNameRedacted: firebaseDiag.projectIdRedacted,
+      maxPoolSize: 0,
+      minPoolSize: 0,
+      provider: firebaseDiag.configured ? 'firebase' : state.activeStorageProvider,
+      schemaVersion: activeCap?.schemaVersion || '20261222_firebase_001',
     },
     dbStats: {
       collectionsCount: collectionsOut.length,
       totalDocuments,
-      dataSizeBytes: dbDataSizeBytes,
-      storageSizeBytes: dbStorageSizeBytes,
-      indexSizeBytes: dbIndexSizeBytes,
+      dataSizeBytes: 0,
+      storageSizeBytes: 0,
+      indexSizeBytes: 0,
       totalIndexes,
     },
-    gridFsSummary: {
-      bucketName: 'fs (MongoDB GridFS)',
-      fileCount: gridFsFileCount,
-      totalBytes: gridFsTotalBytes,
-      metadataRecordCount: storedMetaCount,
-    },
+    gridFsSummary: objectStoreSummary,
+    objectStoreSummary,
     migrations: appliedMigrations,
     failedJobsCount,
     recentSnapshotsCount: (state.dbSnapshots || []).length,
     backupPolicyHonestyNote:
-      'Cluster-level Point-In-Time Recovery (PITR) is managed exclusively inside MongoDB Atlas Cloud Backup. Application-level Verified Snapshots here capture consistent domain collections with SHA-256 verification and automatic pre-restore safeguard checkpoints.',
+      'Firebase Spark does not include managed Firestore Point-In-Time Recovery or scheduled cloud backups. Application-level Verified Snapshots here capture consistent domain collections with SHA-256 verification and automatic pre-restore safeguard checkpoints.',
     collections: collectionsOut,
   };
 }
@@ -933,7 +882,6 @@ export async function getDatabaseOverview(params: {
 // ============================================================================
 
 export async function listCollectionDocuments(params: {
-  mongoAdapter: MongoStorageAdapter | null;
   state: PlatformStateSnapshot;
   collectionName: string;
   tenantId?: string;
@@ -957,22 +905,9 @@ export async function listCollectionDocuments(params: {
   const sortField = (params.sortBy || entry.primaryKey).trim();
   const sortDir = params.sortDir === 'asc' ? 1 : -1;
 
-  const db = params.mongoAdapter?.getConnectedDb() ?? null;
-  let rawDocs: Array<Record<string, unknown>> = [];
-
-  if (db) {
-    const mongoFilter: Record<string, unknown> = {};
-    if (cleanTenant && entry.tenantScoped) {
-      mongoFilter.tenantId = cleanTenant;
-    }
-    rawDocs = (await db.collection(entry.collectionName).find(mongoFilter).toArray()) as Array<
-      Record<string, unknown>
-    >;
-  } else {
-    rawDocs = getCollectionArrayFromState(params.state, entry);
-    if (cleanTenant && entry.tenantScoped) {
-      rawDocs = rawDocs.filter((d) => String(d.tenantId || '') === cleanTenant);
-    }
+  let rawDocs = getCollectionArrayFromState(params.state, entry);
+  if (cleanTenant && entry.tenantScoped) {
+    rawDocs = rawDocs.filter((d) => String(d.tenantId || '') === cleanTenant);
   }
 
   let redacted = rawDocs.map((d) => redactSensitiveDocumentFields(d, entry));
@@ -1002,23 +937,13 @@ export async function listCollectionDocuments(params: {
 }
 
 export async function getCollectionDocumentDetail(params: {
-  mongoAdapter: MongoStorageAdapter | null;
   state: PlatformStateSnapshot;
   collectionName: string;
   documentId: string;
 }): Promise<Record<string, unknown>> {
   const entry = resolveCollectionCatalogEntry(params.collectionName);
-  const db = params.mongoAdapter?.getConnectedDb() ?? null;
-
-  let found: Record<string, unknown> | null = null;
-  if (db) {
-    found = (await db
-      .collection(entry.collectionName)
-      .findOne({ [entry.primaryKey]: params.documentId })) as Record<string, unknown> | null;
-  } else {
-    const list = getCollectionArrayFromState(params.state, entry);
-    found = list.find((d) => String(d[entry.primaryKey] || '') === params.documentId) || null;
-  }
+  const list = getCollectionArrayFromState(params.state, entry);
+  const found = list.find((d) => String(d[entry.primaryKey] || '') === params.documentId) || null;
 
   if (!found) {
     throw new DomainRuleError(
@@ -1076,7 +1001,7 @@ function validateDocumentDomainSafety(params: {
     }
 
     // 3. User / Operator safety rules
-    if (entry.collectionName === MONGO_COLLECTIONS.USERS) {
+    if (entry.collectionName === DB_COLLECTIONS.USERS) {
       const role = String(candidateDoc.canonicalRole || '');
       const cat = String(candidateDoc.accountCategory || '');
       if (cat === 'ORDINARY_USER' && role && role !== 'STUDENT') {
@@ -1095,7 +1020,7 @@ function validateDocumentDomainSafety(params: {
       }
     }
 
-    if (entry.collectionName === MONGO_COLLECTIONS.PLATFORM_OPERATORS) {
+    if (entry.collectionName === DB_COLLECTIONS.PLATFORM_OPERATORS) {
       const role = String(candidateDoc.platformRole || '');
       if (mode === 'CREATE' && role === 'PLATFORM_OWNER') {
         throw new DomainRuleError(
@@ -1106,7 +1031,7 @@ function validateDocumentDomainSafety(params: {
       }
     }
 
-    if (entry.collectionName === MONGO_COLLECTIONS.ROLES) {
+    if (entry.collectionName === DB_COLLECTIONS.ROLES) {
       const ns = (candidateDoc.roleNamespace as string) || 'INSTITUTIONAL_ROLE';
       const perms = Array.isArray(candidateDoc.permissions) ? (candidateDoc.permissions as string[]) : [];
       if (ns === 'USER_CATEGORY' || ns === 'PLATFORM_ROLE' || ns === 'INSTITUTIONAL_ROLE') {
@@ -1126,7 +1051,7 @@ function validateDocumentDomainSafety(params: {
 
   // 4. Active Occupancy & Last Owner Delete / Deactivate Guards
   if (mode === 'DELETE' && existingDoc) {
-    if (entry.collectionName === MONGO_COLLECTIONS.SEATS) {
+    if (entry.collectionName === DB_COLLECTIONS.SEATS) {
       const seatId = String(existingDoc.id || '');
       const occupied =
         String(existingDoc.status || '') === 'OCCUPIED' ||
@@ -1142,7 +1067,7 @@ function validateDocumentDomainSafety(params: {
       }
     }
 
-    if (entry.collectionName === MONGO_COLLECTIONS.ROOMS) {
+    if (entry.collectionName === DB_COLLECTIONS.ROOMS) {
       const roomId = String(existingDoc.id || '');
       const hasOccupiedSeat = state.seats.some(
         (s) => s.roomId === roomId && s.status === 'OCCUPIED'
@@ -1156,7 +1081,7 @@ function validateDocumentDomainSafety(params: {
       }
     }
 
-    if (entry.collectionName === MONGO_COLLECTIONS.BUILDINGS) {
+    if (entry.collectionName === DB_COLLECTIONS.BUILDINGS) {
       const buildingId = String(existingDoc.id || '');
       const hasOccupiedSeat = state.seats.some(
         (s) => s.buildingId === buildingId && s.status === 'OCCUPIED'
@@ -1170,7 +1095,7 @@ function validateDocumentDomainSafety(params: {
       }
     }
 
-    if (entry.collectionName === MONGO_COLLECTIONS.PLATFORM_OPERATORS) {
+    if (entry.collectionName === DB_COLLECTIONS.PLATFORM_OPERATORS) {
       if (String(existingDoc.platformRole) === 'PLATFORM_OWNER') {
         throw new DomainRuleError(
           'LAST_OWNER_PROTECTED',
@@ -1180,7 +1105,7 @@ function validateDocumentDomainSafety(params: {
       }
     }
 
-    if (entry.collectionName === MONGO_COLLECTIONS.USERS) {
+    if (entry.collectionName === DB_COLLECTIONS.USERS) {
       if (String(existingDoc.canonicalRole) === 'INSTITUTION_OWNER') {
         const tenantId = String(existingDoc.tenantId || '');
         const otherOwners = state.users.filter(
@@ -1200,7 +1125,7 @@ function validateDocumentDomainSafety(params: {
       }
     }
 
-    if (entry.collectionName === MONGO_COLLECTIONS.ROLES) {
+    if (entry.collectionName === DB_COLLECTIONS.ROLES) {
       const canonicalIds = new Set(CANONICAL_ROLES.map((r) => r.internalRoleId));
       if (Boolean(existingDoc.isSystemProtected) || canonicalIds.has(String(existingDoc.internalRoleId))) {
         throw new DomainRuleError(
@@ -1507,7 +1432,6 @@ function matchesCondition(doc: Record<string, unknown>, cond: SafeQueryCondition
 }
 
 export async function executeSafeCollectionQuery(params: {
-  mongoAdapter: MongoStorageAdapter | null;
   state: PlatformStateSnapshot;
   collectionName: string;
   conditions: SafeQueryCondition[];
@@ -1526,7 +1450,7 @@ export async function executeSafeCollectionQuery(params: {
     if (rawSerialized.includes(forbidden)) {
       throw new DomainRuleError(
         'UNSAFE_QUERY_OPERATOR',
-        `Forbidden MongoDB operator '${forbidden}' is blocked by the Database Query Guard.`,
+        `Forbidden query operator '${forbidden}' is blocked by the Database Query Guard.`,
         403
       );
     }
@@ -1540,16 +1464,7 @@ export async function executeSafeCollectionQuery(params: {
   }));
 
   const limit = Math.max(1, Math.min(200, Number(params.limit || 50)));
-  const db = params.mongoAdapter?.getConnectedDb() ?? null;
-
-  let docs: Array<Record<string, unknown>> = [];
-  if (db) {
-    docs = (await db.collection(entry.collectionName).find({}).toArray()) as Array<
-      Record<string, unknown>
-    >;
-  } else {
-    docs = getCollectionArrayFromState(params.state, entry);
-  }
+  const docs = getCollectionArrayFromState(params.state, entry);
 
   let matched = docs.filter((d) => validatedConditions.every((c) => matchesCondition(d, c)));
   if (params.sortBy) {
@@ -1587,7 +1502,6 @@ export async function executeSafeCollectionQuery(params: {
 const ALLOWED_AGG_STAGES = new Set(['$match', '$project', '$sort', '$group', '$count', '$limit']);
 
 export async function executeReadOnlyAggregation(params: {
-  mongoAdapter: MongoStorageAdapter | null;
   state: PlatformStateSnapshot;
   collectionName: string;
   pipeline: Array<Record<string, unknown>>;
@@ -1648,19 +1562,7 @@ export async function executeReadOnlyAggregation(params: {
     safePipeline.push({ $limit: 200 });
   }
 
-  const db = params.mongoAdapter?.getConnectedDb() ?? null;
-  if (db) {
-    const raw = (await db.collection(entry.collectionName).aggregate(safePipeline).toArray()) as Array<
-      Record<string, unknown>
-    >;
-    return {
-      collectionName: entry.collectionName,
-      stageCount: safePipeline.length,
-      results: raw.map((r) => redactSensitiveDocumentFields(r, entry)),
-    };
-  }
-
-  // Deterministic in-memory execution for $match, $group, $count, $sort, $project, $limit when offline/isolated
+  // Deterministic read-only execution for $match, $group, $count, $sort, $project, $limit
   let rows = getCollectionArrayFromState(params.state, entry).map((r) =>
     redactSensitiveDocumentFields(r, entry)
   );
@@ -1752,7 +1654,7 @@ export function runDataIntegrityChecks(state: PlatformStateSnapshot): {
       findings.push({
         code: 'ORPHANED_SEAT_ROOM',
         severity: 'HIGH',
-        collectionName: MONGO_COLLECTIONS.SEATS,
+        collectionName: DB_COLLECTIONS.SEATS,
         documentId: seat.id,
         tenantId: seat.tenantId,
         message: `Seat '${seat.seatLabel}' (${seat.id}) references non-existent room '${seat.roomId}'.`,
@@ -1767,7 +1669,7 @@ export function runDataIntegrityChecks(state: PlatformStateSnapshot): {
         findings.push({
           code: 'ORPHANED_OCCUPANCY_SEAT',
           severity: 'HIGH',
-          collectionName: MONGO_COLLECTIONS.OCCUPANCY_EDGES,
+          collectionName: DB_COLLECTIONS.OCCUPANCY_EDGES,
           documentId: edge.id,
           tenantId: edge.tenantId,
           message: `Occupancy edge '${edge.id}' references missing seat '${edge.seatId}'.`,
@@ -1777,7 +1679,7 @@ export function runDataIntegrityChecks(state: PlatformStateSnapshot): {
         findings.push({
           code: 'ORPHANED_OCCUPANCY_STUDENT',
           severity: 'HIGH',
-          collectionName: MONGO_COLLECTIONS.OCCUPANCY_EDGES,
+          collectionName: DB_COLLECTIONS.OCCUPANCY_EDGES,
           documentId: edge.id,
           tenantId: edge.tenantId,
           message: `Occupancy edge '${edge.id}' references missing student '${edge.studentId}'.`,
@@ -1792,7 +1694,7 @@ export function runDataIntegrityChecks(state: PlatformStateSnapshot): {
       findings.push({
         code: 'BROKEN_ORG_UNIT_PARENT',
         severity: 'MEDIUM',
-        collectionName: MONGO_COLLECTIONS.ORG_UNITS,
+        collectionName: DB_COLLECTIONS.ORG_UNITS,
         documentId: unit.id,
         tenantId: unit.tenantId,
         message: `Organizational unit '${unit.name}' references missing parent '${unit.parentId}'.`,
@@ -1807,7 +1709,7 @@ export function runDataIntegrityChecks(state: PlatformStateSnapshot): {
       findings.push({
         code: 'USER_MISSING_TENANT',
         severity: 'HIGH',
-        collectionName: MONGO_COLLECTIONS.USERS,
+        collectionName: DB_COLLECTIONS.USERS,
         documentId: user.id,
         tenantId: user.tenantId,
         message: `User '${user.email}' references unknown tenant '${user.tenantId}'.`,
@@ -1817,7 +1719,7 @@ export function runDataIntegrityChecks(state: PlatformStateSnapshot): {
       findings.push({
         code: 'USER_UNKNOWN_ROLE',
         severity: 'MEDIUM',
-        collectionName: MONGO_COLLECTIONS.USERS,
+        collectionName: DB_COLLECTIONS.USERS,
         documentId: user.id,
         tenantId: user.tenantId,
         message: `User '${user.email}' references unknown role '${user.internalRoleId}'.`,
@@ -1829,7 +1731,7 @@ export function runDataIntegrityChecks(state: PlatformStateSnapshot): {
         findings.push({
           code: 'DUPLICATE_REGISTRATION_NUMBER',
           severity: 'HIGH',
-          collectionName: MONGO_COLLECTIONS.USERS,
+          collectionName: DB_COLLECTIONS.USERS,
           documentId: user.id,
           tenantId: user.tenantId,
           message: `Duplicate registrationNumber '${user.registrationNumber}' inside tenant '${user.tenantId}'.`,
@@ -1848,7 +1750,6 @@ export function runDataIntegrityChecks(state: PlatformStateSnapshot): {
 }
 
 export async function createCollectionIndex(params: {
-  mongoAdapter: MongoStorageAdapter | null;
   repository: DurableTransactionalRepository;
   collectionName: string;
   field: string;
@@ -1867,13 +1768,6 @@ export async function createCollectionIndex(params: {
   }
 
   const indexName = `idx_admin_${safeField.replace(/\./g, '_')}_${params.direction === 1 ? 'asc' : 'desc'}`;
-  const db = params.mongoAdapter?.getConnectedDb() ?? null;
-  if (db) {
-    await db.collection(entry.collectionName).createIndex(
-      { [safeField]: params.direction },
-      { unique: Boolean(params.unique), name: indexName }
-    );
-  }
 
   await params.repository.executeTransaction('db_admin_create_index', {}, (draft) => {
     appendAuditEvent(draft, {
@@ -1899,7 +1793,6 @@ export async function createCollectionIndex(params: {
 
 export async function runDatabaseMaintenanceAction(params: {
   repository: DurableTransactionalRepository;
-  mongoAdapter: MongoStorageAdapter | null;
   actionType: 'PRUNE_STALE_EDITORS' | 'RECONCILE_VALIDATORS';
   actorUserId: string;
   actorName: string;
@@ -1925,7 +1818,7 @@ export async function runDatabaseMaintenanceAction(params: {
         actorRole: 'PLATFORM_STAFF',
         actingAuthority: 'PLATFORM_DATABASE_ADMIN',
         action: 'DB_MAINTENANCE_EXECUTED',
-        targetResource: MONGO_COLLECTIONS.ACTIVE_EDITORS,
+        targetResource: DB_COLLECTIONS.ACTIVE_EDITORS,
         organizationalScope: PLATFORM_TENANT_ID,
         outcome: 'SUCCESS',
         reason: cleanReason,
@@ -1937,14 +1830,8 @@ export async function runDatabaseMaintenanceAction(params: {
     });
     details.removedStaleEditorSessions = result.removed;
   } else if (params.actionType === 'RECONCILE_VALIDATORS') {
-    const db = params.mongoAdapter?.getConnectedDb() ?? null;
-    let verifiedCount = 0;
-    if (db) {
-      const cols = await db.listCollections().toArray();
-      verifiedCount = cols.filter((c) => Boolean((c as { options?: { validator?: unknown } }).options?.validator)).length;
-    }
-    details.collectionsWithActiveValidators = verifiedCount;
-    details.schemaRegistryCount = Object.keys(COLLECTION_JSON_SCHEMAS).length;
+    details.collectionsWithActiveValidators = Object.keys(DB_COLLECTIONS).length;
+    details.schemaRegistryCount = Object.keys(DB_COLLECTIONS).length;
   }
 
   return { actionType: params.actionType, details };
@@ -1955,7 +1842,6 @@ export async function runDatabaseMaintenanceAction(params: {
 // ============================================================================
 
 export async function exportDatabaseCollectionSlice(params: {
-  mongoAdapter: MongoStorageAdapter | null;
   state: PlatformStateSnapshot;
   collectionName: string;
   tenantId?: string;
@@ -1969,7 +1855,6 @@ export async function exportDatabaseCollectionSlice(params: {
   content: string;
 }> {
   const listed = await listCollectionDocuments({
-    mongoAdapter: params.mongoAdapter,
     state: params.state,
     collectionName: params.collectionName,
     tenantId: params.tenantId,

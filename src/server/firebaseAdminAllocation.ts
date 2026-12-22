@@ -1,0 +1,1477 @@
+/**
+ * @license
+ * SPDX-License-Identifier: Apache-2.0
+ *
+ * Authoritative Firebase Admin Firestore Transaction Engine for Vercel Serverless Functions.
+ *
+ * Non-Negotiable Invariants Enforced Inside Every ACID Firestore Transaction:
+ * 1. Maximum cycle capacity: 20 = 15 Standard (75%) + 5 Reserved Priority (25%).
+ * 2. Standard admissions may NEVER consume protected priority places while `priorityWindowOpen === true`.
+ * 3. Closing the priority window releases ONLY unused reserved priority places without exceeding 20.
+ * 4. Lazy atomic turn expiration runs inside every join/claim/advance call so expired turns are
+ *    reclaimed deterministically even under Vercel Hobby's daily cron ceiling.
+ * 5. Zero client authority: seat claims, waiting-room ordering, penalties, custom claims, and
+ *    hash-chained audit events execute strictly inside server-side Admin SDK transactions.
+ * 6. Zero dependency on `server.ts`, AI Studio dev server, MongoDB, or `local_transactional`.
+ */
+
+import crypto from 'node:crypto';
+import {
+  getFirebaseAdminEnvConfig,
+  ServerlessHttpError,
+  claimsToActor,
+  type ThreeTierCategory,
+  type VerifiedActor,
+} from './vercelAuthAndHttp';
+
+export type DocRecord = Record<string, unknown>;
+
+export interface FirestoreQueryFilter {
+  field: string;
+  op: '==' | '<=' | '<' | '>=' | '>';
+  value: unknown;
+}
+
+export interface FirestoreTx {
+  get(docPath: string): Promise<DocRecord | null>;
+  list(collectionPath: string, filters?: FirestoreQueryFilter[]): Promise<Array<{ id: string; data: DocRecord }>>;
+  set(docPath: string, data: DocRecord): void;
+  update(docPath: string, patch: DocRecord): void;
+  delete(docPath: string): void;
+}
+
+export interface TransactionalStore {
+  runTransaction<T>(fn: (tx: FirestoreTx) => Promise<T>): Promise<T>;
+  mirrorLiveState?(paths: Record<string, DocRecord | null>): Promise<void>;
+}
+
+export interface AdminAuthAdapter {
+  verifyIdToken(idToken: string, checkRevoked?: boolean): Promise<Record<string, unknown>>;
+  setCustomUserClaims(uid: string, claims: Record<string, unknown>): Promise<void>;
+  revokeRefreshTokens(uid: string): Promise<void>;
+}
+
+export interface AllocationPoolDoc {
+  id: string;
+  tenantId: string;
+  cycleId: string;
+  poolCode: 'GENERAL' | 'MERIT';
+  maxTotalAdmissions: number;
+  standardCapBeforeRelease: number;
+  reservedPriorityPlaces: number;
+  admittedStandardCount: number;
+  admittedPriorityCount: number;
+  totalAdmittedCount: number;
+  priorityWindowOpen: boolean;
+  activeTurnStudentId: string | null;
+  activeTurnEntryId: string | null;
+  turnExpiresAt: string | null;
+  turnDurationSeconds: number;
+  updatedAt: number;
+}
+
+export interface WaitingRoomDoc {
+  id: string;
+  tenantId: string;
+  cycleId: string;
+  poolId: string;
+  poolCode: 'GENERAL' | 'MERIT';
+  studentId: string;
+  quotaCategory: 'STANDARD' | 'PRIORITY';
+  priorityRank: number;
+  status: 'WAITING' | 'ACTIVE_TURN' | 'CONFIRMED' | 'EXPIRED' | 'CANCELLED' | 'PENALIZED';
+  joinedAt: string;
+  joinedSeq: number;
+  activatedAt: string | null;
+  turnExpiresAt: string | null;
+  confirmedSeatId: string | null;
+  idempotencyKey: string | null;
+}
+
+const DEFAULT_TURN_DURATION_SECONDS = 300;
+const ALLOWED_OFFICE_ROLES = new Set([
+  'CHIEF_WARDEN',
+  'WARDEN',
+  'DEPUTY_WARDEN',
+  'HOSTEL_OFFICE',
+]);
+const ALLOWED_PLATFORM_ROLES = new Set([
+  'PLATFORM_OWNER',
+  'PLATFORM_ADMIN',
+  'PLATFORM_APPROVER',
+  'PLATFORM_OPERATOR',
+  'PLATFORM_AUDITOR',
+]);
+
+let cachedAdminBundle: {
+  store: TransactionalStore;
+  auth: AdminAuthAdapter;
+} | null = null;
+
+function applyOp(actual: unknown, op: FirestoreQueryFilter['op'], expected: unknown): boolean {
+  if (op === '==') return actual === expected;
+  if (typeof actual === 'number' && typeof expected === 'number') {
+    if (op === '<=') return actual <= expected;
+    if (op === '<') return actual < expected;
+    if (op === '>=') return actual >= expected;
+    if (op === '>') return actual > expected;
+  }
+  if (typeof actual === 'string' && typeof expected === 'string') {
+    if (op === '<=') return actual <= expected;
+    if (op === '<') return actual < expected;
+    if (op === '>=') return actual >= expected;
+    if (op === '>') return actual > expected;
+  }
+  return false;
+}
+
+/**
+ * Lazily initializes the official Firebase Admin SDK from split server-only env vars.
+ * Fails closed with HTTP 503 when Admin credentials are not configured in Vercel.
+ */
+export async function getFirebaseAdminRuntime(): Promise<{
+  store: TransactionalStore;
+  auth: AdminAuthAdapter;
+}> {
+  if (cachedAdminBundle) return cachedAdminBundle;
+
+  const cfg = getFirebaseAdminEnvConfig();
+  if (!cfg.configured || !cfg.projectId || !cfg.clientEmail || !cfg.privateKey) {
+    throw new ServerlessHttpError(
+      'FIREBASE_ADMIN_NOT_CONFIGURED',
+      `Server-side Firebase Admin credentials missing: ${cfg.missingFields.join(', ')}. Configure split FIREBASE_ADMIN_* variables in Vercel server environment.`,
+      503
+    );
+  }
+
+  const { initializeApp, getApps, getApp, cert } = await import('firebase-admin/app');
+  const { getFirestore } = await import('firebase-admin/firestore');
+  const { getAuth } = await import('firebase-admin/auth');
+
+  const app =
+    getApps().length > 0
+      ? getApp()
+      : initializeApp({
+          credential: cert({
+            projectId: cfg.projectId,
+            clientEmail: cfg.clientEmail,
+            privateKey: cfg.privateKey,
+          }),
+          databaseURL: cfg.databaseURL || undefined,
+        });
+
+  const db = getFirestore(app);
+  const adminAuth = getAuth(app);
+
+  interface RtdbRef {
+    set: (v: unknown) => Promise<void>;
+    remove: () => Promise<void>;
+  }
+  interface RtdbMirror {
+    ref: (p: string) => RtdbRef;
+  }
+  const rtdb: RtdbMirror | null = cfg.databaseURL
+    ? ((await import('firebase-admin/database')).getDatabase(app) as unknown as RtdbMirror)
+    : null;
+
+  const store: TransactionalStore = {
+    async runTransaction<T>(fn: (tx: FirestoreTx) => Promise<T>): Promise<T> {
+      return await db.runTransaction(async (rawTx) => {
+        const tx: FirestoreTx = {
+          async get(docPath: string) {
+            const snap = await rawTx.get(db.doc(docPath));
+            return snap.exists ? (snap.data() as DocRecord) : null;
+          },
+          async list(collectionPath: string, filters: FirestoreQueryFilter[] = []) {
+            let ref: FirebaseFirestore.Query = db.collection(collectionPath);
+            for (const f of filters) {
+              ref = ref.where(f.field, f.op, f.value);
+            }
+            const snap = await rawTx.get(ref);
+            return snap.docs.map((d) => ({ id: d.id, data: d.data() as DocRecord }));
+          },
+          set(docPath: string, data: DocRecord) {
+            rawTx.set(db.doc(docPath), data);
+          },
+          update(docPath: string, patch: DocRecord) {
+            rawTx.update(db.doc(docPath), patch);
+          },
+          delete(docPath: string) {
+            rawTx.delete(db.doc(docPath));
+          },
+        };
+        return await fn(tx);
+      });
+    },
+    async mirrorLiveState(paths: Record<string, DocRecord | null>) {
+      const rtdbMirror = rtdb;
+      if (!rtdbMirror) return;
+      await Promise.all(
+        Object.entries(paths).map(async ([p, value]) => {
+          try {
+            if (value === null) {
+              await rtdbMirror.ref(p).remove();
+            } else {
+              await rtdbMirror.ref(p).set(value);
+            }
+          } catch (err) {
+            console.warn('[rtdb-mirror]', p, err instanceof Error ? err.message : String(err));
+          }
+        })
+      );
+    },
+  };
+
+  const auth: AdminAuthAdapter = {
+    verifyIdToken: async (idToken: string, checkRevoked = true) =>
+      (await adminAuth.verifyIdToken(idToken, checkRevoked)) as unknown as Record<string, unknown>,
+    setCustomUserClaims: async (uid: string, claims: Record<string, unknown>) => {
+      await adminAuth.setCustomUserClaims(uid, claims);
+    },
+    revokeRefreshTokens: async (uid: string) => {
+      await adminAuth.revokeRefreshTokens(uid);
+    },
+  };
+
+  cachedAdminBundle = { store, auth };
+  return cachedAdminBundle;
+}
+
+export async function authenticateBearerActor(
+  auth: AdminAuthAdapter,
+  token: string | null
+): Promise<VerifiedActor> {
+  if (!token) {
+    throw new ServerlessHttpError('UNAUTHENTICATED', 'Missing Firebase ID Bearer token.', 401);
+  }
+  let decoded: Record<string, unknown>;
+  try {
+    decoded = await auth.verifyIdToken(token, true);
+  } catch {
+    throw new ServerlessHttpError('INVALID_ID_TOKEN', 'Firebase ID token is invalid, expired, or revoked.', 401);
+  }
+  return claimsToActor(decoded);
+}
+
+function assertStaffInTenant(actor: VerifiedActor, tenantId: string, chiefOnly = false): void {
+  if (actor.accountCategory === 'PLATFORM_STAFF') return;
+  if (actor.tenantId !== tenantId) {
+    throw new ServerlessHttpError(
+      'CROSS_TENANT_FORBIDDEN',
+      'Actor cannot access or mutate another institution.',
+      403
+    );
+  }
+  if (actor.accountCategory !== 'OFFICE_PERSONNEL') {
+    throw new ServerlessHttpError(
+      'INSUFFICIENT_PRIVILEGE',
+      'Ordinary users cannot perform administrative operations.',
+      403
+    );
+  }
+  if (chiefOnly && actor.canonicalRole !== 'CHIEF_WARDEN') {
+    throw new ServerlessHttpError(
+      'CHIEF_WARDEN_REQUIRED',
+      'This action requires Chief Warden or Platform Staff authorization.',
+      403
+    );
+  }
+  if (!ALLOWED_OFFICE_ROLES.has(actor.canonicalRole)) {
+    throw new ServerlessHttpError(
+      'INSUFFICIENT_PRIVILEGE',
+      `Role '${actor.canonicalRole}' is not authorized for administrative allocation actions.`,
+      403
+    );
+  }
+}
+
+function assertStudentSelfOrStaff(
+  actor: VerifiedActor,
+  tenantId: string,
+  studentId: string
+): void {
+  if (actor.accountCategory === 'PLATFORM_STAFF') return;
+  if (actor.tenantId !== tenantId) {
+    throw new ServerlessHttpError('CROSS_TENANT_FORBIDDEN', 'Cross-tenant access denied.', 403);
+  }
+  if (actor.accountCategory === 'OFFICE_PERSONNEL' && ALLOWED_OFFICE_ROLES.has(actor.canonicalRole)) {
+    return;
+  }
+  if (actor.accountCategory === 'ORDINARY_USER' && actor.studentId === studentId) {
+    return;
+  }
+  throw new ServerlessHttpError(
+    'FORBIDDEN_STUDENT_SCOPE',
+    'Students may only act on their own allocation record.',
+    403
+  );
+}
+
+function canQuotaClaimSeat(pool: AllocationPoolDoc, quota: 'STANDARD' | 'PRIORITY'): boolean {
+  if (pool.totalAdmittedCount >= pool.maxTotalAdmissions) return false;
+  if (!pool.priorityWindowOpen) return true;
+  if (quota === 'PRIORITY') {
+    return pool.admittedPriorityCount < pool.reservedPriorityPlaces;
+  }
+  return pool.admittedStandardCount < pool.standardCapBeforeRelease;
+}
+
+function sortWaitingEntries(entries: WaitingRoomDoc[]): WaitingRoomDoc[] {
+  return [...entries].sort((a, b) => {
+    // Priority window active: PRIORITY candidates ahead of STANDARD; otherwise pure rank/arrival order
+    if (a.priorityRank !== b.priorityRank) return a.priorityRank - b.priorityRank;
+    if (a.joinedSeq !== b.joinedSeq) return a.joinedSeq - b.joinedSeq;
+    return a.joinedAt.localeCompare(b.joinedAt);
+  });
+}
+
+async function appendHashChainedAudit(
+  tx: FirestoreTx,
+  tenantId: string,
+  payload: {
+    action: string;
+    actorUid: string;
+    actorRole: string;
+    resourceType: string;
+    resourceId: string;
+    reason?: string;
+    details?: Record<string, unknown>;
+    nowIso: string;
+  }
+): Promise<{ seq: number; hash: string }> {
+  const metaPath = `tenants/${tenantId}/auditMeta/head`;
+  const head = await tx.get(metaPath);
+  const prevSeq = typeof head?.seq === 'number' ? head.seq : 0;
+  const prevHash = typeof head?.hash === 'string' ? head.hash : 'GENESIS';
+  const seq = prevSeq + 1;
+
+  const eventData = {
+    seq,
+    tenantId,
+    action: payload.action,
+    actorUid: payload.actorUid,
+    actorRole: payload.actorRole,
+    resourceType: payload.resourceType,
+    resourceId: payload.resourceId,
+    reason: (payload.reason || '').slice(0, 400),
+    details: payload.details || {},
+    prevHash,
+    createdAt: payload.nowIso,
+  };
+  const hash = crypto
+    .createHash('sha256')
+    .update(JSON.stringify(eventData))
+    .digest('hex');
+
+  tx.set(`tenants/${tenantId}/auditEvents/${String(seq).padStart(10, '0')}`, {
+    ...eventData,
+    hash,
+  });
+  tx.set(metaPath, { seq, hash, updatedAt: payload.nowIso });
+  return { seq, hash };
+}
+
+function buildLivePoolMirror(
+  pool: AllocationPoolDoc,
+  waitingCount: number
+): DocRecord {
+  return {
+    cycleId: pool.cycleId,
+    poolCode: pool.poolCode,
+    maxTotalAdmissions: pool.maxTotalAdmissions,
+    standardCapBeforeRelease: pool.standardCapBeforeRelease,
+    reservedPriorityPlaces: pool.reservedPriorityPlaces,
+    admittedStandardCount: pool.admittedStandardCount,
+    admittedPriorityCount: pool.admittedPriorityCount,
+    totalAdmittedCount: pool.totalAdmittedCount,
+    priorityWindowOpen: pool.priorityWindowOpen,
+    activeTurnStudentId: pool.activeTurnStudentId,
+    turnExpiresAt: pool.turnExpiresAt,
+    waitingCount,
+    updatedAt: pool.updatedAt,
+  };
+}
+
+/**
+ * Reclaims any expired active turn and promotes the next eligible candidate respecting 20/15/5.
+ * Runs inside the caller's Firestore transaction for atomic lazy recovery.
+ */
+export async function reconcilePoolTurnInTx(
+  tx: FirestoreTx,
+  tenantId: string,
+  poolId: string,
+  nowMs: number,
+  actorUid: string,
+  actorRole: string
+): Promise<{
+  pool: AllocationPoolDoc;
+  waitingCount: number;
+  expiredEntryId: string | null;
+  promotedStudentId: string | null;
+  changed: boolean;
+}> {
+  const poolPath = `tenants/${tenantId}/allocationPools/${poolId}`;
+  const rawPool = await tx.get(poolPath);
+  if (!rawPool) {
+    throw new ServerlessHttpError('POOL_NOT_FOUND', `Allocation pool '${poolId}' not found.`, 404);
+  }
+  const pool = { ...(rawPool as unknown as AllocationPoolDoc) };
+  const nowIso = new Date(nowMs).toISOString();
+  let expiredEntryId: string | null = null;
+  let promotedStudentId: string | null = null;
+  let changed = false;
+
+  const poolEntriesRaw = await tx.list(`tenants/${tenantId}/waitingRoom`, [
+    { field: 'poolId', op: '==', value: poolId },
+  ]);
+  const poolEntries = poolEntriesRaw.map((e) => ({
+    ...(e.data as unknown as WaitingRoomDoc),
+    id: e.id,
+  }));
+
+  // 1. Expire current active turn if past deadline
+  if (pool.activeTurnEntryId && pool.turnExpiresAt) {
+    const expiresMs = Date.parse(pool.turnExpiresAt);
+    if (Number.isFinite(expiresMs) && expiresMs <= nowMs) {
+      const activeEntry = poolEntries.find((e) => e.id === pool.activeTurnEntryId);
+      if (activeEntry && activeEntry.status === 'ACTIVE_TURN') {
+        activeEntry.status = 'EXPIRED';
+        activeEntry.turnExpiresAt = nowIso;
+        tx.update(`tenants/${tenantId}/waitingRoom/${activeEntry.id}`, {
+          status: 'EXPIRED',
+          turnExpiresAt: nowIso,
+        });
+        expiredEntryId = activeEntry.id;
+        await appendHashChainedAudit(tx, tenantId, {
+          action: 'WAITING_ROOM_TURN_EXPIRED',
+          actorUid,
+          actorRole,
+          resourceType: 'waitingRoom',
+          resourceId: activeEntry.id,
+          reason: 'Turn deadline elapsed and slot was reclaimed atomically.',
+          details: { studentId: activeEntry.studentId, poolId },
+          nowIso,
+        });
+      }
+      pool.activeTurnEntryId = null;
+      pool.activeTurnStudentId = null;
+      pool.turnExpiresAt = null;
+      changed = true;
+    }
+  }
+
+  // 2. Promote next eligible waiting student if no active turn holds the pool
+  if (!pool.activeTurnEntryId && pool.totalAdmittedCount < pool.maxTotalAdmissions) {
+    const waitingCandidates = sortWaitingEntries(
+      poolEntries.filter((e) => e.status === 'WAITING')
+    );
+    for (const candidate of waitingCandidates) {
+      if (!canQuotaClaimSeat(pool, candidate.quotaCategory)) {
+        continue;
+      }
+      const student = await tx.get(`tenants/${tenantId}/students/${candidate.studentId}`);
+      if (!student || student.isEligibleForAllocation === false || student.penaltyBlocksAllocation === true) {
+        continue;
+      }
+      const turnDurationMs = (pool.turnDurationSeconds || DEFAULT_TURN_DURATION_SECONDS) * 1000;
+      const expiresIso = new Date(nowMs + turnDurationMs).toISOString();
+      candidate.status = 'ACTIVE_TURN';
+      candidate.activatedAt = nowIso;
+      candidate.turnExpiresAt = expiresIso;
+      tx.update(`tenants/${tenantId}/waitingRoom/${candidate.id}`, {
+        status: 'ACTIVE_TURN',
+        activatedAt: nowIso,
+        turnExpiresAt: expiresIso,
+      });
+      pool.activeTurnEntryId = candidate.id;
+      pool.activeTurnStudentId = candidate.studentId;
+      pool.turnExpiresAt = expiresIso;
+      promotedStudentId = candidate.studentId;
+      changed = true;
+      break;
+    }
+  }
+
+  if (changed) {
+    pool.updatedAt = Math.max(nowMs, (pool.updatedAt || 0) + 1);
+    tx.set(poolPath, pool as unknown as DocRecord);
+  }
+
+  const waitingCount = poolEntries.filter((e) => e.status === 'WAITING').length;
+  return { pool, waitingCount, expiredEntryId, promotedStudentId, changed };
+}
+
+export async function joinWaitingRoomAuthoritative(
+  store: TransactionalStore,
+  actor: VerifiedActor,
+  params: {
+    tenantId: string;
+    cycleId: string;
+    poolId: string;
+    studentId: string;
+    nowMs?: number;
+  }
+): Promise<{
+  entryId: string;
+  status: WaitingRoomDoc['status'];
+  pool: AllocationPoolDoc;
+  turnExpiresAt: string | null;
+  expiredReclaimedEntryId: string | null;
+}> {
+  assertStudentSelfOrStaff(actor, params.tenantId, params.studentId);
+  const nowMs = params.nowMs ?? Date.now();
+  const nowIso = new Date(nowMs).toISOString();
+
+  const txResult = await store.runTransaction(async (tx) => {
+    const studentPath = `tenants/${params.tenantId}/students/${params.studentId}`;
+    const student = await tx.get(studentPath);
+    if (!student) {
+      throw new ServerlessHttpError('STUDENT_NOT_FOUND', 'Student record not found.', 404);
+    }
+    if (student.isEligibleForAllocation === false || student.documentsVerified === false) {
+      throw new ServerlessHttpError(
+        'STUDENT_INELIGIBLE',
+        'Student is not eligible or lacks verified documents for allocation.',
+        403
+      );
+    }
+    if (student.penaltyBlocksAllocation === true) {
+      throw new ServerlessHttpError(
+        'STUDENT_PENALIZED',
+        'Active disciplinary penalty blocks allocation queue entry.',
+        403
+      );
+    }
+    if (typeof student.allocatedSeatId === 'string' && student.allocatedSeatId.length > 0) {
+      throw new ServerlessHttpError(
+        'ALREADY_ALLOCATED',
+        'Student already holds a confirmed seat allocation.',
+        409
+      );
+    }
+
+    // Reclaim any expired turn FIRST
+    const reconciled = await reconcilePoolTurnInTx(
+      tx,
+      params.tenantId,
+      params.poolId,
+      nowMs,
+      actor.uid,
+      actor.canonicalRole
+    );
+    const pool = reconciled.pool;
+
+    if (pool.cycleId !== params.cycleId) {
+      throw new ServerlessHttpError('CYCLE_POOL_MISMATCH', 'Pool does not belong to specified cycle.', 400);
+    }
+
+    // Deterministic entry ID prevents duplicate concurrent queue entries per (pool, student)
+    const entryId = `${params.poolId}__${params.studentId}`;
+    const existing = await tx.get(`tenants/${params.tenantId}/waitingRoom/${entryId}`);
+    if (
+      existing &&
+      (existing.status === 'WAITING' ||
+        existing.status === 'ACTIVE_TURN' ||
+        existing.status === 'CONFIRMED')
+    ) {
+      throw new ServerlessHttpError(
+        'DUPLICATE_WAITING_ROOM_ENTRY',
+        'Student is already registered in this allocation pool.',
+        409
+      );
+    }
+
+    const quotaCategory: 'STANDARD' | 'PRIORITY' =
+      student.quotaCategory === 'PRIORITY' ? 'PRIORITY' : 'STANDARD';
+    const baseRank =
+      typeof student.assignedPriorityRank === 'number'
+        ? student.assignedPriorityRank
+        : quotaCategory === 'PRIORITY'
+          ? 100
+          : 500;
+    const effectivePriorityRank = quotaCategory === 'PRIORITY' ? baseRank : baseRank + 1000;
+
+    const existingAll = await tx.list(`tenants/${params.tenantId}/waitingRoom`, [
+      { field: 'poolId', op: '==', value: params.poolId },
+    ]);
+    const nextJoinedSeq = existingAll.length + 1;
+
+    const entry: WaitingRoomDoc = {
+      id: entryId,
+      tenantId: params.tenantId,
+      cycleId: params.cycleId,
+      poolId: params.poolId,
+      poolCode: pool.poolCode,
+      studentId: params.studentId,
+      quotaCategory,
+      priorityRank: effectivePriorityRank,
+      status: 'WAITING',
+      joinedAt: nowIso,
+      joinedSeq: nextJoinedSeq,
+      activatedAt: null,
+      turnExpiresAt: null,
+      confirmedSeatId: null,
+      idempotencyKey: null,
+    };
+
+    // Promote immediately if pool has no active turn AND quota permits
+    if (!pool.activeTurnEntryId && canQuotaClaimSeat(pool, quotaCategory)) {
+      const turnMs = (pool.turnDurationSeconds || DEFAULT_TURN_DURATION_SECONDS) * 1000;
+      const expiresIso = new Date(nowMs + turnMs).toISOString();
+      entry.status = 'ACTIVE_TURN';
+      entry.activatedAt = nowIso;
+      entry.turnExpiresAt = expiresIso;
+      pool.activeTurnEntryId = entryId;
+      pool.activeTurnStudentId = params.studentId;
+      pool.turnExpiresAt = expiresIso;
+      pool.updatedAt = Math.max(nowMs, (pool.updatedAt || 0) + 1);
+      tx.set(`tenants/${params.tenantId}/allocationPools/${params.poolId}`, pool as unknown as DocRecord);
+    }
+
+    tx.set(`tenants/${params.tenantId}/waitingRoom/${entryId}`, entry as unknown as DocRecord);
+    await appendHashChainedAudit(tx, params.tenantId, {
+      action: 'WAITING_ROOM_JOINED',
+      actorUid: actor.uid,
+      actorRole: actor.canonicalRole,
+      resourceType: 'waitingRoom',
+      resourceId: entryId,
+      details: {
+        studentId: params.studentId,
+        quotaCategory,
+        assignedStatus: entry.status,
+      },
+      nowIso,
+    });
+
+    const waitingCount =
+      reconciled.waitingCount + (entry.status === 'WAITING' ? 1 : 0);
+
+    return {
+      entryId,
+      status: entry.status,
+      pool,
+      turnExpiresAt: entry.turnExpiresAt,
+      expiredReclaimedEntryId: reconciled.expiredEntryId,
+      mirror: {
+        [`livePools/${params.tenantId}/${params.poolId}`]: buildLivePoolMirror(pool, waitingCount),
+      },
+    };
+  });
+
+  if (store.mirrorLiveState) {
+    await store.mirrorLiveState(txResult.mirror);
+  }
+  return {
+    entryId: txResult.entryId,
+    status: txResult.status,
+    pool: txResult.pool,
+    turnExpiresAt: txResult.turnExpiresAt,
+    expiredReclaimedEntryId: txResult.expiredReclaimedEntryId,
+  };
+}
+
+export async function confirmSeatAllocationAuthoritative(
+  store: TransactionalStore,
+  actor: VerifiedActor,
+  params: {
+    tenantId: string;
+    cycleId: string;
+    poolId: string;
+    studentId: string;
+    seatId: string;
+    idempotencyKey?: string;
+    nowMs?: number;
+  }
+): Promise<{
+  allocationId: string;
+  seatId: string;
+  buildingId: string;
+  roomNumber: string;
+  idempotentReplay: boolean;
+  pool: AllocationPoolDoc;
+  nextTurnStudentId: string | null;
+}> {
+  assertStudentSelfOrStaff(actor, params.tenantId, params.studentId);
+  const nowMs = params.nowMs ?? Date.now();
+  const nowIso = new Date(nowMs).toISOString();
+
+  const txResult = await store.runTransaction(async (tx) => {
+    const cleanIdemKey = (params.idempotencyKey || '').trim().slice(0, 128);
+    if (cleanIdemKey) {
+      const priorKey = await tx.get(`tenants/${params.tenantId}/idempotencyKeys/${cleanIdemKey}`);
+      if (priorKey && priorKey.status === 'CONFIRMED') {
+        const poolNow = (await tx.get(
+          `tenants/${params.tenantId}/allocationPools/${params.poolId}`
+        )) as unknown as AllocationPoolDoc;
+        return {
+          expiredCommitted: false as const,
+          allocationId: String(priorKey.allocationId),
+          seatId: String(priorKey.seatId),
+          buildingId: String(priorKey.buildingId || ''),
+          roomNumber: String(priorKey.roomNumber || ''),
+          idempotentReplay: true,
+          pool: poolNow,
+          nextTurnStudentId: poolNow?.activeTurnStudentId || null,
+          mirror: {} as Record<string, DocRecord | null>,
+        };
+      }
+    }
+
+    // Reclaim expired turns atomically before verifying active turn ownership
+    const reconciled = await reconcilePoolTurnInTx(
+      tx,
+      params.tenantId,
+      params.poolId,
+      nowMs,
+      actor.uid,
+      actor.canonicalRole
+    );
+    const pool = reconciled.pool;
+
+    const entryId = `${params.poolId}__${params.studentId}`;
+    const entryRaw = await tx.get(`tenants/${params.tenantId}/waitingRoom/${entryId}`);
+    if (!entryRaw) {
+      throw new ServerlessHttpError('WAITING_ROOM_ENTRY_NOT_FOUND', 'Student has no waiting-room entry.', 404);
+    }
+    const entry = entryRaw as unknown as WaitingRoomDoc;
+
+    // Replay check on already-confirmed entry
+    if (entry.status === 'CONFIRMED' && entry.confirmedSeatId === params.seatId) {
+      const seatDoc = await tx.get(`tenants/${params.tenantId}/seats/${params.seatId}`);
+      return {
+        expiredCommitted: false as const,
+        allocationId: `alloc_${entryId}`,
+        seatId: params.seatId,
+        buildingId: String(seatDoc?.buildingId || ''),
+        roomNumber: String(seatDoc?.roomNumber || ''),
+        idempotentReplay: true,
+        pool,
+        nextTurnStudentId: pool.activeTurnStudentId,
+        mirror: {} as Record<string, DocRecord | null>,
+      };
+    }
+
+    if (
+      reconciled.expiredEntryId === entryId ||
+      entry.status === 'EXPIRED' ||
+      (entry.status === 'ACTIVE_TURN' && pool.activeTurnStudentId !== params.studentId)
+    ) {
+      // Return normally so Firestore COMMITS the expired-turn reclamation & promotion of next candidate
+      return {
+        expiredCommitted: true as const,
+        allocationId: '',
+        seatId: params.seatId,
+        buildingId: '',
+        roomNumber: '',
+        idempotentReplay: false,
+        pool,
+        nextTurnStudentId: pool.activeTurnStudentId,
+        mirror: reconciled.changed
+          ? {
+              [`livePools/${params.tenantId}/${params.poolId}`]: buildLivePoolMirror(
+                pool,
+                reconciled.waitingCount
+              ),
+            }
+          : ({} as Record<string, DocRecord | null>),
+      };
+    }
+    if (pool.activeTurnStudentId !== params.studentId || entry.status !== 'ACTIVE_TURN') {
+      throw new ServerlessHttpError(
+        'NOT_ACTIVE_TURN',
+        'Student does not currently hold the active allocation turn.',
+        409
+      );
+    }
+
+    const studentPath = `tenants/${params.tenantId}/students/${params.studentId}`;
+    const student = await tx.get(studentPath);
+    if (!student || student.isEligibleForAllocation === false || student.penaltyBlocksAllocation === true) {
+      throw new ServerlessHttpError(
+        'STUDENT_INELIGIBLE',
+        'Student is ineligible or blocked by an active penalty.',
+        403
+      );
+    }
+
+    // Authoritative 20 / 15 / 5 capacity invariant
+    if (pool.totalAdmittedCount >= pool.maxTotalAdmissions) {
+      throw new ServerlessHttpError(
+        'CYCLE_CAPACITY_REACHED',
+        `Allocation pool reached maximum capacity of ${pool.maxTotalAdmissions}.`,
+        409
+      );
+    }
+    const quota: 'STANDARD' | 'PRIORITY' =
+      entry.quotaCategory === 'PRIORITY' ? 'PRIORITY' : 'STANDARD';
+    if (pool.priorityWindowOpen && quota === 'STANDARD' && pool.admittedStandardCount >= pool.standardCapBeforeRelease) {
+      throw new ServerlessHttpError(
+        'PRIORITY_WINDOW_PROTECTED',
+        `Standard capacity (${pool.standardCapBeforeRelease}) is full while ${pool.reservedPriorityPlaces} priority places remain protected.`,
+        409
+      );
+    }
+    if (pool.priorityWindowOpen && quota === 'PRIORITY' && pool.admittedPriorityCount >= pool.reservedPriorityPlaces) {
+      throw new ServerlessHttpError(
+        'PRIORITY_CAPACITY_REACHED',
+        `Reserved priority capacity (${pool.reservedPriorityPlaces}) is full.`,
+        409
+      );
+    }
+
+    // Authoritative seat availability check (no double-allocation possible inside transaction)
+    const seatPath = `tenants/${params.tenantId}/seats/${params.seatId}`;
+    const seat = await tx.get(seatPath);
+    if (!seat || seat.tenantId !== params.tenantId) {
+      throw new ServerlessHttpError('SEAT_NOT_FOUND', 'Requested seat not found in institution.', 404);
+    }
+    if (seat.status !== 'AVAILABLE' || seat.occupiedByStudentId) {
+      throw new ServerlessHttpError(
+        'SEAT_NOT_AVAILABLE',
+        `Seat '${params.seatId}' is already occupied or unavailable.`,
+        409
+      );
+    }
+
+    const buildingId = String(seat.buildingId || 'unknown');
+    const roomNumber = String(seat.roomNumber || '');
+    const allocationId = `alloc_${entryId}`;
+
+    // Atomic state updates
+    tx.update(seatPath, {
+      status: 'OCCUPIED',
+      occupiedByStudentId: params.studentId,
+      allocatedAt: nowIso,
+    });
+    tx.update(studentPath, {
+      allocatedSeatId: params.seatId,
+      applicationStatus: 'ALLOCATED',
+      updatedAt: nowIso,
+    });
+    tx.update(`tenants/${params.tenantId}/waitingRoom/${entryId}`, {
+      status: 'CONFIRMED',
+      confirmedSeatId: params.seatId,
+      idempotencyKey: cleanIdemKey || null,
+      turnExpiresAt: null,
+    });
+
+    if (quota === 'PRIORITY') {
+      pool.admittedPriorityCount += 1;
+    } else {
+      pool.admittedStandardCount += 1;
+    }
+    pool.totalAdmittedCount += 1;
+    pool.activeTurnEntryId = null;
+    pool.activeTurnStudentId = null;
+    pool.turnExpiresAt = null;
+    pool.updatedAt = Math.max(nowMs, (pool.updatedAt || 0) + 1);
+    tx.set(`tenants/${params.tenantId}/allocationPools/${params.poolId}`, pool as unknown as DocRecord);
+
+    // Promote next eligible waiting candidate immediately within same transaction
+    const poolEntriesRaw = await tx.list(`tenants/${params.tenantId}/waitingRoom`, [
+      { field: 'poolId', op: '==', value: params.poolId },
+    ]);
+    const waitingCandidates = sortWaitingEntries(
+      poolEntriesRaw
+        .map((e) => ({ ...(e.data as unknown as WaitingRoomDoc), id: e.id }))
+        .filter((e) => e.id !== entryId && e.status === 'WAITING')
+    );
+
+    let nextTurnStudentId: string | null = null;
+    if (pool.totalAdmittedCount < pool.maxTotalAdmissions) {
+      for (const cand of waitingCandidates) {
+        if (!canQuotaClaimSeat(pool, cand.quotaCategory)) continue;
+        const candStu = await tx.get(`tenants/${params.tenantId}/students/${cand.studentId}`);
+        if (!candStu || candStu.isEligibleForAllocation === false || candStu.penaltyBlocksAllocation === true) {
+          continue;
+        }
+        const turnMs = (pool.turnDurationSeconds || DEFAULT_TURN_DURATION_SECONDS) * 1000;
+        const expiresIso = new Date(nowMs + turnMs).toISOString();
+        tx.update(`tenants/${params.tenantId}/waitingRoom/${cand.id}`, {
+          status: 'ACTIVE_TURN',
+          activatedAt: nowIso,
+          turnExpiresAt: expiresIso,
+        });
+        pool.activeTurnEntryId = cand.id;
+        pool.activeTurnStudentId = cand.studentId;
+        pool.turnExpiresAt = expiresIso;
+        pool.updatedAt = Math.max(nowMs, pool.updatedAt + 1);
+        tx.set(`tenants/${params.tenantId}/allocationPools/${params.poolId}`, pool as unknown as DocRecord);
+        nextTurnStudentId = cand.studentId;
+        break;
+      }
+    }
+
+    if (cleanIdemKey) {
+      tx.set(`tenants/${params.tenantId}/idempotencyKeys/${cleanIdemKey}`, {
+        status: 'CONFIRMED',
+        allocationId,
+        seatId: params.seatId,
+        buildingId,
+        roomNumber,
+        studentId: params.studentId,
+        createdAt: nowIso,
+      });
+    }
+
+    tx.set(`tenants/${params.tenantId}/allocationDecisions/${allocationId}`, {
+      id: allocationId,
+      tenantId: params.tenantId,
+      cycleId: params.cycleId,
+      poolId: params.poolId,
+      studentId: params.studentId,
+      seatId: params.seatId,
+      quotaCategory: quota,
+      actorUid: actor.uid,
+      createdAt: nowIso,
+    });
+
+    await appendHashChainedAudit(tx, params.tenantId, {
+      action: 'SEAT_ALLOCATION_CONFIRMED',
+      actorUid: actor.uid,
+      actorRole: actor.canonicalRole,
+      resourceType: 'seat',
+      resourceId: params.seatId,
+      details: {
+        allocationId,
+        studentId: params.studentId,
+        quotaCategory: quota,
+        totalAdmittedCount: pool.totalAdmittedCount,
+      },
+      nowIso,
+    });
+
+    const bldgSeats = await tx.list(`tenants/${params.tenantId}/seats`, [
+      { field: 'buildingId', op: '==', value: buildingId },
+    ]);
+    let availableCount = 0;
+    let occupiedCount = 0;
+    for (const s of bldgSeats) {
+      if (s.id === params.seatId) {
+        occupiedCount += 1;
+      } else if (s.data.status === 'AVAILABLE') {
+        availableCount += 1;
+      } else if (s.data.status === 'OCCUPIED') {
+        occupiedCount += 1;
+      }
+    }
+
+    const remainingWaiting = waitingCandidates.length - (nextTurnStudentId ? 1 : 0);
+    return {
+      expiredCommitted: false as const,
+      allocationId,
+      seatId: params.seatId,
+      buildingId,
+      roomNumber,
+      idempotentReplay: false,
+      pool,
+      nextTurnStudentId,
+      mirror: {
+        [`livePools/${params.tenantId}/${params.poolId}`]: buildLivePoolMirror(pool, Math.max(0, remainingWaiting)),
+        [`liveSeats/${params.tenantId}/${buildingId}`]: {
+          buildingId,
+          availableCount,
+          occupiedCount,
+          updatedAt: pool.updatedAt,
+        },
+      },
+    };
+  });
+
+  if (store.mirrorLiveState && Object.keys(txResult.mirror).length > 0) {
+    await store.mirrorLiveState(txResult.mirror);
+  }
+  if (txResult.expiredCommitted) {
+    throw new ServerlessHttpError(
+      'TURN_EXPIRED',
+      'Allocation turn expired before confirmation; queue has been advanced automatically.',
+      409
+    );
+  }
+  return {
+    allocationId: txResult.allocationId,
+    seatId: txResult.seatId,
+    buildingId: txResult.buildingId,
+    roomNumber: txResult.roomNumber,
+    idempotentReplay: txResult.idempotentReplay,
+    pool: txResult.pool,
+    nextTurnStudentId: txResult.nextTurnStudentId,
+  };
+}
+
+export async function closePriorityWindowAuthoritative(
+  store: TransactionalStore,
+  actor: VerifiedActor,
+  params: {
+    tenantId: string;
+    poolId: string;
+    reason: string;
+    nowMs?: number;
+  }
+): Promise<{ pool: AllocationPoolDoc; releasedPlaces: number; nextTurnStudentId: string | null }> {
+  assertStaffInTenant(actor, params.tenantId);
+  const cleanReason = (params.reason || '').trim();
+  if (cleanReason.length < 5) {
+    throw new ServerlessHttpError('REASON_REQUIRED', 'A reason (>= 5 characters) is required to close the priority window.', 400);
+  }
+  const nowMs = params.nowMs ?? Date.now();
+  const nowIso = new Date(nowMs).toISOString();
+
+  const txResult = await store.runTransaction(async (tx) => {
+    const poolPath = `tenants/${params.tenantId}/allocationPools/${params.poolId}`;
+    const rawPool = await tx.get(poolPath);
+    if (!rawPool) {
+      throw new ServerlessHttpError('POOL_NOT_FOUND', `Pool '${params.poolId}' not found.`, 404);
+    }
+    const pool = { ...(rawPool as unknown as AllocationPoolDoc) };
+    const unusedPriority = Math.max(0, pool.reservedPriorityPlaces - pool.admittedPriorityCount);
+    const remainingTotal = Math.max(0, pool.maxTotalAdmissions - pool.totalAdmittedCount);
+    const releasedPlaces = Math.min(unusedPriority, remainingTotal);
+
+    pool.priorityWindowOpen = false;
+    pool.updatedAt = Math.max(nowMs, (pool.updatedAt || 0) + 1);
+    tx.set(poolPath, pool as unknown as DocRecord);
+
+    await appendHashChainedAudit(tx, params.tenantId, {
+      action: 'PRIORITY_WINDOW_CLOSED',
+      actorUid: actor.uid,
+      actorRole: actor.canonicalRole,
+      resourceType: 'allocationPool',
+      resourceId: params.poolId,
+      reason: cleanReason,
+      details: { releasedPlaces, totalAdmittedCount: pool.totalAdmittedCount, maxTotalAdmissions: pool.maxTotalAdmissions },
+      nowIso,
+    });
+
+    const reconciled = await reconcilePoolTurnInTx(
+      tx,
+      params.tenantId,
+      params.poolId,
+      nowMs,
+      actor.uid,
+      actor.canonicalRole
+    );
+
+    return {
+      pool: reconciled.pool,
+      releasedPlaces,
+      nextTurnStudentId: reconciled.pool.activeTurnStudentId,
+      mirror: {
+        [`livePools/${params.tenantId}/${params.poolId}`]: buildLivePoolMirror(
+          reconciled.pool,
+          reconciled.waitingCount
+        ),
+      },
+    };
+  });
+
+  if (store.mirrorLiveState) {
+    await store.mirrorLiveState(txResult.mirror);
+  }
+  return {
+    pool: txResult.pool,
+    releasedPlaces: txResult.releasedPlaces,
+    nextTurnStudentId: txResult.nextTurnStudentId,
+  };
+}
+
+export async function cancelWaitingRoomEntryAuthoritative(
+  store: TransactionalStore,
+  actor: VerifiedActor,
+  params: {
+    tenantId: string;
+    poolId: string;
+    studentId: string;
+    reason?: string;
+    nowMs?: number;
+  }
+): Promise<{ entryId: string; nextTurnStudentId: string | null }> {
+  assertStudentSelfOrStaff(actor, params.tenantId, params.studentId);
+  const nowMs = params.nowMs ?? Date.now();
+  const nowIso = new Date(nowMs).toISOString();
+
+  const txResult = await store.runTransaction(async (tx) => {
+    const entryId = `${params.poolId}__${params.studentId}`;
+    const entryPath = `tenants/${params.tenantId}/waitingRoom/${entryId}`;
+    const rawEntry = await tx.get(entryPath);
+    if (!rawEntry) {
+      throw new ServerlessHttpError('WAITING_ROOM_ENTRY_NOT_FOUND', 'Entry not found.', 404);
+    }
+    if (rawEntry.status === 'CONFIRMED') {
+      throw new ServerlessHttpError('CANNOT_CANCEL_CONFIRMED', 'Confirmed seat allocations require formal transfer/revocation.', 409);
+    }
+    tx.update(entryPath, { status: 'CANCELLED', turnExpiresAt: null });
+
+    const poolPath = `tenants/${params.tenantId}/allocationPools/${params.poolId}`;
+    const rawPool = await tx.get(poolPath);
+    if (rawPool && rawPool.activeTurnEntryId === entryId) {
+      tx.update(poolPath, {
+        activeTurnEntryId: null,
+        activeTurnStudentId: null,
+        turnExpiresAt: null,
+        updatedAt: Math.max(nowMs, (Number(rawPool.updatedAt) || 0) + 1),
+      });
+    }
+
+    await appendHashChainedAudit(tx, params.tenantId, {
+      action: 'WAITING_ROOM_CANCELLED',
+      actorUid: actor.uid,
+      actorRole: actor.canonicalRole,
+      resourceType: 'waitingRoom',
+      resourceId: entryId,
+      reason: params.reason || 'Cancelled by authorized actor.',
+      nowIso,
+    });
+
+    const reconciled = await reconcilePoolTurnInTx(
+      tx,
+      params.tenantId,
+      params.poolId,
+      nowMs,
+      actor.uid,
+      actor.canonicalRole
+    );
+    return {
+      entryId,
+      nextTurnStudentId: reconciled.pool.activeTurnStudentId,
+      mirror: {
+        [`livePools/${params.tenantId}/${params.poolId}`]: buildLivePoolMirror(
+          reconciled.pool,
+          reconciled.waitingCount
+        ),
+      },
+    };
+  });
+
+  if (store.mirrorLiveState) {
+    await store.mirrorLiveState(txResult.mirror);
+  }
+  return { entryId: txResult.entryId, nextTurnStudentId: txResult.nextTurnStudentId };
+}
+
+export async function applyPenaltyAuthoritative(
+  store: TransactionalStore,
+  actor: VerifiedActor,
+  params: {
+    tenantId: string;
+    studentId: string;
+    poolId?: string;
+    severity: 'WARNING' | 'QUEUE_SKIP' | 'ALLOCATION_BLOCK';
+    reason: string;
+    nowMs?: number;
+  }
+): Promise<{ penaltyCaseId: string; auditHash: string; nextTurnStudentId: string | null }> {
+  assertStaffInTenant(actor, params.tenantId);
+  const cleanReason = (params.reason || '').trim();
+  if (cleanReason.length < 8) {
+    throw new ServerlessHttpError(
+      'DUE_PROCESS_REASON_REQUIRED',
+      'Penalty enforcement requires a documented reason of at least 8 characters.',
+      400
+    );
+  }
+  const nowMs = params.nowMs ?? Date.now();
+  const nowIso = new Date(nowMs).toISOString();
+
+  const txResult = await store.runTransaction(async (tx) => {
+    const stuPath = `tenants/${params.tenantId}/students/${params.studentId}`;
+    const student = await tx.get(stuPath);
+    if (!student) {
+      throw new ServerlessHttpError('STUDENT_NOT_FOUND', 'Student not found.', 404);
+    }
+    const penaltyCaseId = `pen_${crypto.randomBytes(6).toString('hex')}`;
+    tx.set(`tenants/${params.tenantId}/penaltyCases/${penaltyCaseId}`, {
+      id: penaltyCaseId,
+      tenantId: params.tenantId,
+      studentId: params.studentId,
+      severity: params.severity,
+      reason: cleanReason,
+      issuedByUid: actor.uid,
+      issuedByRole: actor.canonicalRole,
+      status: 'ACTIVE',
+      createdAt: nowIso,
+    });
+
+    if (params.severity === 'ALLOCATION_BLOCK') {
+      tx.update(stuPath, {
+        penaltyBlocksAllocation: true,
+        activePenaltyCaseId: penaltyCaseId,
+        updatedAt: nowIso,
+      });
+    }
+
+    let nextTurnStudentId: string | null = null;
+    const mirror: Record<string, DocRecord | null> = {};
+    if (params.poolId && (params.severity === 'QUEUE_SKIP' || params.severity === 'ALLOCATION_BLOCK')) {
+      const entryId = `${params.poolId}__${params.studentId}`;
+      const entry = await tx.get(`tenants/${params.tenantId}/waitingRoom/${entryId}`);
+      if (entry && (entry.status === 'WAITING' || entry.status === 'ACTIVE_TURN')) {
+        tx.update(`tenants/${params.tenantId}/waitingRoom/${entryId}`, {
+          status: 'PENALIZED',
+          turnExpiresAt: null,
+        });
+      }
+      const poolPath = `tenants/${params.tenantId}/allocationPools/${params.poolId}`;
+      const pool = await tx.get(poolPath);
+      if (pool && pool.activeTurnEntryId === entryId) {
+        tx.update(poolPath, {
+          activeTurnEntryId: null,
+          activeTurnStudentId: null,
+          turnExpiresAt: null,
+          updatedAt: Math.max(nowMs, (Number(pool.updatedAt) || 0) + 1),
+        });
+      }
+      const reconciled = await reconcilePoolTurnInTx(
+        tx,
+        params.tenantId,
+        params.poolId,
+        nowMs,
+        actor.uid,
+        actor.canonicalRole
+      );
+      nextTurnStudentId = reconciled.pool.activeTurnStudentId;
+      mirror[`livePools/${params.tenantId}/${params.poolId}`] = buildLivePoolMirror(
+        reconciled.pool,
+        reconciled.waitingCount
+      );
+    }
+
+    const audit = await appendHashChainedAudit(tx, params.tenantId, {
+      action: 'PENALTY_APPLIED',
+      actorUid: actor.uid,
+      actorRole: actor.canonicalRole,
+      resourceType: 'penaltyCase',
+      resourceId: penaltyCaseId,
+      reason: cleanReason,
+      details: { studentId: params.studentId, severity: params.severity },
+      nowIso,
+    });
+
+    return { penaltyCaseId, auditHash: audit.hash, nextTurnStudentId, mirror };
+  });
+
+  if (store.mirrorLiveState && Object.keys(txResult.mirror).length > 0) {
+    await store.mirrorLiveState(txResult.mirror);
+  }
+  return {
+    penaltyCaseId: txResult.penaltyCaseId,
+    auditHash: txResult.auditHash,
+    nextTurnStudentId: txResult.nextTurnStudentId,
+  };
+}
+
+export async function setCustomClaimsAuthoritative(
+  store: TransactionalStore,
+  auth: AdminAuthAdapter,
+  actor: VerifiedActor,
+  params: {
+    targetUid: string;
+    tenantId: string;
+    accountCategory: ThreeTierCategory;
+    canonicalRole: string;
+    studentId?: string | null;
+    permissions?: string[];
+    reason: string;
+  }
+): Promise<{ targetUid: string; claims: Record<string, unknown>; tokensRevoked: boolean }> {
+  const cleanReason = (params.reason || '').trim();
+  if (cleanReason.length < 5) {
+    throw new ServerlessHttpError('REASON_REQUIRED', 'A reason (>= 5 characters) is required to update claims.', 400);
+  }
+
+  // Only PLATFORM_STAFF may assign PLATFORM_STAFF or act across tenants
+  if (params.accountCategory === 'PLATFORM_STAFF') {
+    if (actor.accountCategory !== 'PLATFORM_STAFF') {
+      throw new ServerlessHttpError(
+        'PRIVILEGE_ESCALATION_BLOCKED',
+        'Only Platform Staff may assign PLATFORM_STAFF custom claims.',
+        403
+      );
+    }
+    if (!ALLOWED_PLATFORM_ROLES.has(params.canonicalRole)) {
+      throw new ServerlessHttpError('INVALID_ROLE', `Invalid platform role '${params.canonicalRole}'.`, 400);
+    }
+  } else {
+    assertStaffInTenant(actor, params.tenantId, true);
+    if (params.accountCategory === 'OFFICE_PERSONNEL' && !ALLOWED_OFFICE_ROLES.has(params.canonicalRole)) {
+      throw new ServerlessHttpError('INVALID_ROLE', `Invalid office role '${params.canonicalRole}'.`, 400);
+    }
+    if (params.accountCategory === 'ORDINARY_USER' && params.canonicalRole !== 'STUDENT') {
+      throw new ServerlessHttpError('INVALID_ROLE', 'Ordinary user role must be STUDENT.', 400);
+    }
+  }
+
+  const normalizedTenant = params.accountCategory === 'PLATFORM_STAFF' ? '__PLATFORM__' : params.tenantId;
+  const claims: Record<string, unknown> = {
+    accountCategory: params.accountCategory,
+    tenantId: normalizedTenant,
+    canonicalRole: params.canonicalRole,
+    studentId: params.accountCategory === 'ORDINARY_USER' ? params.studentId || null : null,
+    permissions: Array.isArray(params.permissions)
+      ? params.permissions.filter((p) => typeof p === 'string').slice(0, 40)
+      : [],
+  };
+
+  await auth.setCustomUserClaims(params.targetUid, claims);
+  await auth.revokeRefreshTokens(params.targetUid);
+
+  const nowIso = new Date().toISOString();
+  await store.runTransaction(async (tx) => {
+    const auditTenant = normalizedTenant === '__PLATFORM__' ? params.tenantId || '__PLATFORM__' : normalizedTenant;
+    tx.set(`tenants/${auditTenant}/users/${params.targetUid}`, {
+      uid: params.targetUid,
+      ...claims,
+      claimsUpdatedAt: nowIso,
+      claimsUpdatedBy: actor.uid,
+    });
+    await appendHashChainedAudit(tx, auditTenant, {
+      action: 'AUTH_CUSTOM_CLAIMS_UPDATED',
+      actorUid: actor.uid,
+      actorRole: actor.canonicalRole,
+      resourceType: 'user',
+      resourceId: params.targetUid,
+      reason: cleanReason,
+      details: {
+        accountCategory: claims.accountCategory,
+        canonicalRole: claims.canonicalRole,
+        tenantId: normalizedTenant,
+      },
+      nowIso,
+    });
+  });
+
+  return { targetUid: params.targetUid, claims, tokensRevoked: true };
+}
+
+export async function runScheduledTurnExpirySweep(
+  store: TransactionalStore,
+  params?: { nowMs?: number; maxPools?: number }
+): Promise<{ scannedPools: number; expiredTurns: number; promotedTurns: number }> {
+  const nowMs = params?.nowMs ?? Date.now();
+  const maxPools = Math.min(params?.maxPools ?? 50, 200);
+  let scannedPools = 0;
+  let expiredTurns = 0;
+  let promotedTurns = 0;
+  const mirror: Record<string, DocRecord | null> = {};
+
+  await store.runTransaction(async (tx) => {
+    const tenants = await tx.list('tenants');
+    for (const tenant of tenants) {
+      if (scannedPools >= maxPools) break;
+      const pools = await tx.list(`tenants/${tenant.id}/allocationPools`);
+      for (const p of pools) {
+        if (scannedPools >= maxPools) break;
+        scannedPools += 1;
+        const res = await reconcilePoolTurnInTx(
+          tx,
+          tenant.id,
+          p.id,
+          nowMs,
+          'system_cron',
+          'PLATFORM_OPERATOR'
+        );
+        if (res.expiredEntryId) expiredTurns += 1;
+        if (res.promotedStudentId) promotedTurns += 1;
+        if (res.changed) {
+          mirror[`livePools/${tenant.id}/${p.id}`] = buildLivePoolMirror(res.pool, res.waitingCount);
+        }
+      }
+    }
+  });
+
+  if (store.mirrorLiveState && Object.keys(mirror).length > 0) {
+    await store.mirrorLiveState(mirror);
+  }
+  return { scannedPools, expiredTurns, promotedTurns };
+}
+
+export function createInMemoryTransactionalStore(initialDocs?: Record<string, DocRecord>): {
+  store: TransactionalStore;
+  dump(): Record<string, DocRecord>;
+} {
+  const docs = new Map<string, DocRecord>();
+  if (initialDocs) {
+    for (const [k, v] of Object.entries(initialDocs)) {
+      docs.set(k, structuredClone(v));
+    }
+  }
+  let lock: Promise<void> = Promise.resolve();
+
+  const store: TransactionalStore = {
+    async runTransaction<T>(fn: (tx: FirestoreTx) => Promise<T>): Promise<T> {
+      let release!: () => void;
+      const next = new Promise<void>((r) => {
+        release = r;
+      });
+      const prev = lock;
+      lock = prev.then(() => next);
+      await prev;
+
+      try {
+        const staging = new Map<string, DocRecord | null>();
+        const readDoc = (p: string): DocRecord | null => {
+          if (staging.has(p)) {
+            const val = staging.get(p)!;
+            return val ? structuredClone(val) : null;
+          }
+          const base = docs.get(p);
+          return base ? structuredClone(base) : null;
+        };
+
+        const tx: FirestoreTx = {
+          async get(p) {
+            return readDoc(p);
+          },
+          async list(collectionPath, filters = []) {
+            const prefix = collectionPath.endsWith('/') ? collectionPath : `${collectionPath}/`;
+            const keys = new Set<string>();
+            for (const k of docs.keys()) {
+              if (k.startsWith(prefix) && !k.slice(prefix.length).includes('/')) keys.add(k);
+            }
+            for (const k of staging.keys()) {
+              if (k.startsWith(prefix) && !k.slice(prefix.length).includes('/')) keys.add(k);
+            }
+            const out: Array<{ id: string; data: DocRecord }> = [];
+            for (const k of keys) {
+              const d = readDoc(k);
+              if (!d) continue;
+              if (filters.every((f) => applyOp(d[f.field], f.op, f.value))) {
+                out.push({ id: k.slice(prefix.length), data: d });
+              }
+            }
+            return out;
+          },
+          set(p, data) {
+            staging.set(p, structuredClone(data));
+          },
+          update(p, patch) {
+            const cur = readDoc(p);
+            if (!cur) throw new Error(`Document does not exist: ${p}`);
+            staging.set(p, { ...cur, ...structuredClone(patch) });
+          },
+          delete(p) {
+            staging.set(p, null);
+          },
+        };
+
+        const result = await fn(tx);
+        for (const [k, v] of staging.entries()) {
+          if (v === null) docs.delete(k);
+          else docs.set(k, v);
+        }
+        return result;
+      } finally {
+        release();
+      }
+    },
+  };
+
+  return {
+    store,
+    dump() {
+      const obj: Record<string, DocRecord> = {};
+      for (const [k, v] of docs.entries()) obj[k] = structuredClone(v);
+      return obj;
+    },
+  };
+}

@@ -1,7 +1,7 @@
 # DORMEX — Production Deployment Plan on Google Cloud Run
 
-> **Final Target Architecture**: **Vercel** (Frontend SPA) + **Google Cloud Run** (Node.js/TypeScript Backend & WebSockets) + **MongoDB Atlas** (`dormex-cluster`) + **GitHub** (`snehil-pandey/DORMEX-SIT`) + **GitHub Pages** (Docs).  
-> **Excluded Providers**: Render, Railway, Fly.io, and any other third-party backend host are **not** used.
+> **STATUS: HISTORICAL — SUPERSEDED BY FIREBASE + VERCEL + GITHUB.**  
+> This document is preserved solely for architectural audit history. Active DORMEX architecture uses **Firebase** (Firestore, Realtime Database, Auth, Security Rules), **Vercel** (frontend SPA), and **GitHub** (source control, Actions CI/CD, GitHub Pages docs). MongoDB Atlas, GridFS, Render, Railway, Fly.io, and Google Cloud Run have been eliminated from the application codebase.
 
 ---
 

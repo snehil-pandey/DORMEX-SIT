@@ -32,9 +32,3 @@ jobs:
           npm run check:ci-config
           npm run check:migrations
           npm run check:security
-
-      - name: Probe Production Readiness (if configured)
-        if: ${{ vars.PROD_APP_URL != '' }}
-        run: |
-          curl -fsS "${{ vars.PROD_APP_URL }}/healthz"
-          curl -fsS "${{ vars.PROD_APP_URL }}/readyz"

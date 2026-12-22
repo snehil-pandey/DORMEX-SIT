@@ -27,20 +27,13 @@ import crypto from 'node:crypto';
 import type { AddressInfo } from 'node:net';
 import { createDormexServer } from '../../server';
 import {
-  buildGitHubIssuePayload,
-  clearGitHubInstallationTokenCache,
-  createGitHubAppJwt,
-  redactSensitiveTextForGitHub,
-  verifyGitHubWebhookSignature,
-} from './githubIntegration';
-import {
   AUTHORITATIVE_ENV_REGISTRY,
   validateEnvironmentIsolation,
   validateStartupConfiguration,
 } from './envConfig';
 import { ObjectStorageService } from './objectStorage';
 import { DistributedJobQueueService } from './jobQueue';
-import { MONGO_MIGRATIONS, MongoStorageAdapter } from './mongoAdapter';
+import { FIREBASE_SCHEMA_MIGRATIONS } from './firebaseStorageAdapter';
 import {
   createCleanSystemConfigurationState,
   createDefaultTenantConfig,
@@ -199,7 +192,20 @@ test('4. Atomic seat confirmation, idempotent retry, rolling refill, room change
     /does not provide atomic concurrent seat-claim guarantees/
   );
 
-  switchStorageProvider(state, 'usr_dev_01', 'mongodb');
+  switchStorageProvider(state, 'usr_dev_01', 'firebase');
+  assert.throws(
+    () =>
+      confirmSeatAllocation(state, 'usr_stu_03', {
+        tenantId: 'tenant_nit_01',
+        cycleId: 'cyc_nit_2026_autumn',
+        poolCode: 'GENERAL',
+        studentId: 'stu_nit_03',
+        seatId: 'seat_bldg_aryabhatta_102_B',
+      }),
+    /does not provide atomic concurrent seat-claim guarantees/
+  );
+
+  switchStorageProvider(state, 'usr_dev_01', 'local_transactional');
 
   const confirm1 = confirmSeatAllocation(state, 'usr_stu_03', {
     tenantId: 'tenant_nit_01',
@@ -707,7 +713,7 @@ test('9. Zero-Dummy-Data Enforcement: createCleanSystemConfigurationState starts
   assert.equal(onboardedTenant.institutionLogoText, 'IISC');
 });
 
-test('10. Multi-Tenant Trust Boundaries, /devographics Developer Isolation, Platform Requests & GitHub Redaction/Webhook HMAC', async () => {
+test('10. Multi-Tenant Trust Boundaries, /devographics Developer Isolation & Internal Platform Requests', async () => {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'dormex-v1-e2e-'));
   const customDbPath = path.join(tmpDir, 'db.json');
   const customAuthPath = path.join(tmpDir, 'auth.json');
@@ -901,10 +907,10 @@ test('10. Multi-Tenant Trust Boundaries, /devographics Developer Isolation, Plat
       ok: boolean;
       request: {
         id: string;
-        githubIssue: { syncStatus: string };
+        githubIssue: { syncStatus: string } | null;
       };
     };
-    assert.equal(featureReqJson.request.githubIssue.syncStatus, 'PENDING_SYNC');
+    assert.equal(featureReqJson.request.githubIssue, null);
 
     const secReqRes = await fetch(`${baseUrl}/api/v1/institutions/sit/platform-requests`, {
       method: 'POST',
@@ -923,19 +929,9 @@ test('10. Multi-Tenant Trust Boundaries, /devographics Developer Isolation, Plat
     });
     assert.equal(secReqRes.status, 201);
     const secReqJson = (await secReqRes.json()) as {
-      request: { githubIssue: { syncStatus: string } };
+      request: { githubIssue: { syncStatus: string } | null };
     };
-    assert.equal(secReqJson.request.githubIssue.syncStatus, 'RESTRICTED_LOCAL_ONLY');
-
-    // Verify GitHub redaction helper strips tokens and email addresses
-    const redacted = redactSensitiveTextForGitHub(
-      'Reach student@sit.ac.in with ghp_SecretToken1234567890 and password=MySecretValue'
-    );
-    assert.ok(!redacted.includes('student@sit.ac.in'));
-    assert.ok(!redacted.includes('ghp_SecretToken1234567890'));
-    assert.ok(!redacted.includes('MySecretValue'));
-    assert.ok(redacted.includes('[REDACTED_EMAIL]'));
-    assert.ok(redacted.includes('[REDACTED_GITHUB_TOKEN]'));
+    assert.equal(secReqJson.request.githubIssue, null);
 
     // 8. Developer adds an internal note + public reply; institutional view MUST strip internal notes
     const devPatchRes = await fetch(
@@ -963,14 +959,6 @@ test('10. Multi-Tenant Trust Boundaries, /devographics Developer Isolation, Plat
     };
     assert.equal(devPatchJson.request.internalDeveloperNotes.length, 1);
 
-    // Verify buildGitHubIssuePayload redacts sensitive details from the persisted request
-    const builtPayload = buildGitHubIssuePayload(
-      devPatchJson.request as unknown as Parameters<typeof buildGitHubIssuePayload>[0],
-      undefined
-    );
-    assert.ok(!builtPayload.body.includes('ghp_SecretToken1234567890'));
-    assert.ok(!builtPayload.body.includes('student@sit.ac.in'));
-
     const cwListRes = await fetch(`${baseUrl}/api/v1/institutions/sit/platform-requests`, {
       headers: { Cookie: cwCookie },
     });
@@ -989,30 +977,13 @@ test('10. Multi-Tenant Trust Boundaries, /devographics Developer Isolation, Plat
     assert.ok(cwFeatureReq.comments[0].body.includes('reviewing your mess module request'));
     assert.equal(cwFeatureReq.internalDeveloperNotes.length, 0);
 
-    // 9. GitHub Webhook HMAC-SHA256 verification (unit + HTTP endpoint)
-    const testSecret = 'whsec_dormex_test_secret_2026';
-    const rawWebhookPayload = JSON.stringify({ action: 'closed', issue: { number: 42 } });
-    const validSig =
-      'sha256=' +
-      crypto.createHmac('sha256', testSecret).update(rawWebhookPayload).digest('hex');
-
-    assert.equal(verifyGitHubWebhookSignature(rawWebhookPayload, validSig, testSecret).valid, true);
-    assert.equal(
-      verifyGitHubWebhookSignature(rawWebhookPayload + ' ', validSig, testSecret).valid,
-      false
-    );
-    assert.equal(verifyGitHubWebhookSignature(rawWebhookPayload, 'sha256=deadbeef', testSecret).valid, false);
-
-    const unsignedWebhookRes = await fetch(`${baseUrl}/api/v1/webhooks/github`, {
+    // 9. Removed GitHub webhook endpoint must not remain mounted
+    const removedWebhookRes = await fetch(`${baseUrl}/api/v1/webhooks/github`, {
       method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'X-GitHub-Event': 'issues',
-        'X-GitHub-Delivery': 'deliv_test_1',
-      },
-      body: rawWebhookPayload,
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'closed', issue: { number: 42 } }),
     });
-    assert.ok(unsignedWebhookRes.status === 401 || unsignedWebhookRes.status === 503);
+    assert.ok(removedWebhookRes.status === 404 || removedWebhookRes.status === 410);
   } finally {
     wss.close();
     await new Promise<void>((resolve) => httpServer.close(() => resolve()));
@@ -1020,107 +991,15 @@ test('10. Multi-Tenant Trust Boundaries, /devographics Developer Isolation, Plat
   }
 });
 
-test('11. GitHub App RS256 JWT -> Installation Token -> /api/institution/requests -> Issue Creation -> Idempotent Sync -> Signed Webhook Close & Session HMAC Integrity', async () => {
-  const { privateKey, publicKey } = crypto.generateKeyPairSync('rsa', {
-    modulusLength: 2048,
-    publicKeyEncoding: { type: 'spki', format: 'pem' },
-    privateKeyEncoding: { type: 'pkcs8', format: 'pem' },
-  });
-
-  // Save and restore environment variables cleanly
-  const envKeys = [
-    'GITHUB_APP_ID',
-    'GITHUB_PRIVATE_KEY',
-    'GITHUB_APP_INSTALLATION_ID',
-    'GITHUB_REPOSITORY',
-    'GITHUB_WEBHOOK_SECRET',
-    'SESSION_SECRET',
-  ] as const;
-  const savedEnv: Record<string, string | undefined> = {};
-  for (const k of envKeys) savedEnv[k] = process.env[k];
-
-  const webhookSecret = 'whsec_dormex_nonprod_e2e_secret_2026';
-  process.env.GITHUB_APP_ID = '543210';
-  // Test single-line escaped \n PEM key format (common in cloud secret managers)
-  process.env.GITHUB_PRIVATE_KEY = privateKey.replace(/\n/g, '\\n');
-  process.env.GITHUB_APP_INSTALLATION_ID = '998877';
-  process.env.GITHUB_REPOSITORY = 'dormex-org/platform-requests';
-  process.env.GITHUB_WEBHOOK_SECRET = webhookSecret;
+test('11. Internal Request Desk Flow, Removed GitHub Sync Endpoints (410) & Session HMAC Integrity', async () => {
+  const prevSessionSecret = process.env.SESSION_SECRET;
   process.env.SESSION_SECRET = 'test_session_signing_secret_minimum_32_chars!';
-  clearGitHubInstallationTokenCache();
 
-  // 1. Verify RS256 GitHub App JWT signature & claims directly
-  const jwt = createGitHubAppJwt('543210', process.env.GITHUB_PRIVATE_KEY);
-  const parts = jwt.split('.');
-  assert.equal(parts.length, 3);
-  const verifier = crypto.createVerify('RSA-SHA256');
-  verifier.update(`${parts[0]}.${parts[1]}`);
-  verifier.end();
-  assert.equal(verifier.verify(publicKey, Buffer.from(parts[2], 'base64url')), true);
-  const decodedPayload = JSON.parse(Buffer.from(parts[1], 'base64url').toString('utf-8')) as {
-    iss: string;
-    iat: number;
-    exp: number;
-  };
-  assert.equal(decodedPayload.iss, '543210');
-  assert.ok(decodedPayload.exp - decodedPayload.iat <= 600);
-
-  // 2. Non-production mock GitHub transport verifying JWT exchange, caching, and issue payload
-  let tokenExchangeCalls = 0;
-  let issueCreateCalls = 0;
-  let capturedIssuePayload: Record<string, unknown> | null = null;
-
-  const mockGitHubFetch: typeof fetch = async (input, init) => {
-    const url = typeof input === 'string' ? input : input.toString();
-    const headers = (init?.headers || {}) as Record<string, string>;
-    const authHeader = headers.Authorization || headers.authorization || '';
-
-    if (url === 'https://api.github.com/app/installations/998877/access_tokens') {
-      tokenExchangeCalls += 1;
-      assert.ok(authHeader.startsWith('Bearer '));
-      const bearerJwt = authHeader.slice('Bearer '.length);
-      const jwtParts = bearerJwt.split('.');
-      assert.equal(jwtParts.length, 3);
-      const v = crypto.createVerify('RSA-SHA256');
-      v.update(`${jwtParts[0]}.${jwtParts[1]}`);
-      v.end();
-      assert.equal(v.verify(publicKey, Buffer.from(jwtParts[2], 'base64url')), true);
-
-      return new Response(
-        JSON.stringify({
-          token: 'ghs_short_lived_install_token_001',
-          expires_at: new Date(Date.now() + 55 * 60 * 1000).toISOString(),
-        }),
-        { status: 201, headers: { 'Content-Type': 'application/json' } }
-      );
-    }
-
-    if (url === 'https://api.github.com/repos/dormex-org/platform-requests/issues') {
-      issueCreateCalls += 1;
-      assert.equal(authHeader, 'Bearer ghs_short_lived_install_token_001');
-      capturedIssuePayload = JSON.parse(String(init?.body || '{}')) as Record<string, unknown>;
-      // Verify branch is NOT passed during issue creation
-      assert.equal('branch' in capturedIssuePayload, false);
-      assert.equal('base' in capturedIssuePayload, false);
-
-      return new Response(
-        JSON.stringify({
-          number: 108,
-          html_url: 'https://github.com/dormex-org/platform-requests/issues/108',
-        }),
-        { status: 201, headers: { 'Content-Type': 'application/json' } }
-      );
-    }
-
-    throw new Error(`Unexpected outbound URL in mock GitHub fetch: ${url}`);
-  };
-
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'dormex-gh-e2e-'));
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'dormex-req-desk-'));
   const { httpServer, wss, repository } = await createDormexServer({
     customDbPath: path.join(tmpDir, 'db.json'),
     customAuthPath: path.join(tmpDir, 'auth.json'),
     skipViteMiddleware: true,
-    githubFetchImpl: mockGitHubFetch,
   });
 
   await new Promise<void>((resolve) => httpServer.listen(0, '127.0.0.1', () => resolve()));
@@ -1134,7 +1013,7 @@ test('11. GitHub App RS256 JWT -> Installation Token -> /api/institution/request
   };
 
   try {
-    // 3. Claim Platform Developer Owner & provision MIT campus
+    // 1. Claim Platform Developer Owner & verify signed session cookie integrity
     const devClaimRes = await fetch(`${baseUrl}/api/v1/developer/auth/claim-owner`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -1148,41 +1027,37 @@ test('11. GitHub App RS256 JWT -> Installation Token -> /api/institution/request
     const devCookie = extractSessionCookie(devClaimRes);
     const devClaimJson = (await devClaimRes.json()) as { auth: { csrfToken: string } };
 
-    // Verify signed session cookie tampering is immediately rejected
     const tamperedCookie = `${devCookie.slice(0, -4)}dead`;
     const tamperedRes = await fetch(`${baseUrl}/api/v1/developer/health`, {
       headers: { Cookie: tamperedCookie },
     });
     assert.equal(tamperedRes.status, 401);
 
-    // Verify Developer Health reports GitHub App JWT mode, base branch unused for issues, and honest MongoDB status
+    // 2. Developer Health reports honest session security, config validation, and Firebase capabilities
     const healthRes = await fetch(`${baseUrl}/api/v1/developer/health`, {
       headers: { Cookie: devCookie },
     });
     assert.equal(healthRes.status, 200);
     const healthJson = (await healthRes.json()) as {
       health: {
-        githubIntegration: { authMode: string; configured: boolean };
         sessionSecurity: { sessionSecretConfigured: boolean; csrfKeyDerivation: string };
         configValidation: { valid: boolean; errors: unknown[] };
       };
     };
-    assert.equal(healthJson.health.githubIntegration.authMode, 'GITHUB_APP_INSTALLATION_JWT');
-    assert.equal(healthJson.health.githubIntegration.configured, true);
     assert.equal(healthJson.health.sessionSecurity.sessionSecretConfigured, true);
     assert.equal(healthJson.health.sessionSecurity.csrfKeyDerivation, 'DERIVED_FROM_SESSION_SECRET');
     assert.equal(healthJson.health.configValidation.valid, true);
 
-    const mongoCap = repository
+    const fbCap = repository
       .getStateSnapshot()
-      .storageCapabilities.find((c) => c.provider === 'mongodb');
+      .storageCapabilities.find((c) => c.provider === 'firebase');
     const jsonCap = repository
       .getStateSnapshot()
       .storageCapabilities.find((c) => c.provider === 'json');
-    assert.equal(mongoCap?.supportsAcidTransactions, true);
+    assert.equal(fbCap?.supportsAcidTransactions, true);
     assert.equal(jsonCap?.supportsAcidTransactions, false);
 
-    // Provision tenant 'mit'
+    // 3. Provision tenant 'mit' and log in as Chief Warden
     const provRes = await fetch(`${baseUrl}/api/v1/developer/institutions`, {
       method: 'POST',
       headers: {
@@ -1200,7 +1075,6 @@ test('11. GitHub App RS256 JWT -> Installation Token -> /api/institution/request
     });
     assert.equal(provRes.status, 201);
 
-    // Login as Chief Warden
     const cwLoginRes = await fetch(`${baseUrl}/api/v1/auth/login`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -1214,7 +1088,7 @@ test('11. GitHub App RS256 JWT -> Installation Token -> /api/institution/request
     const cwCookie = extractSessionCookie(cwLoginRes);
     const cwLoginJson = (await cwLoginRes.json()) as { auth: { csrfToken: string } };
 
-    // 4. Submit institutional request via POST /api/institution/requests -> auto-creates GitHub Issue #108 via App JWT
+    // 4. Submit institutional request internally without external GitHub App credentials
     const createReqRes = await fetch(`${baseUrl}/api/institution/requests`, {
       method: 'POST',
       headers: {
@@ -1227,7 +1101,7 @@ test('11. GitHub App RS256 JWT -> Installation Token -> /api/institution/request
         priority: 'HIGH',
         title: 'Waiting room timer drift after laptop sleep',
         summary: 'Student turn countdown falls behind after OS suspend.',
-        problemStatement: 'Reported by student@mit.edu with leaked token ghp_LeakedToken9876543210.',
+        problemStatement: 'Countdown drift observed after suspend/resume.',
         expectedBehavior: 'Countdown re-syncs from server timestamp on tab focus.',
         reproductionSteps: '1. Join queue 2. Sleep laptop 2 min 3. Wake tab.',
         sanitizedErrorInfo: 'Client delta +118s vs server expiresAt.',
@@ -1235,32 +1109,9 @@ test('11. GitHub App RS256 JWT -> Installation Token -> /api/institution/request
     });
     assert.equal(createReqRes.status, 201);
     const createReqJson = (await createReqRes.json()) as {
-      request: {
-        id: string;
-        lifecycleState: string;
-        githubIssue: { issueNumber: number; syncStatus: string };
-      };
+      request: { id: string; lifecycleState: string };
     };
-    assert.equal(createReqJson.request.lifecycleState, 'ISSUE_CREATED');
-    assert.equal(createReqJson.request.githubIssue.issueNumber, 108);
-    assert.equal(createReqJson.request.githubIssue.syncStatus, 'SYNCED');
-    assert.equal(tokenExchangeCalls, 1);
-    assert.equal(issueCreateCalls, 1);
 
-    // Inspect captured GitHub Issue body for required fields & strict redaction
-    const issuePayload = capturedIssuePayload as Record<string, unknown> | null;
-    assert.ok(issuePayload, 'Expected outbound GitHub issue payload to be captured');
-    const issueBodyText = String(issuePayload.body || '');
-    assert.ok(issueBodyText.includes('Request ID / Reference'));
-    assert.ok(issueBodyText.includes('Application Version & Environment'));
-    assert.ok(issueBodyText.includes('Expected Behavior'));
-    assert.ok(issueBodyText.includes('Reproduction Steps'));
-    assert.ok(!issueBodyText.includes('student@mit.edu'));
-    assert.ok(!issueBodyText.includes('ghp_LeakedToken9876543210'));
-    assert.ok(issueBodyText.includes('[REDACTED_EMAIL]'));
-    assert.ok(issueBodyText.includes('[REDACTED_GITHUB_TOKEN]'));
-
-    // 5. Institutional GET /api/institution/requests & GET /api/institution/requests/:id
     const instListRes = await fetch(`${baseUrl}/api/institution/requests`, {
       headers: { Cookie: cwCookie },
     });
@@ -1268,13 +1119,6 @@ test('11. GitHub App RS256 JWT -> Installation Token -> /api/institution/request
     const instListJson = (await instListRes.json()) as { requests: { id: string }[] };
     assert.equal(instListJson.requests.length, 1);
 
-    const instDetailRes = await fetch(
-      `${baseUrl}/api/institution/requests/${encodeURIComponent(createReqJson.request.id)}`,
-      { headers: { Cookie: cwCookie } }
-    );
-    assert.equal(instDetailRes.status, 200);
-
-    // 6. Developer GET /api/dev/requests, GET /api/dev/requests/:id & idempotent POST /api/dev/requests/:id/sync
     const devListRes = await fetch(`${baseUrl}/api/dev/requests`, {
       headers: { Cookie: devCookie },
     });
@@ -1282,6 +1126,7 @@ test('11. GitHub App RS256 JWT -> Installation Token -> /api/institution/request
     const devListJson = (await devListRes.json()) as { requests: { id: string }[] };
     assert.equal(devListJson.requests.length, 1);
 
+    // 5. Removed GitHub sync & webhook endpoints return 410 / 404
     const retrySyncRes = await fetch(
       `${baseUrl}/api/dev/requests/${encodeURIComponent(createReqJson.request.id)}/sync`,
       {
@@ -1292,65 +1137,28 @@ test('11. GitHub App RS256 JWT -> Installation Token -> /api/institution/request
         },
       }
     );
-    assert.equal(retrySyncRes.status, 200);
-    // Idempotency verified: GitHub Issues API was NOT called a second time!
-    assert.equal(issueCreateCalls, 1);
+    assert.equal(retrySyncRes.status, 410);
 
-    // 7. Signed GitHub Webhook (POST /api/webhooks/github) closes issue #108 -> transitions request to RESOLVED
-    const webhookPayload = JSON.stringify({
-      action: 'closed',
-      issue: { number: 108, state: 'closed' },
+    const removedCommitRes = await fetch(`${baseUrl}/api/developer/github-commit`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Cookie: devCookie,
+        'X-CSRF-Token': devClaimJson.auth.csrfToken,
+      },
+      body: JSON.stringify({ branch: 'feature/test', commitMessage: 'test' }),
     });
-    const validWebhookSig =
-      'sha256=' + crypto.createHmac('sha256', webhookSecret).update(webhookPayload).digest('hex');
+    assert.equal(removedCommitRes.status, 410);
 
     const whRes = await fetch(`${baseUrl}/api/webhooks/github`, {
       method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'X-GitHub-Event': 'issues',
-        'X-GitHub-Delivery': 'delivery_e2e_108_close',
-        'X-Hub-Signature-256': validWebhookSig,
-      },
-      body: webhookPayload,
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'closed', issue: { number: 108 } }),
     });
-    assert.equal(whRes.status, 200);
-    const whJson = (await whRes.json()) as { deduplicated: boolean; linkedRequestId: string };
-    assert.equal(whJson.deduplicated, false);
-    assert.equal(whJson.linkedRequestId, createReqJson.request.id);
-
-    // Replay same delivery ID -> safely deduplicated
-    const whReplayRes = await fetch(`${baseUrl}/api/webhooks/github`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'X-GitHub-Event': 'issues',
-        'X-GitHub-Delivery': 'delivery_e2e_108_close',
-        'X-Hub-Signature-256': validWebhookSig,
-      },
-      body: webhookPayload,
-    });
-    assert.equal(whReplayRes.status, 200);
-    const whReplayJson = (await whReplayRes.json()) as { deduplicated: boolean };
-    assert.equal(whReplayJson.deduplicated, true);
-
-    // Verify Developer Portal now shows RESOLVED + closed issue state
-    const devDetailRes = await fetch(
-      `${baseUrl}/api/dev/requests/${encodeURIComponent(createReqJson.request.id)}`,
-      { headers: { Cookie: devCookie } }
-    );
-    assert.equal(devDetailRes.status, 200);
-    const devDetailJson = (await devDetailRes.json()) as {
-      request: { lifecycleState: string; githubIssue: { issueState: string } };
-    };
-    assert.equal(devDetailJson.request.lifecycleState, 'RESOLVED');
-    assert.equal(devDetailJson.request.githubIssue.issueState, 'closed');
+    assert.ok(whRes.status === 404 || whRes.status === 410);
   } finally {
-    clearGitHubInstallationTokenCache();
-    for (const k of envKeys) {
-      if (savedEnv[k] === undefined) delete process.env[k];
-      else process.env[k] = savedEnv[k];
-    }
+    if (prevSessionSecret === undefined) delete process.env.SESSION_SECRET;
+    else process.env.SESSION_SECRET = prevSessionSecret;
     await repository.close();
     wss.close();
     await new Promise<void>((resolve) => httpServer.close(() => resolve()));
@@ -1434,7 +1242,7 @@ test('12. Environment Variable & Secret Management Policy: Every Configured Vari
     );
   }
 
-  // Verify MONGODB_URI is never exposed to frontend/browser code
+  // Verify retired MONGODB_URI and private secrets are never exposed to frontend/browser code
   const clientFiles = [
     path.join(repoRoot, 'vite.config.ts'),
     ...collectSourceFiles(path.join(repoRoot, 'src/components')),
@@ -1450,30 +1258,35 @@ test('12. Environment Variable & Secret Management Policy: Every Configured Vari
   // 3. Startup validation catches missing production essentials, placeholder secrets, and incomplete conditional groups
   const missingProdResult = validateStartupConfiguration({ NODE_ENV: 'production' });
   assert.equal(missingProdResult.valid, false);
-  assert.ok(missingProdResult.errors.some((e) => e.variable === 'MONGODB_URI'));
+  assert.ok(missingProdResult.errors.some((e) => e.variable === 'VITE_FIREBASE_API_KEY'));
   assert.ok(missingProdResult.errors.some((e) => e.variable === 'SESSION_SECRET'));
   assert.ok(missingProdResult.errors.some((e) => e.variable === 'APP_URL'));
 
   const placeholderResult = validateStartupConfiguration({
     NODE_ENV: 'production',
-    MONGODB_URI: 'mongodb+srv://user:pass@cluster.mongodb.net/dormex',
+    VITE_FIREBASE_API_KEY: 'AIzaSyFakeClientKeyForValidation123456',
+    VITE_FIREBASE_AUTH_DOMAIN: 'dormex-test.firebaseapp.com',
+    VITE_FIREBASE_PROJECT_ID: 'dormex-test',
+    VITE_FIREBASE_APP_ID: '1:1234567890:web:abcdef123456',
     SESSION_SECRET: 'changeme_placeholder_secret_value_123456',
     APP_URL: 'https://dormex.example.edu',
   });
   assert.equal(placeholderResult.valid, false);
   assert.ok(placeholderResult.errors.some((e) => e.message.toLowerCase().includes('placeholder')));
 
-  const partialGithubResult = validateStartupConfiguration({
+  const partialAdminResult = validateStartupConfiguration({
     NODE_ENV: 'development',
-    GITHUB_REPOSITORY: 'dormex-org/platform-requests',
-    GITHUB_APP_ID: '123456',
+    FIREBASE_ADMIN_PROJECT_ID: 'dormex-dev',
   });
-  assert.equal(partialGithubResult.valid, false);
-  assert.ok(partialGithubResult.errors.some((e) => e.variable === 'GITHUB_PRIVATE_KEY'));
+  assert.equal(partialAdminResult.valid, false);
+  assert.ok(partialAdminResult.errors.some((e) => e.code === 'PARTIAL_FIREBASE_ADMIN_CONFIG'));
 
   const validProdResult = validateStartupConfiguration({
     NODE_ENV: 'production',
-    MONGODB_URI: 'mongodb+srv://dormex_app:s3cur3Pass@cluster0.example.mongodb.net/dormex_prod',
+    VITE_FIREBASE_API_KEY: 'AIzaSyFakeClientKeyForValidation123456',
+    VITE_FIREBASE_AUTH_DOMAIN: 'dormex-prod.firebaseapp.com',
+    VITE_FIREBASE_PROJECT_ID: 'dormex-prod',
+    VITE_FIREBASE_APP_ID: '1:1234567890:web:abcdef123456',
     SESSION_SECRET: 'a9f4c28e7b110d5e83a91c4f62d8e0b7a3c1f94d8e2b5a6c',
     APP_URL: 'https://accommodation.example.edu',
   });
@@ -3749,75 +3562,9 @@ test('19. Multi-Instance Sessions, Health/Readiness Probes, Durable File Uploads
     assert.equal(crossTenantDl.status, 403);
     assert.notEqual(tenantBetaId, tenantAlphaId);
 
-    // 5. Verify replaceable S3-compatible AWS SigV4 upload & retrieval adapter
-    const s3Objects = new Map<string, Buffer>();
-    const s3Calls: Array<{ method: string; auth: string; sha: string }> = [];
-    const mockS3Fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
-      const urlStr = String(input);
-      const method = String(init?.method || 'GET').toUpperCase();
-      const headers = (init?.headers || {}) as Record<string, string>;
-      s3Calls.push({
-        method,
-        auth: headers.Authorization || '',
-        sha: headers['x-amz-content-sha256'] || '',
-      });
-      if (method === 'PUT') {
-        const bodyBuf = Buffer.isBuffer(init?.body)
-          ? init.body
-          : Buffer.from(init?.body as Uint8Array);
-        s3Objects.set(urlStr, bodyBuf);
-        return new Response(null, { status: 200 });
-      }
-      if (method === 'GET') {
-        const stored = s3Objects.get(urlStr);
-        if (!stored) return new Response('Not Found', { status: 404 });
-        return new Response(new Uint8Array(stored), { status: 200 });
-      }
-      return new Response(null, { status: 405 });
-    }) as typeof fetch;
-
-    const prevObjVars = {
-      OBJECT_STORAGE_ENDPOINT: process.env.OBJECT_STORAGE_ENDPOINT,
-      OBJECT_STORAGE_BUCKET: process.env.OBJECT_STORAGE_BUCKET,
-      OBJECT_STORAGE_REGION: process.env.OBJECT_STORAGE_REGION,
-      OBJECT_STORAGE_ACCESS_KEY_ID: process.env.OBJECT_STORAGE_ACCESS_KEY_ID,
-      OBJECT_STORAGE_SECRET_ACCESS_KEY: process.env.OBJECT_STORAGE_SECRET_ACCESS_KEY,
-    };
-    try {
-      process.env.OBJECT_STORAGE_ENDPOINT = 'https://s3.mock.internal';
-      process.env.OBJECT_STORAGE_BUCKET = 'dormex-prod-files';
-      process.env.OBJECT_STORAGE_REGION = 'auto';
-      process.env.OBJECT_STORAGE_ACCESS_KEY_ID = 'AKIA_TEST_KEY_987654';
-      process.env.OBJECT_STORAGE_SECRET_ACCESS_KEY = 's3_super_secret_signing_key_987654321';
-
-      const s3Service = new ObjectStorageService({
-        customLocalDir: sharedUploads,
-        fetchImpl: mockS3Fetch,
-      });
-      assert.equal(s3Service.getActiveProviderType(), 's3_compatible');
-
-      const docContent = 'Hostel allocation circular 2026-27';
-      const meta = await s3Service.uploadFile({
-        tenantId: tenantAlphaId,
-        uploadedByUserId: 'usr_test',
-        originalName: 'circular.txt',
-        mimeType: 'text/plain',
-        contentBase64: Buffer.from(docContent, 'utf-8').toString('base64'),
-      });
-      assert.equal(meta.storageProvider, 's3_compatible');
-
-      const downloaded = await s3Service.retrieveFileForTenant(tenantAlphaId, meta.id);
-      assert.equal(downloaded.buffer.toString('utf-8'), docContent);
-      assert.equal(s3Calls.length, 2);
-      assert.ok(s3Calls[0].auth.startsWith('AWS4-HMAC-SHA256 Credential=AKIA_TEST_KEY_987654/'));
-      assert.equal(s3Calls[0].method, 'PUT');
-      assert.equal(s3Calls[1].method, 'GET');
-    } finally {
-      for (const [k, v] of Object.entries(prevObjVars)) {
-        if (v === undefined) delete process.env[k];
-        else process.env[k] = v;
-      }
-    }
+    // 5. External S3 object storage removed; local_dev remains the sole dev-only storage adapter
+    const localOnlyService = new ObjectStorageService({ customLocalDir: sharedUploads });
+    assert.equal(localOnlyService.getActiveProviderType(), 'local_dev');
 
     // 6. Graceful Shutdown on Instance A & Restart Recovery on fresh Instance C
     await instA.gracefulShutdown('SIGTERM');
@@ -3858,13 +3605,12 @@ test('20. Distributed Jobs, Retries, Scheduled Policy Activation, Cron Secret, F
   assert.equal(badPort.valid, false);
   assert.ok(badPort.errors.some((e) => e.variable === 'PORT'));
 
-  const partialS3 = validateStartupConfiguration({
+  const partialAdmin = validateStartupConfiguration({
     NODE_ENV: 'development',
-    OBJECT_STORAGE_ENDPOINT: 'https://r2.example.com',
-    OBJECT_STORAGE_BUCKET: 'dormex',
+    FIREBASE_ADMIN_PROJECT_ID: 'dormex-dev',
   });
-  assert.equal(partialS3.valid, false);
-  assert.ok(partialS3.errors.some((e) => e.code === 'PARTIAL_OBJECT_STORAGE_CONFIG'));
+  assert.equal(partialAdmin.valid, false);
+  assert.ok(partialAdmin.errors.some((e) => e.code === 'PARTIAL_FIREBASE_ADMIN_CONFIG'));
 
   const placeholderCron = validateStartupConfiguration({
     NODE_ENV: 'development',
@@ -3873,45 +3619,25 @@ test('20. Distributed Jobs, Retries, Scheduled Policy Activation, Cron Secret, F
   assert.equal(placeholderCron.valid, false);
   assert.ok(placeholderCron.errors.some((e) => e.variable === 'CRON_SECRET'));
 
-  const badViteApi = validateStartupConfiguration({
+  const removedWarning = validateStartupConfiguration({
     NODE_ENV: 'development',
-    VITE_API_BASE_URL: 'ftp://invalid-scheme.example.com',
+    GITHUB_APP_ID: '123456',
+    OBJECT_STORAGE_BUCKET: 'unused',
   });
-  assert.equal(badViteApi.valid, false);
-  assert.ok(badViteApi.errors.some((e) => e.variable === 'VITE_API_BASE_URL'));
-
-  const missingStaging = validateStartupConfiguration({
-    NODE_ENV: 'development',
-    APP_ENV: 'staging',
-  });
-  assert.equal(missingStaging.valid, false);
-  assert.ok(
-    missingStaging.errors.some(
-      (e) => e.variable === 'MONGODB_URI' && e.code === 'MISSING_REQUIRED_STAGING_VAR'
-    )
-  );
-  assert.ok(
-    missingStaging.errors.some(
-      (e) => e.variable === 'SESSION_SECRET' && e.code === 'MISSING_REQUIRED_STAGING_VAR'
-    )
-  );
-  assert.ok(
-    missingStaging.errors.some(
-      (e) => e.variable === 'APP_URL' && e.code === 'MISSING_REQUIRED_STAGING_VAR'
-    )
-  );
+  assert.ok(removedWarning.warnings.some((w) => w.variable === 'GITHUB_APP_ID'));
+  assert.ok(removedWarning.warnings.some((w) => w.variable === 'OBJECT_STORAGE_BUCKET'));
 
   const isolationCollision = validateEnvironmentIsolation(
     {
       APP_URL: 'https://api.dormex.example.edu',
-      VITE_API_BASE_URL: 'https://api.dormex.example.edu',
-      MONGODB_URI: 'mongodb+srv://u:p@shared-cluster.example.net/dormex',
+      VITE_FIREBASE_PROJECT_ID: 'dormex-shared',
+      FIREBASE_ADMIN_PROJECT_ID: 'dormex-shared',
       SESSION_SECRET: 'shared_secret_32_characters_minimum_0001',
     },
     {
       APP_URL: 'https://api.dormex.example.edu',
-      VITE_API_BASE_URL: 'https://api.dormex.example.edu',
-      MONGODB_URI: 'mongodb+srv://u:p@shared-cluster.example.net/dormex',
+      VITE_FIREBASE_PROJECT_ID: 'dormex-shared',
+      FIREBASE_ADMIN_PROJECT_ID: 'dormex-shared',
       SESSION_SECRET: 'shared_secret_32_characters_minimum_0001',
     }
   );
@@ -3921,30 +3647,23 @@ test('20. Distributed Jobs, Retries, Scheduled Policy Activation, Cron Secret, F
   const isolationClean = validateEnvironmentIsolation(
     {
       APP_URL: 'https://staging-api.dormex.example.edu',
-      VITE_API_BASE_URL: 'https://staging-api.dormex.example.edu',
-      MONGODB_URI: 'mongodb+srv://stg:p@staging-cluster.example.net/dormex_staging',
+      VITE_FIREBASE_PROJECT_ID: 'dormex-staging',
+      FIREBASE_ADMIN_PROJECT_ID: 'dormex-staging',
       SESSION_SECRET: 'staging_secret_32_characters_minimum_0001',
     },
     {
       APP_URL: 'https://api.dormex.example.edu',
-      VITE_API_BASE_URL: 'https://api.dormex.example.edu',
-      MONGODB_URI: 'mongodb+srv://prd:p@prod-cluster.example.net/dormex',
+      VITE_FIREBASE_PROJECT_ID: 'dormex-prod',
+      FIREBASE_ADMIN_PROJECT_ID: 'dormex-prod',
       SESSION_SECRET: 'production_secret_32_characters_minimum_0002',
     }
   );
   assert.equal(isolationClean.isolated, true);
 
-  // Refuse production local-disk fallback in DurableTransactionalRepository and ObjectStorageService
+  // Refuse production binary uploads under zero-billing Spark configuration
   const prevNodeEnv = process.env.NODE_ENV;
-  const prevMongoUri = process.env.MONGODB_URI;
   try {
     process.env.NODE_ENV = 'production';
-    delete process.env.MONGODB_URI;
-    const prodRepo = new DurableTransactionalRepository();
-    await assert.rejects(
-      () => prodRepo.initializePersistence(),
-      /Refusing to fall back to ephemeral instance filesystem/i
-    );
     const prodStorage = new ObjectStorageService();
     await assert.rejects(
       () =>
@@ -3955,23 +3674,16 @@ test('20. Distributed Jobs, Retries, Scheduled Policy Activation, Cron Secret, F
           mimeType: 'text/plain',
           contentBase64: Buffer.from('hello').toString('base64'),
         }),
-      /Local instance filesystem storage is disabled in production/i
+      /Binary file uploads are disabled in production/i
     );
   } finally {
     if (prevNodeEnv === undefined) delete process.env.NODE_ENV;
     else process.env.NODE_ENV = prevNodeEnv;
-    if (prevMongoUri === undefined) delete process.env.MONGODB_URI;
-    else process.env.MONGODB_URI = prevMongoUri;
   }
 
-  // 2. Controlled Migration Registry & Destructive Rollback Safeguard
-  assert.ok(MONGO_MIGRATIONS.length >= 4);
-  assert.ok(MONGO_MIGRATIONS.every((m) => m.destructiveDown === true));
-  const mongoAdapter = new MongoStorageAdapter();
-  await assert.rejects(
-    () => mongoAdapter.rollbackLastMigration({ confirmDestructive: false }),
-    /not connected|Refusing destructive migration rollback/i
-  );
+  // 2. Controlled Firebase Schema Migration Registry
+  assert.ok(FIREBASE_SCHEMA_MIGRATIONS.length >= 4);
+  assert.ok(FIREBASE_SCHEMA_MIGRATIONS.every((m) => typeof m.version === 'string' && m.version.length > 0));
 
   // 3. Distributed Job Queue: Idempotency, Multi-Worker Lease Exclusivity, Retries & Dead-Lettering
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'dormex-jobs-'));

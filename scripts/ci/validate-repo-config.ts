@@ -101,9 +101,8 @@ if (pkgRaw && lockRaw) {
     'lint',
     'test',
     'test:all',
-    'migrate',
-    'migrate:prod',
-    'migrate:status',
+    'test:firebase-rules',
+    'test:allocation-bench',
     'check:integrity',
     'check:integrity:bundle',
     'remediate:config',
@@ -137,13 +136,20 @@ if (envExample) {
     }
   }
   for (const def of AUTHORITATIVE_ENV_REGISTRY) {
-    if (def.name === 'SESSION_SECRET' || def.name === 'DISABLE_HMR') continue;
+    if (
+      def.name === 'SESSION_SECRET' ||
+      def.name === 'DISABLE_HMR' ||
+      def.name === 'NODE_ENV' ||
+      def.name === 'PORT'
+    ) {
+      continue;
+    }
     if (!declaredVars.has(def.name)) {
       fail(`.env.example is missing authoritative registry variable: ${def.name}`);
     }
   }
-  if (/DATABASE_URL/i.test(envExample)) {
-    fail('.env.example references retired variable DATABASE_URL');
+  if (/\b(DATABASE_URL|MONGODB_URI|MONGODB_TEST_URI)\b/i.test(envExample)) {
+    fail('.env.example references retired variable DATABASE_URL or MONGODB_URI');
   }
 }
 
@@ -162,11 +168,11 @@ if (metadataRaw && indexHtml) {
   }
 }
 
-// 4. Reject retired DATABASE_URL in active hosting & CI configs
-for (const cfgFile of ['render.yaml', 'fly.toml', 'railway.json', 'vercel.json', 'Dockerfile']) {
+// 4. Verify Firebase + Vercel configs exist and contain zero retired DATABASE_URL / MONGODB_URI references
+for (const cfgFile of ['vercel.json', 'firebase.json', 'firestore.rules', 'database.rules.json']) {
   const body = readText(cfgFile);
-  if (/\bDATABASE_URL\b/.test(body)) {
-    fail(`${cfgFile} still references retired DATABASE_URL; migrate to MONGODB_URI`);
+  if (/\b(DATABASE_URL|MONGODB_URI|MONGODB_TEST_URI)\b/.test(body)) {
+    fail(`${cfgFile} still references retired DATABASE_URL or MONGODB_URI`);
   }
 }
 
@@ -186,8 +192,8 @@ if (!fs.existsSync(workflowsDir)) {
   for (const wf of workflowFiles) {
     const rel = `.github/workflows/${wf}`;
     const raw = readText(rel);
-    if (/\b(STAGING_|PROD_)?DATABASE_URL\b/.test(raw)) {
-      fail(`${rel} references retired DATABASE_URL; use MONGODB_URI`);
+    if (/\b(STAGING_|PROD_)?(DATABASE_URL|MONGODB_URI|MONGODB_TEST_URI)\b/.test(raw)) {
+      fail(`${rel} references retired DATABASE_URL or MONGODB_URI`);
     }
 
     let doc: Record<string, unknown> | null = null;
@@ -261,7 +267,7 @@ if (!fs.existsSync(workflowsDir)) {
           'static-quality',
           'config-api-integrity',
           'unit-and-security-tests',
-          'mongo-integration',
+          'firebase-emulator-and-rules',
           'db-compatibility',
           'security-audit',
           'production-build',

@@ -554,7 +554,7 @@ test('9. Desktop vs. Mobile parity across Public Top Bar, Footer, and Institutio
   );
 });
 
-test('10. GitHub App integration remains strictly optional and never blocks startup or navigation', () => {
+test('10. Minimal configuration validates cleanly with optional integrations removed', () => {
   const cleanEnv: Record<string, string | undefined> = {
     NODE_ENV: 'development',
     SESSION_SECRET: 'test-hmac-secret-at-least-32-chars-long-123456',
@@ -564,8 +564,8 @@ test('10. GitHub App integration remains strictly optional and never blocks star
   assert.equal(
     validation.valid,
     true,
-    'Runtime config validation must succeed when all GITHUB_* variables are unset'
+    'Runtime config validation must succeed with minimal local development env vars'
   );
   assert.equal(validation.errors.length, 0);
-  assert.equal(validation.githubAppEnabled, false);
+  assert.equal(validation.firebaseAdminConfigured, false);
 });

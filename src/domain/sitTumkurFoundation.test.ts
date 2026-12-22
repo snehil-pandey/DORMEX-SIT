@@ -78,7 +78,10 @@ import {
   getCachedHostelAndYearSummary,
   TenantPermissionAwareCache,
 } from './cacheEngine';
-import { MONGO_COLLECTIONS, MONGO_MIGRATIONS } from './mongoAdapter';
+import {
+  FIREBASE_FIRESTORE_COLLECTIONS,
+  FIREBASE_SCHEMA_MIGRATIONS,
+} from './firebaseStorageAdapter';
 import { FieldDataType } from './types';
 
 function createSeededSitTumkurState() {
@@ -109,15 +112,14 @@ test('Category 1 — DATABASE & SEED: Migration 20261207_006, synthetic seed saf
     { code: 'SEED_MODE_REQUIRED' }
   );
 
-  // Verify migration 20261207_006 is registered with all 10 new collections
-  const mig006 = MONGO_MIGRATIONS.find((m) => m.version.startsWith('20261207_006'));
-  assert.ok(mig006, 'Expected migration 20261207_006 to be registered');
-  assert.equal(MONGO_COLLECTIONS.FIELD_DEFINITIONS, 'dormex_field_definitions');
-  assert.equal(MONGO_COLLECTIONS.IDENTIFIER_VALIDATION_PROFILES, 'dormex_identifier_validation_profiles');
-  assert.equal(MONGO_COLLECTIONS.HOSTEL_PROFILES, 'dormex_hostel_profiles');
-  assert.equal(MONGO_COLLECTIONS.ALLOCATION_EXCEPTIONS, 'dormex_allocation_exceptions');
-  assert.equal(MONGO_COLLECTIONS.ALLOCATION_ROUNDS, 'dormex_allocation_rounds');
-  assert.equal(MONGO_COLLECTIONS.SEED_MANIFESTS, 'dormex_seed_manifests');
+  // Verify Firebase schema migration registry and collection mappings for SIT Tumkur foundation
+  assert.ok(FIREBASE_SCHEMA_MIGRATIONS.length >= 4, 'Expected Firebase schema migrations to be registered');
+  assert.equal(FIREBASE_FIRESTORE_COLLECTIONS.FIELD_DEFINITIONS, 'fieldDefinitions');
+  assert.equal(FIREBASE_FIRESTORE_COLLECTIONS.IDENTIFIER_VALIDATION_PROFILES, 'identifierProfiles');
+  assert.equal(FIREBASE_FIRESTORE_COLLECTIONS.HOSTEL_PROFILES, 'hostelProfiles');
+  assert.equal(FIREBASE_FIRESTORE_COLLECTIONS.ALLOCATION_EXCEPTIONS, 'allocationExceptions');
+  assert.equal(FIREBASE_FIRESTORE_COLLECTIONS.ALLOCATION_ROUNDS, 'allocationRounds');
+  assert.equal(FIREBASE_FIRESTORE_COLLECTIONS.SEED_MANIFESTS, 'seedManifests');
 
   const { state, report } = createSeededSitTumkurState();
   assert.equal(report.tenantId, SIT_TUMKUR_TENANT_ID);

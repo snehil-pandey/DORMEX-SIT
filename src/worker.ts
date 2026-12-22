@@ -2,9 +2,9 @@
  * @license
  * SPDX-License-Identifier: Apache-2.0
  *
- * Standalone Background Worker Process for DORMEX.
- * Independently deployable on Render Background Workers, Railway Workers,
- * Fly.io worker process groups, or Docker containers.
+ * Standalone Background Worker Process for DORMEX (Local Dev / Trusted Server Runtime).
+ * Note: Firebase Spark does not provide always-on worker hosting or Cloud Functions;
+ * this worker is preserved for local verification and automated queue testing only.
  */
 
 import 'dotenv/config';
@@ -19,12 +19,9 @@ async function main() {
   await repository.initializePersistence();
 
   const authService = new InstitutionalAuthService();
-  authService.attachMongoAdapter(repository.getMongoAdapter());
   await authService.syncFromSharedStore();
 
-  const queue = new DistributedJobQueueService({
-    mongoAdapter: repository.getMongoAdapter(),
-  });
+  const queue = new DistributedJobQueueService();
 
   let shuttingDown = false;
   const pollIntervalMs = 5000;

@@ -1,0 +1,79 @@
+{
+  "entities": {
+    "Student": {
+      "title": "Student",
+      "description": "Tenant-scoped student record. Students may update only preference fields; eligibility, priority, quota, and seat assignments are server-authoritative.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 120 },
+        "tenantId": { "type": "string", "maxLength": 80 },
+        "preferredPool": { "type": "string", "enum": ["GENERAL", "MERIT"] },
+        "wishlistRoomNumbers": { "type": "array", "maxItems": 20 },
+        "invitedRoommateStudentId": { "type": "string", "maxLength": 120 },
+        "isEligibleForAllocation": { "type": "boolean" },
+        "assignedPriorityRank": { "type": "number" },
+        "quotaCategory": { "type": "string", "maxLength": 40 },
+        "allocatedSeatId": { "type": "string", "maxLength": 120 },
+        "documentsVerified": { "type": "boolean" },
+        "applicationStatus": { "type": "string", "maxLength": 40 }
+      },
+      "required": ["id", "tenantId"]
+    },
+    "WaitingRoomEntry": {
+      "title": "WaitingRoomEntry",
+      "description": "Pool-isolated waiting room entry enforcing 20/15/5 capacity rules. Server-authoritative writes only.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 120 },
+        "tenantId": { "type": "string", "maxLength": 80 },
+        "cycleId": { "type": "string", "maxLength": 120 },
+        "poolCode": { "type": "string", "enum": ["GENERAL", "MERIT"] },
+        "studentId": { "type": "string", "maxLength": 120 },
+        "isPriorityQualified": { "type": "boolean" },
+        "deterministicRankScore": { "type": "number" },
+        "status": {
+          "type": "string",
+          "enum": ["WAITING", "ACTIVE_TURN", "CONFIRMED", "EXPIRED", "WITHDRAWN"]
+        },
+        "joinedAt": { "type": "string", "maxLength": 40 },
+        "turnExpiresAt": { "type": "string", "maxLength": 40 }
+      },
+      "required": ["id", "tenantId", "cycleId", "poolCode", "studentId", "status", "joinedAt"]
+    },
+    "Complaint": {
+      "title": "Complaint",
+      "description": "Student-submitted complaint with strict length limits and forced initial OPEN status.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 120 },
+        "tenantId": { "type": "string", "maxLength": 80 },
+        "studentId": { "type": "string", "maxLength": 120 },
+        "category": { "type": "string", "maxLength": 60 },
+        "title": { "type": "string", "minLength": 3, "maxLength": 140 },
+        "description": { "type": "string", "minLength": 5, "maxLength": 2000 },
+        "status": { "type": "string", "enum": ["OPEN"] },
+        "createdAt": { "type": "string", "minLength": 10, "maxLength": 40 }
+      },
+      "required": ["tenantId", "studentId", "title", "description", "status", "createdAt"]
+    },
+    "Notification": {
+      "title": "Notification",
+      "description": "Recipient-scoped notification; student may toggle only the read boolean.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 120 },
+        "tenantId": { "type": "string", "maxLength": 80 },
+        "recipientStudentId": { "type": "string", "maxLength": 120 },
+        "read": { "type": "boolean" },
+        "createdAt": { "type": "string", "maxLength": 40 }
+      },
+      "required": ["id", "tenantId", "recipientStudentId", "read"]
+    }
+  },
+  "firestore": {
+    "/tenants/{tenantId}/students/{studentId}": { "schema": "Student", "description": "Tenant student records" },
+    "/tenants/{tenantId}/waitingRoom/{entryId}": { "schema": "WaitingRoomEntry", "description": "Pool-isolated waiting room entries" },
+    "/tenants/{tenantId}/complaints/{complaintId}": { "schema": "Complaint", "description": "Student complaints" },
+    "/tenants/{tenantId}/notifications/{notificationId}": { "schema": "Notification", "description": "Tenant notifications" }
+  }
+}

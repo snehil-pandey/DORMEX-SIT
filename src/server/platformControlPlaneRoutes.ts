@@ -146,7 +146,7 @@ export function registerPlatformControlPlaneRoutes(deps: {
       try {
         const state = repository.getStateSnapshot();
         const activeAdapter = repository.getActiveCapabilities();
-        const mongoDiag = repository.getMongoDiagnostics();
+        const persistenceDiag = repository.getPersistenceDiagnostics();
         const migrations = repository.getAppliedMigrations();
         const jobs = jobQueue ? await jobQueue.listJobs(50) : [];
         const approvals = state.platformApprovals || [];
@@ -206,8 +206,9 @@ export function registerPlatformControlPlaneRoutes(deps: {
               activeProvider: state.activeStorageProvider,
               connectionStatus: activeAdapter.connectionStatus,
               schemaVersion: activeAdapter.schemaVersion,
-              mongoConnected: Boolean(mongoDiag?.connected),
-              databaseNameRedacted: mongoDiag?.databaseNameRedacted || null,
+              firebaseConfigured: Boolean(persistenceDiag?.configured),
+              firebaseConnected: Boolean(persistenceDiag?.connected),
+              projectIdRedacted: persistenceDiag?.projectIdRedacted || null,
               appliedMigrationsCount: migrations.length,
               appliedMigrations: migrations.map((m) => ({
                 version: m.version,
@@ -216,7 +217,9 @@ export function registerPlatformControlPlaneRoutes(deps: {
               })),
             },
             storageHealth: {
-              provider: mongoDiag?.connected ? 'MongoDB GridFS (dormex_files)' : 'Local Durable Object Store',
+              provider: persistenceDiag?.configured
+                ? 'Firebase Firestore (Spark free tier)'
+                : 'Local Durable Object Store',
               healthy: true,
               backupReadiness: {
                 replicaSetTransactionsEnabled: activeAdapter.supportsAcidTransactions,
@@ -226,7 +229,7 @@ export function registerPlatformControlPlaneRoutes(deps: {
                   applicationAppendOnlyEnforced: true,
                   cryptographicHashChainActive: true,
                   databasePrivilegeWriteOnceNote:
-                    'Application enforces append-only writes and SHA-256 hash chaining; configure a restricted Atlas operational DB user without update/delete privileges on dormex_audit_events for database-level write-once enforcement.',
+                    'Application enforces append-only writes and SHA-256 hash chaining; firestore.rules denies all direct client creates/updates/deletes on auditEvents and auditMeta.',
                 },
               },
             },

@@ -12,7 +12,7 @@ Multi-tenant, policy-governed campus hostel management, priority-aware seat allo
 
 ## 1. Project Overview
 
-DORMEX separates residential campus operations into **three strictly isolated web experiences** backed by a single authoritative Node.js / Express API, WebSocket hub, and MongoDB Atlas database:
+DORMEX separates residential campus operations into **three strictly isolated web experiences** standardized on **Firebase + Vercel + GitHub**:
 
 - **Public Platform & Institutional Portals** (`/`, `/institutions`, `/i/:slug/*`, `/request-access`, `/request-status`) — Zero hardcoded tenant identity; institutions expose their own white-label public sites, terminology (`Hostel`/`Hall`, `Cot`/`Bed`), notices, and branded sign-in portals.
 - **Authenticated Institutional Application** (`/app/*`) — Dedicated workspaces for Chief Wardens / Owners / Admins, Hostel Office staff, Wardens, Deputy Wardens, and Students.
@@ -24,18 +24,16 @@ DORMEX separates residential campus operations into **three strictly isolated we
 
 ```mermaid
 flowchart TB
-    Browser["React 19 + Vite 8 + Tailwind CSS 4 + PWA"] -->|"HTTPS + HttpOnly Cookie + X-CSRF-Token"| API["Express 4 API (326 Endpoints)"]
-    Browser <-->|"WebSocket /ws"| WS["Real-Time Sync & Revocation Hub"]
-    API --> Auth["InstitutionalAuthService (scrypt, CSRF, Revocation)"]
-    API --> Domain["Domain Engines (Allocation, CAD Revisions, 5-Graph Hierarchy, Policy, DB Admin)"]
-    Domain --> Mongo["MongoDB Atlas (MONGODB_URI, 8 Migrations, 39 Cataloged Collections)"]
-    Domain --> GridFS["MongoDB GridFS / Optional S3 Storage"]
-    Worker["Background Worker & Cron"] --> Mongo
+    Browser["React 19 + Vite 8 + Tailwind CSS 4 + PWA (Vercel)"] -->|"Firebase Auth + Security Rules"| Firebase["Firebase (Cloud Firestore, Realtime Database, Auth)"]
+    Browser -->|"Local Dev / Verification"| LocalAPI["Local Express Server (tsx server.ts, port 3000)"]
+    LocalAPI --> Domain["Domain Engines (Allocation, CAD Revisions, 5-Graph Hierarchy, Policy, DB Admin)"]
+    CI["GitHub Actions CI/CD"] -->|"Auth + Firestore + RTDB"| Emulator["Firebase Emulator Suite"]
 ```
 
-- **Frontend**: React 19, TypeScript 7, Vite 8, Tailwind CSS 4, `lucide-react`, `vite-plugin-pwa`, centralized `src/lib/apiClient.ts`.
-- **Backend**: Node.js 22, Express 4, `ws`, bundled via `esbuild` into `dist-server/{server,worker,cron,migrate}.mjs`.
-- **Persistence**: MongoDB Atlas (`mongodb` v7, replica-set ACID transactions, `$jsonSchema` validators) + GridFS (`dormex_files`). Isolated `local_transactional` fallback is restricted strictly to local development and ephemeral tests.
+- **Frontend**: React 19, TypeScript 7, Vite 8, Tailwind CSS 4, `lucide-react`, `vite-plugin-pwa`, centralized `src/lib/firebaseClient.ts` + `src/lib/firebaseRealtime.ts` + `src/lib/apiClient.ts`.
+- **Data, Realtime & Auth**: **Firebase** (Cloud Firestore, Realtime Database, Firebase Authentication, deny-by-default `firestore.rules` & `database.rules.json`, composite `firestore.indexes.json`). Zero MongoDB, GridFS, Render, Railway, Fly.io, or Cloud Run dependencies.
+- **Hosting & CI/CD**: **Vercel** (frontend SPA & previews) + **GitHub Actions** (CI/CD with Firebase Emulator Suite) + **GitHub Pages** (documentation).
+- **Spark Plan Security Boundary**: Direct client writes to privileged allocation/waiting-room/RBAC/audit/platform collections are strictly denied in `firestore.rules` and guarded in `src/lib/firebaseSparkGuards.ts`. Autonomous background cron/webhooks and server-side Custom Claims issuance require a trusted execution layer outside pure Spark static hosting.
 
 ---
 
@@ -128,12 +126,12 @@ All environment variables are authoritatively cataloged in `src/domain/envConfig
 
 | Variable | Purpose | Scope |
 |---|---|---|
-| `MONGODB_URI` | Sole operational MongoDB Atlas connection string (legacy `DATABASE_URL` is retired) | Server |
-| `SESSION_SECRET` | HMAC session & CSRF signing key (mandatory in staging/production) | Server |
-| `APP_URL` | Canonical server origin URL | Server |
-| `APP_ENV` | Explicit environment marker (`development`, `staging`, `production`) | Server |
-| `VITE_API_BASE_URL` | Optional split-origin backend API base URL for static frontend builds | Frontend (public) |
-| `OBJECT_STORAGE_*` | Optional S3-compatible file store (defaults to built-in MongoDB GridFS) | Server |
+| `VITE_FIREBASE_API_KEY` / `AUTH_DOMAIN` / `PROJECT_ID` / `DATABASE_URL` / `APP_ID` | Public Firebase Web SDK identifiers (Firestore, RTDB, Auth) | Frontend (public) |
+| `VITE_USE_FIREBASE_EMULATORS` / `VITE_FIREBASE_EMULATOR_HOST` | Optional local Firebase Emulator Suite toggle & host (dev/CI only) | Frontend (public) |
+| `VITE_API_BASE_URL` | Optional API origin when pairing the SPA with a local or trusted server | Frontend (public) |
+| `SESSION_SECRET` | HMAC session & CSRF signing key (local/trusted server runtime) | Server |
+| `APP_URL` / `APP_ENV` | Canonical origin URL and environment marker (`development`, `staging`, `production`) | Server |
+| `OBJECT_STORAGE_*` | Optional S3-compatible file store (Firebase Storage requires Blaze billing) | Server |
 | `DEVELOPER_ADMIN_EMAIL` / `DEVELOPER_ADMIN_PASSWORD` | Optional server-side bootstrap owner credentials | Server |
 
 ---
@@ -161,12 +159,11 @@ npm run ci:verify         # Complete local CI gate
 ## 9. Deployment Architecture
 
 - **Branch Strategy**: Two permanent branches — `staging` (integration & manual QA) and `main` (production). Temporary feature branches merge via PR into `staging`, then promote manually via PR to `main` (zero auto-merge).
-- **CI/CD**: GitHub Actions (`.github/workflows/ci.yml`, `security.yml`, `container-smoke.yml`, `scheduled-maintenance.yml`) validates PRs and pushes without duplicating Vercel deployments.
+  - **CI/CD**: GitHub Actions (`.github/workflows/ci.yml`, `security.yml`, `scheduled-maintenance.yml`) validates PRs and pushes using the Firebase Emulator Suite (`auth,firestore,database`) without duplicating Vercel deployments.
 - **Hosting Model**:
   - **Documentation Site (`docs/` → GitHub Pages)**: Hosted independently via `.github/workflows/deploy-docs.yml` (MkDocs Material) at `https://snehil-pandey.github.io/DORMEX-SIT/docs/` once GitHub Pages (**Source: GitHub Actions**) is enabled. Completely isolated from Vercel.
   - **Frontend SPA (`dist/`)**: Vercel (`vercel.json`).
-  - **Persistent Backend API + Worker + Cron (`dist-server/*.mjs`)**: Currently running inside Google AI Studio Cloud Run for live dev; blueprints provided for Render (`render.yaml`), Railway (`railway.json`), Fly.io (`fly.toml`), and Docker (`Dockerfile`).
-  - **Database & Files**: MongoDB Atlas (`MONGODB_URI`) + GridFS / S3-compatible storage.
+  - **Data, Realtime & Auth**: Firebase (Cloud Firestore, Realtime Database, Firebase Authentication, `firestore.rules`, `database.rules.json`, `firestore.indexes.json`) targeting the Spark free tier. MongoDB Atlas, GridFS, Render, Railway, Fly.io, and Cloud Run have been removed.
 
 See [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md), [`docs/deployment/HOSTING_AND_DEPLOYMENT.md`](docs/deployment/HOSTING_AND_DEPLOYMENT.md), and [`docs/BRANCH_PROTECTION.md`](docs/BRANCH_PROTECTION.md) for setup details.
 
@@ -182,8 +179,9 @@ See [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md), [`docs/deployment/HOSTING_AND_DE
 | [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) | Layered system design & five relationship graphs |
 | [`docs/AUTHENTICATION.md`](docs/AUTHENTICATION.md) | Server-managed sessions, CSRF, scrypt, revocation & 3-tier identity |
 | [`docs/SECURITY_MODEL.md`](docs/SECURITY_MODEL.md) | Zero-trust sessions, CSRF, RBAC/ABAC & trust boundaries |
-| [`docs/DATABASE.md`](docs/DATABASE.md) | MongoDB Atlas, GridFS, 8 migrations, 39 cataloged collections & protected ledgers |
-| [`docs/DATA_ARCHITECTURE.md`](docs/DATA_ARCHITECTURE.md) | 20/15/5 allocation policy, storage adapters & MongoDB collections |
+| [`docs/DATABASE.md`](docs/DATABASE.md) | Database model, protected ledgers & migration reference |
+| [`docs/DATA_ARCHITECTURE.md`](docs/DATA_ARCHITECTURE.md) | 20/15/5 allocation policy, storage adapters & collection layout |
+| [`docs/deployment/FIREBASE_SPARK_MIGRATION_PLAN.md`](docs/deployment/FIREBASE_SPARK_MIGRATION_PLAN.md) | Firebase Spark free-tier migration plan, security rules & trade-offs |
 | [`docs/API_REFERENCE.md`](docs/API_REFERENCE.md) | Overview of 326 Express endpoints, auth headers & error codes |
 | [`docs/USER_WORKFLOWS.md`](docs/USER_WORKFLOWS.md) | Operational lifecycles & revision workflows |
 | [`docs/DESIGN_SYSTEM.md`](docs/DESIGN_SYSTEM.md) | Visual tokens, typography & shared UI primitives |

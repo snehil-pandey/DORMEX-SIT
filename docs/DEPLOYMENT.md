@@ -1,8 +1,8 @@
 # Deployment & Hosting Architecture
 
-Dormex maintains **strict separation** between **documentation hosting**, **frontend application hosting**, and **backend/database infrastructure**.
+Dormex standardizes exclusively on **Firebase + Vercel + GitHub**, maintaining strict separation between **documentation hosting**, **frontend hosting**, and **Firebase data/auth/security services**.
 
-> **Zero Interference Guarantee**: Documentation publishing runs exclusively in `.github/workflows/deploy-docs.yml` targeting **GitHub Pages** (`/docs/`). It **never** builds the Dormex app, **never** touches Vercel, **never** deploys backend services, **never** connects to MongoDB Atlas, and **never** runs migrations.
+> **Zero Interference Guarantee**: Documentation publishing runs exclusively in `.github/workflows/deploy-docs.yml` targeting **GitHub Pages** (`/docs/`). It **never** builds the Dormex app, **never** touches Vercel, and **never** deploys Firebase rules.
 
 ---
 
@@ -10,10 +10,12 @@ Dormex maintains **strict separation** between **documentation hosting**, **fron
 
 | Layer | Host / Platform | Trigger / Workflow | Path / URL | Current Status |
 | :--- | :--- | :--- | :--- | :--- |
-| **Documentation Site ONLY** | **GitHub Pages** | `.github/workflows/deploy-docs.yml` (on `main` docs changes + manual dispatch) | `https://snehil-pandey.github.io/DORMEX-SIT/docs/` *(once Pages is enabled on GitHub)* | Configured locally; awaiting GitHub Pages enablement |
-| **Application Frontend (`dist/`)** | **Vercel** | Native Git integration (`vercel.json`) | `https://dormex-sit-five.vercel.app/` (`main`) · Preview (`staging`) | Static frontend deployed on Vercel |
-| **Application Backend (`dist-server/*.mjs`)** | AI Studio Cloud Run *(current dev)* / Render, Railway, Fly.io, Docker *(planned prod)* | Provider blueprint (`render.yaml`, `railway.json`, `fly.toml`, `Dockerfile`) | Separate backend origin configured via `VITE_API_BASE_URL` | Live in AI Studio Cloud Run; independent host migration planned |
-| **Database & File Storage** | **MongoDB Atlas** + **GridFS / S3** | Controlled pre-deploy migrations (`npm run migrate:prod`) | `MONGODB_URI` (server secret only) | Live in dev; isolated staging/prod clusters recommended |
+| **Documentation Site ONLY** | **GitHub Pages** | `.github/workflows/deploy-docs.yml` (on `main` docs changes + manual dispatch) | `https://snehil-pandey.github.io/DORMEX-SIT/docs/` *(once Pages is enabled on GitHub)* | Configured; awaiting GitHub Pages enablement |
+| **Application Frontend (`dist/`)** | **Vercel** | Native Git integration (`vercel.json`) | `https://dormex-sit-five.vercel.app/` (`main`) · Preview (`staging`) | Active SPA target (no hard `VITE_API_BASE_URL` blocker) |
+| **Database, Auth & Realtime** | **Firebase (Spark Target)** | `firebase.json`, `firestore.rules`, `firestore.indexes.json`, `database.rules.json` | Cloud Firestore + Realtime Database + Firebase Authentication | Configured locally; Emulator Suite runs in GitHub Actions CI |
+| **Source Control & CI/CD** | **GitHub Actions** | `.github/workflows/ci.yml` | PRs & pushes to `main`/`staging` | MongoDB-free; runs Firebase Emulator Suite & Rules tests |
+
+**Explicitly Excluded Providers**: MongoDB Atlas, MongoDB, GridFS, Render, Railway, Fly.io, and Google Cloud Run are **not** part of the active DORMEX architecture.
 
 ---
 
@@ -31,17 +33,11 @@ Because this workspace has no GitHub admin credentials, enable GitHub Pages once
 
 ---
 
-## 3. Application Deployment Details
+## 3. Firebase + Vercel + GitHub Deployment References
 
-For full backend/frontend/worker deployment instructions, provider blueprints, and operational runbooks, see:
-- [Google Cloud Run Production Deployment Plan (Target Architecture)](deployment/CLOUD_RUN_PRODUCTION_PLAN.md)
 - [Firebase Spark Plan Migration Audit, Feasibility & Plan](deployment/FIREBASE_SPARK_MIGRATION_PLAN.md)
-- [Deployment Architecture Audit](deployment/DEPLOYMENT_ARCHITECTURE.md)
-- [Environment Variables & Placement Matrix](deployment/ENVIRONMENT_VARIABLES.md)
-- [Platform Configuration Guide (Vercel, Render, Atlas, GitHub, AI Studio)](deployment/PLATFORM_CONFIGURATION_GUIDE.md)
-- [Production Failure Diagnosis & Troubleshooting](deployment/PRODUCTION_TROUBLESHOOTING.md)
-- [Ordered Deployment Configuration Checklist](deployment/DEPLOYMENT_CHECKLIST.md)
-- [Hosting & Deployment Runbook](deployment/HOSTING_AND_DEPLOYMENT.md)
+- [Environment Configuration Reference](ENVIRONMENT_CONFIGURATION.md)
 - [CI/CD Engineering Architecture](CI_CD_ARCHITECTURE.md)
 - [GitHub Branch Protection & Rulesets](BRANCH_PROTECTION.md)
 - [Release Process](RELEASE_PROCESS.md)
+- [Historical — Google Cloud Run Plan (Superseded)](deployment/CLOUD_RUN_PRODUCTION_PLAN.md)

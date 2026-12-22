@@ -37,17 +37,17 @@
   ```bash
   npm run ci:verify
   ```
-- **Run All Core Domain, Security, Navigation, SIT & DB-Admin Test Suites (51 tests)**:
+- **Run All Core Domain, Security, Benchmark & Firebase Rules Test Suites**:
   ```bash
   npm run test:core
+  ```
+- **Run Firebase Security Rules & Spark Guard Suite (use Firebase Emulator Suite for live rule assertions)**:
+  ```bash
+  npm run test:firebase-rules
   ```
 - **Run Isolated Playwright Browser E2E Suite**:
   ```bash
   npm run test:e2e
-  ```
-- **Run Isolated MongoDB Replica-Set / Atlas Integration Suite (requires `MONGODB_TEST_URI` or loopback port 3000)**:
-  ```bash
-  npm run test:mongo
   ```
 - **Typecheck, Static Lint, Config, Migration & Security Audits**:
   ```bash

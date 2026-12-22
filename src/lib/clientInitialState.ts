@@ -29,10 +29,10 @@ export function createInitialClientStateSnapshot(): PlatformStateSnapshot {
       updatedBy: 'client_bootstrap',
       version: 1,
     },
-    activeStorageProvider: 'mongodb',
+    activeStorageProvider: 'firebase',
     storageCapabilities: [
       {
-        provider: 'mongodb',
+        provider: 'firebase',
         displayName: 'Authoritative Document Engine',
         supportsAcidTransactions: true,
         supportsRowOrDocLocking: true,

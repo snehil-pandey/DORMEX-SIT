@@ -224,7 +224,7 @@ test('Acceptance Matrix Cases 8–12 (Approved Patterns, Synthetic Docs/Tests & 
   // Case 12: Existing approved exception in allowlist.ts -> PASS (for real file)
   {
     const fx = createTempProject({
-      'src/domain/githubIntegration.ts': `export const GH_API = 'https://api.github.com/repos/owner/repo';\n`,
+      'vite.config.ts': `export const FONT_CSS = /https:\\/\\/fonts\\.googleapis\\.com/;\n`,
     });
     try {
       const report = runHardcodedUrlsCheck(fx.rootDir, { allowlist: INTEGRITY_ALLOWLIST });
@@ -263,7 +263,7 @@ test('Automated Remediation Engine fixes unambiguous issues safely and flags amb
     'cluster-fx.internal.invalid/dormex',
   ].join('');
   const fx = createTempProject({
-    '.env.example': `NODE_ENV=\nPORT=\nAPP_URL=\nFRONTEND_URL=\nVITE_API_BASE_URL=\nMONGODB_TEST_URI=\nCRON_SECRET=\nOBJECT_STORAGE_ENDPOINT=\nOBJECT_STORAGE_BUCKET=\nOBJECT_STORAGE_REGION=\nOBJECT_STORAGE_ACCESS_KEY_ID=\nOBJECT_STORAGE_SECRET_ACCESS_KEY=\nGITHUB_REPOSITORY=\nGITHUB_APP_ID=\nGITHUB_PRIVATE_KEY=\nGITHUB_APP_INSTALLATION_ID=\nGITHUB_WEBHOOK_SECRET=\nDEVELOPER_ADMIN_EMAIL=\nDEVELOPER_ADMIN_PASSWORD=\n`,
+    '.env.example': `APP_URL=\nCRON_SECRET=\n`,
     'src/server/dbConnect.ts': `export const connUri = '${syntheticMongo}';\n`,
     'src/components/RealtimeWidget.tsx': `export function connect() {\n  const sock = new WebSocket('ws://localhost:3000/ws');\n  return fetch('http://localhost:3000/api/health');\n}\n`,
     'src/components/AmbiguousExternal.tsx': `export const PARTNER_PORTAL = 'https://unregistered-vendor-portal.org/status';\n`,
@@ -291,9 +291,10 @@ test('Automated Remediation Engine fixes unambiguous issues safely and flags amb
     assert.equal(widgetUpdated.includes("apiFetch('/api/health')"), true);
     assert.equal(widgetUpdated.includes('localhost:3000'), false);
 
-    // .env.example updated with empty placeholder only — never secret value
+    // .env.example updated with empty authoritative placeholders only — never retired MONGODB_URI or secret value
     const envEx = fs.readFileSync(path.join(fx.rootDir, '.env.example'), 'utf8');
-    assert.equal(/^MONGODB_URI=$/m.test(envEx), true);
+    assert.equal(/^MONGODB_URI=$/m.test(envEx), false);
+    assert.equal(/^VITE_FIREBASE_API_KEY=$/m.test(envEx), true);
     assert.equal(envEx.includes('FxSecretPass98'), false);
 
     // Ambiguous vendor URL must remain untouched for developer approval
@@ -335,10 +336,10 @@ test('Controlled Vite Bundle Inspection Canary Test — built dist/ rejects leak
     const cleanBundleReport = runSecretExposureCheck(buildDir, { checkBuiltBundle: true });
     assert.equal(cleanBundleReport.ok, true);
 
-    // Now build a controlled canary fixture containing server-only MONGODB_URI identifier in client JS
+    // Now build a controlled canary fixture containing server-only SESSION_SECRET identifier in client JS
     fs.writeFileSync(
       path.join(buildDir, 'clean.js'),
-      `window.__DORMEX_CANARY = { env: 'MONGODB_URI', tok: '${['sk', 'live', 'CanaryLeakBuild0011223344'].join('_')}' };\nconsole.log(window.__DORMEX_CANARY.env, window.__DORMEX_CANARY.tok);\n`,
+      `window.__DORMEX_CANARY = { env: 'SESSION_SECRET', tok: '${['sk', 'live', 'CanaryLeakBuild0011223344'].join('_')}' };\nconsole.log(window.__DORMEX_CANARY.env, window.__DORMEX_CANARY.tok);\n`,
       'utf8'
     );
     execSync(`"${viteBin}" build --config "${tempConfig}" --outDir "${outDir}"`, {

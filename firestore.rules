@@ -1,34 +1,51 @@
 rules_version = '2';
 
-// DRAFT REFERENCE ONLY — NOT DEPLOYED AND NOT ACTIVE.
-// Designed for DORMEX Firestore tenant-isolated security model.
-// Requires Firebase Auth custom claims minted exclusively by a TRUSTED SERVER (Admin SDK).
-// Never deploy with open test-mode rules (`allow read, write: if true`).
+// DORMEX Production-Hardened Firestore Security Rules (Spark-Compatible, Zero Open Test Mode).
+//
+// SECURITY INVARIANTS:
+// 1. Default deny everything (`allow read, write: if false`).
+// 2. Strict tenant & three-tier identity isolation (`PLATFORM_STAFF`, `OFFICE_PERSONNEL`, `ORDINARY_USER`)
+//    derived exclusively from trusted server-issued Firebase Auth custom claims.
+// 3. Zero direct client writes on privileged allocation & authority collections:
+//    `seats`, `allocationCycles`, `allocationPools`, `waitingRoom`, `allocationDecisions`,
+//    `penaltyCases`, `roles`, `users`, `auditEvents`, `auditMeta`, `platform/**`.
+//    These invariants REQUIRE trusted server execution (unavailable on Firebase Spark without Admin SDK).
+// 4. Bounded student self-service writes only on allowed profile preferences, notification `read`,
+//    and new `OPEN` complaints matching blueprint maxLength constraints.
+// 5. Zero base64 binary uploads inside Firestore documents.
 
 service cloud.firestore {
   match /databases/{database}/documents {
 
     // ------------------------------------------------------------------
-    // Core Auth & Claim Helpers (Trust Boundary: Server-Issued Claims)
+    // Core Auth & Claim Helpers (Trusted Server-Issued Claims Only)
     // ------------------------------------------------------------------
     function isSignedIn() {
       return request.auth != null && request.auth.uid != null;
     }
 
     function accountCategory() {
-      return isSignedIn() ? request.auth.token.accountCategory : null;
+      return isSignedIn() && ('accountCategory' in request.auth.token)
+        ? request.auth.token.accountCategory
+        : null;
     }
 
     function claimTenantId() {
-      return isSignedIn() ? request.auth.token.tenantId : null;
+      return isSignedIn() && ('tenantId' in request.auth.token)
+        ? request.auth.token.tenantId
+        : null;
     }
 
     function canonicalRole() {
-      return isSignedIn() ? request.auth.token.canonicalRole : null;
+      return isSignedIn() && ('canonicalRole' in request.auth.token)
+        ? request.auth.token.canonicalRole
+        : null;
     }
 
     function claimStudentId() {
-      return isSignedIn() ? request.auth.token.studentId : null;
+      return isSignedIn() && ('studentId' in request.auth.token)
+        ? request.auth.token.studentId
+        : null;
     }
 
     function isPlatformStaff() {
@@ -62,6 +79,7 @@ service cloud.firestore {
 
     function hasPermission(perm) {
       return isSignedIn()
+        && ('permissions' in request.auth.token)
         && request.auth.token.permissions is list
         && perm in request.auth.token.permissions;
     }
@@ -72,6 +90,15 @@ service cloud.firestore {
         && (!('id' in resource.data) || request.resource.data.id == resource.data.id);
     }
 
+    function isBoundedString(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isValidStringList(val, maxItems, maxItemLen) {
+      return val is list && val.size() <= maxItems
+        && (val.size() == 0 || (val[0] is string && val[0].size() <= maxItemLen));
+    }
+
     // ------------------------------------------------------------------
     // Default Deny Everything
     // ------------------------------------------------------------------
@@ -80,23 +107,22 @@ service cloud.firestore {
     }
 
     // ------------------------------------------------------------------
-    // Platform Operations Plane (PLATFORM_STAFF only)
+    // Platform Operations Plane (PLATFORM_STAFF read-only; writes server-only)
     // ------------------------------------------------------------------
     match /platform/{doc=**} {
       allow read: if isPlatformStaff();
-      // Mutating platform config, operators, approvals, and snapshots requires server Admin SDK
       allow write: if false;
     }
 
     // ------------------------------------------------------------------
-    // Tenant Metadata (Read by tenant members; writes server-only)
+    // Tenant Metadata & Scoped Collections
     // ------------------------------------------------------------------
     match /tenants/{tenantId} {
       allow get: if isInTenant(tenantId) || isPlatformStaff();
       allow list: if isPlatformStaff();
       allow write: if false;
 
-      // Students: self-read or authorized office personnel; never allow client to forge eligibility/priority/seat
+      // Students: self-read or office staff; student may only update preferences
       match /students/{studentId} {
         allow get: if isOrdinaryStudentSelf(tenantId, studentId) || isOfficeStaffInTenant(tenantId);
         allow list: if isOfficeStaffInTenant(tenantId);
@@ -111,10 +137,12 @@ service cloud.firestore {
           && request.resource.data.quotaCategory == resource.data.quotaCategory
           && request.resource.data.allocatedSeatId == resource.data.allocatedSeatId
           && request.resource.data.documentsVerified == resource.data.documentsVerified
-          && request.resource.data.applicationStatus == resource.data.applicationStatus;
+          && request.resource.data.applicationStatus == resource.data.applicationStatus
+          && (!('preferredPool' in request.resource.data) || request.resource.data.preferredPool in ['GENERAL', 'MERIT'])
+          && (!('wishlistRoomNumbers' in request.resource.data) || isValidStringList(request.resource.data.wishlistRoomNumbers, 20, 40));
       }
 
-      // Infrastructure catalog: readable inside tenant, mutations require server validation/revisions
+      // Physical infrastructure & allocation metadata (read-only to clients; server-authoritative writes)
       match /buildings/{id} {
         allow read: if isInTenant(tenantId);
         allow write: if false;
@@ -129,13 +157,8 @@ service cloud.firestore {
       }
       match /seats/{id} {
         allow read: if isInTenant(tenantId);
-        // CRITICAL: Seat claims, occupancy counters, and 20/15/5 quota increments MUST execute in a trusted server transaction.
         allow write: if false;
       }
-
-      // Allocation cycles, pools, waiting room, decisions, and penalty cases:
-      // Read-scoped to tenant (or self); ALL mutations blocked from direct browser writes
-      // to prevent forged turn expiry, bypassed priority windows, duplicate seats, or tampered penalties.
       match /allocationCycles/{id} {
         allow read: if isInTenant(tenantId);
         allow write: if false;
@@ -161,33 +184,34 @@ service cloud.firestore {
         allow write: if false;
       }
 
-      // Complaints & Room Change Requests: students may submit bounded requests for themselves only
+      // Complaints: bounded self-service creation only
       match /complaints/{id} {
         allow get: if isOfficeStaffInTenant(tenantId)
           || isOrdinaryStudentSelf(tenantId, resource.data.studentId);
         allow list: if isOfficeStaffInTenant(tenantId);
         allow create: if isOrdinaryStudentSelf(tenantId, request.resource.data.studentId)
+          && request.resource.data.keys().hasAll(['tenantId', 'studentId', 'title', 'description', 'status', 'createdAt'])
+          && request.resource.data.keys().hasOnly(['id', 'tenantId', 'studentId', 'category', 'title', 'description', 'status', 'createdAt'])
           && request.resource.data.tenantId == tenantId
           && request.resource.data.status == 'OPEN'
-          && request.resource.data.description is string
-          && request.resource.data.description.size() > 0
-          && request.resource.data.description.size() <= 2000;
+          && isBoundedString(request.resource.data.title, 3, 140)
+          && isBoundedString(request.resource.data.description, 5, 2000)
+          && isBoundedString(request.resource.data.createdAt, 10, 40);
         allow update, delete: if false;
       }
 
-      // Immutable Hash-Chained Audit Ledger (append-only by server Admin SDK)
+      // Immutable hash-chained audit ledger
       match /auditEvents/{seq} {
         allow read: if isChiefWardenInTenant(tenantId)
           || (isPlatformStaff() && hasPermission('platform.audit.read'));
         allow write: if false;
       }
-      match /auditMeta/{doc} {
+      match /auditMeta/{docId} {
         allow read: if isChiefWardenInTenant(tenantId) || isPlatformStaff();
         allow write: if false;
       }
 
-      // Roles, Users, Delegations, Policies, Revisions & 5 Relationship Graphs:
-      // Zero direct client writes (prevents privilege escalation & cross-graph corruption).
+      // Identity & authority graphs (server-managed only)
       match /users/{uid} {
         allow get: if isInTenant(tenantId) && (request.auth.uid == uid || isOfficeStaffInTenant(tenantId));
         allow list: if isOfficeStaffInTenant(tenantId);
@@ -197,11 +221,14 @@ service cloud.firestore {
         allow read: if isOfficeStaffInTenant(tenantId) || isPlatformStaff();
         allow write: if false;
       }
+
+      // Notifications: student may mark own notification read only
       match /notifications/{id} {
         allow read: if isOfficeStaffInTenant(tenantId)
           || isOrdinaryStudentSelf(tenantId, resource.data.recipientStudentId);
         allow update: if isOrdinaryStudentSelf(tenantId, resource.data.recipientStudentId)
-          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['read']);
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['read'])
+          && request.resource.data.read is bool;
         allow create, delete: if false;
       }
     }

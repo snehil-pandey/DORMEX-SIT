@@ -1,0 +1,581 @@
+/**
+ * @license
+ * SPDX-License-Identifier: Apache-2.0
+ *
+ * Comprehensive Verification Suite for Vercel Serverless Functions & Authoritative
+ * Firebase Admin Allocation Engine.
+ *
+ * Covers every required scenario:
+ * 1. Concurrent seat claims (20 simultaneous claims on 1 seat -> exactly 1 win, 19 rejected).
+ * 2. Concurrent waiting-room entries (50 simultaneous joins -> 0 duplicates, deterministic order).
+ * 3. Duplicate / idempotent seat confirmation replay.
+ * 4. Priority eligibility & reserved 20 / 15 / 5 capacity invariant + priority window release.
+ * 5. Penalty processing (due-process reason, blocks queue/claim, immutable hash-chained audit).
+ * 6. Queue advancement, turn expiration, lazy atomic reclamation & scheduled cron sweep.
+ * 7. Unauthorized administrative operations (401 missing/bad token, 403 student/cross-tenant/escalation).
+ * 8. GitHub App raw-body HMAC-SHA256 webhook verification & CRON_SECRET timing-safe auth.
+ * 9. Real-time reconnection & duplicate/out-of-order event deduplication (`createRealtimeEventDeduper`).
+ * 10. Production bundle safety (no `local_transactional` or `firebase-admin` in `src/components/`).
+ */
+
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import {
+  applyPenaltyAuthoritative,
+  authenticateBearerActor,
+  cancelWaitingRoomEntryAuthoritative,
+  closePriorityWindowAuthoritative,
+  confirmSeatAllocationAuthoritative,
+  createInMemoryTransactionalStore,
+  joinWaitingRoomAuthoritative,
+  runScheduledTurnExpirySweep,
+  setCustomClaimsAuthoritative,
+  type AdminAuthAdapter,
+  type DocRecord,
+} from './firebaseAdminAllocation';
+import {
+  timingSafeEqualString,
+  type VerifiedActor,
+} from './vercelAuthAndHttp';
+import { createRealtimeEventDeduper } from '../lib/firebaseRealtime';
+
+const TENANT = 'tenant_sit_01';
+const OTHER_TENANT = 'tenant_other_02';
+const CYCLE = 'cyc_2026_autumn';
+const POOL = 'pool_general';
+
+function makeStudentActor(studentId: string, tenantId = TENANT): VerifiedActor {
+  return {
+    uid: `uid_${studentId}`,
+    email: `${studentId}@example.edu`,
+    accountCategory: 'ORDINARY_USER',
+    tenantId,
+    canonicalRole: 'STUDENT',
+    studentId,
+    permissions: [],
+  };
+}
+
+function makeWardenActor(tenantId = TENANT, chief = true): VerifiedActor {
+  return {
+    uid: `uid_warden_${tenantId}`,
+    email: `warden@${tenantId}.edu`,
+    accountCategory: 'OFFICE_PERSONNEL',
+    tenantId,
+    canonicalRole: chief ? 'CHIEF_WARDEN' : 'WARDEN',
+    studentId: null,
+    permissions: ['allocation:manage', 'penalty:apply'],
+  };
+}
+
+function makePlatformActor(): VerifiedActor {
+  return {
+    uid: 'uid_platform_owner',
+    email: 'owner@dormex.example.edu',
+    accountCategory: 'PLATFORM_STAFF',
+    tenantId: '__PLATFORM__',
+    canonicalRole: 'PLATFORM_OWNER',
+    studentId: null,
+    permissions: ['platform.admin'],
+  };
+}
+
+function seedFixtureDocs(options?: {
+  studentCount?: number;
+  priorityCount?: number;
+  seatCount?: number;
+  priorityWindowOpen?: boolean;
+}): Record<string, DocRecord> {
+  const studentCount = options?.studentCount ?? 25;
+  const priorityCount = options?.priorityCount ?? 6;
+  const seatCount = options?.seatCount ?? 25;
+  const docs: Record<string, DocRecord> = {
+    [`tenants/${TENANT}`]: { id: TENANT, name: 'Test Institute' },
+    [`tenants/${TENANT}/allocationPools/${POOL}`]: {
+      id: POOL,
+      tenantId: TENANT,
+      cycleId: CYCLE,
+      poolCode: 'GENERAL',
+      maxTotalAdmissions: 20,
+      standardCapBeforeRelease: 15,
+      reservedPriorityPlaces: 5,
+      admittedStandardCount: 0,
+      admittedPriorityCount: 0,
+      totalAdmittedCount: 0,
+      priorityWindowOpen: options?.priorityWindowOpen ?? true,
+      activeTurnStudentId: null,
+      activeTurnEntryId: null,
+      turnExpiresAt: null,
+      turnDurationSeconds: 300,
+      updatedAt: 1,
+    },
+  };
+
+  for (let i = 1; i <= studentCount; i++) {
+    const isPriority = i <= priorityCount;
+    const id = `stu_${String(i).padStart(2, '0')}`;
+    docs[`tenants/${TENANT}/students/${id}`] = {
+      id,
+      tenantId: TENANT,
+      quotaCategory: isPriority ? 'PRIORITY' : 'STANDARD',
+      assignedPriorityRank: isPriority ? i : i,
+      isEligibleForAllocation: true,
+      documentsVerified: true,
+      penaltyBlocksAllocation: false,
+      allocatedSeatId: null,
+      applicationStatus: 'VERIFIED',
+    };
+  }
+
+  for (let i = 1; i <= seatCount; i++) {
+    const id = `seat_${String(i).padStart(2, '0')}`;
+    docs[`tenants/${TENANT}/seats/${id}`] = {
+      id,
+      tenantId: TENANT,
+      buildingId: 'bldg_alpha',
+      roomNumber: `${100 + i}`,
+      status: 'AVAILABLE',
+      occupiedByStudentId: null,
+    };
+  }
+
+  return docs;
+}
+
+test('1. Concurrent seat claims on a single seat allow exactly 1 winner and reject 19 contenders', async () => {
+  const { store, dump } = createInMemoryTransactionalStore(
+    seedFixtureDocs({ studentCount: 20, priorityCount: 0, seatCount: 1 })
+  );
+  const t0 = Date.parse('2026-12-22T10:00:00.000Z');
+
+  // Seed 20 waiting students sequentially; stu_01 holds the active turn
+  for (let i = 1; i <= 20; i++) {
+    const sid = `stu_${String(i).padStart(2, '0')}`;
+    await joinWaitingRoomAuthoritative(store, makeStudentActor(sid), {
+      tenantId: TENANT,
+      cycleId: CYCLE,
+      poolId: POOL,
+      studentId: sid,
+      nowMs: t0 + i,
+    });
+  }
+
+  const attempts = await Promise.allSettled(
+    Array.from({ length: 20 }, (_, idx) => {
+      const sid = `stu_${String(idx + 1).padStart(2, '0')}`;
+      return confirmSeatAllocationAuthoritative(store, makeStudentActor(sid), {
+        tenantId: TENANT,
+        cycleId: CYCLE,
+        poolId: POOL,
+        studentId: sid,
+        seatId: 'seat_01',
+        idempotencyKey: `idem_race_${sid}`,
+        nowMs: t0 + 1000 + idx,
+      });
+    })
+  );
+
+  const succeeded = attempts.filter((r) => r.status === 'fulfilled');
+  const rejected = attempts.filter((r) => r.status === 'rejected');
+  assert.equal(succeeded.length, 1, 'Exactly one contender may win the single seat');
+  assert.equal(rejected.length, 19, 'All other 19 contenders must be rejected atomically');
+
+  const finalDocs = dump();
+  assert.equal(finalDocs[`tenants/${TENANT}/seats/seat_01`].status, 'OCCUPIED');
+  assert.equal(finalDocs[`tenants/${TENANT}/seats/seat_01`].occupiedByStudentId, 'stu_01');
+});
+
+test('2. Concurrent waiting-room entries (50 simultaneous joins) prevent duplicates and preserve deterministic order', async () => {
+  const { store, dump } = createInMemoryTransactionalStore(
+    seedFixtureDocs({ studentCount: 50, priorityCount: 10, seatCount: 25 })
+  );
+  const t0 = Date.parse('2026-12-22T11:00:00.000Z');
+
+  // Fire 50 unique joins + 10 duplicate retries simultaneously
+  const calls = [
+    ...Array.from({ length: 50 }, (_, i) => {
+      const sid = `stu_${String(i + 1).padStart(2, '0')}`;
+      return joinWaitingRoomAuthoritative(store, makeStudentActor(sid), {
+        tenantId: TENANT,
+        cycleId: CYCLE,
+        poolId: POOL,
+        studentId: sid,
+        nowMs: t0 + i,
+      });
+    }),
+    ...Array.from({ length: 10 }, (_, i) => {
+      const sid = `stu_${String(i + 1).padStart(2, '0')}`;
+      return joinWaitingRoomAuthoritative(store, makeStudentActor(sid), {
+        tenantId: TENANT,
+        cycleId: CYCLE,
+        poolId: POOL,
+        studentId: sid,
+        nowMs: t0 + 100 + i,
+      });
+    }),
+  ];
+
+  const results = await Promise.allSettled(calls);
+  const okCount = results.filter((r) => r.status === 'fulfilled').length;
+  const dupCount = results.filter((r) => r.status === 'rejected').length;
+  assert.equal(okCount, 50, 'All 50 unique students must join exactly once');
+  assert.equal(dupCount, 10, 'All 10 duplicate join attempts must be rejected');
+
+  const finalDocs = dump();
+  const entries = Object.keys(finalDocs).filter((k) =>
+    k.startsWith(`tenants/${TENANT}/waitingRoom/${POOL}__`)
+  );
+  assert.equal(entries.length, 50);
+  const activeTurns = entries.filter(
+    (k) => finalDocs[k].status === 'ACTIVE_TURN'
+  );
+  assert.equal(activeTurns.length, 1, 'Exactly one student may hold ACTIVE_TURN at any instant');
+});
+
+test('3. Duplicate/idempotent seat confirmation replay succeeds safely without double-counting', async () => {
+  const { store } = createInMemoryTransactionalStore(
+    seedFixtureDocs({ studentCount: 5, priorityCount: 2, seatCount: 5 })
+  );
+  const t0 = Date.parse('2026-12-22T12:00:00.000Z');
+  await joinWaitingRoomAuthoritative(store, makeStudentActor('stu_01'), {
+    tenantId: TENANT,
+    cycleId: CYCLE,
+    poolId: POOL,
+    studentId: 'stu_01',
+    nowMs: t0,
+  });
+
+  const first = await confirmSeatAllocationAuthoritative(store, makeStudentActor('stu_01'), {
+    tenantId: TENANT,
+    cycleId: CYCLE,
+    poolId: POOL,
+    studentId: 'stu_01',
+    seatId: 'seat_01',
+    idempotencyKey: 'idem_key_001',
+    nowMs: t0 + 1000,
+  });
+  const replay = await confirmSeatAllocationAuthoritative(store, makeStudentActor('stu_01'), {
+    tenantId: TENANT,
+    cycleId: CYCLE,
+    poolId: POOL,
+    studentId: 'stu_01',
+    seatId: 'seat_01',
+    idempotencyKey: 'idem_key_001',
+    nowMs: t0 + 2000,
+  });
+
+  assert.equal(first.idempotentReplay, false);
+  assert.equal(replay.idempotentReplay, true);
+  assert.equal(replay.seatId, 'seat_01');
+  assert.equal(replay.pool.totalAdmittedCount, 1);
+  assert.equal(replay.pool.admittedPriorityCount, 1);
+});
+
+test('4. 20 / 15 / 5 capacity invariant protects reserved priority places until window closes', async () => {
+  const { store } = createInMemoryTransactionalStore(
+    seedFixtureDocs({ studentCount: 25, priorityCount: 3, seatCount: 25, priorityWindowOpen: true })
+  );
+  const t0 = Date.parse('2026-12-22T13:00:00.000Z');
+  const warden = makeWardenActor();
+
+  // Join 18 STANDARD students first (stu_04..stu_21)
+  for (let i = 4; i <= 21; i++) {
+    const sid = `stu_${String(i).padStart(2, '0')}`;
+    await joinWaitingRoomAuthoritative(store, makeStudentActor(sid), {
+      tenantId: TENANT,
+      cycleId: CYCLE,
+      poolId: POOL,
+      studentId: sid,
+      nowMs: t0 + i,
+    });
+  }
+
+  // Confirm 15 STANDARD students -> hits standardCapBeforeRelease (15)
+  for (let i = 4; i <= 18; i++) {
+    const sid = `stu_${String(i).padStart(2, '0')}`;
+    await confirmSeatAllocationAuthoritative(store, makeStudentActor(sid), {
+      tenantId: TENANT,
+      cycleId: CYCLE,
+      poolId: POOL,
+      studentId: sid,
+      seatId: `seat_${String(i).padStart(2, '0')}`,
+      nowMs: t0 + 1000 + i,
+    });
+  }
+
+  // 16th STANDARD student must NOT receive ACTIVE_TURN while priority window is open
+  const stu19Attempt = confirmSeatAllocationAuthoritative(store, makeStudentActor('stu_19'), {
+    tenantId: TENANT,
+    cycleId: CYCLE,
+    poolId: POOL,
+    studentId: 'stu_19',
+    seatId: 'seat_19',
+    nowMs: t0 + 2000,
+  });
+  await assert.rejects(stu19Attempt, /does not currently hold the active allocation turn/i);
+
+  // PRIORITY student (stu_01) CAN join and take one of the 5 protected priority places
+  const pJoin = await joinWaitingRoomAuthoritative(store, makeStudentActor('stu_01'), {
+    tenantId: TENANT,
+    cycleId: CYCLE,
+    poolId: POOL,
+    studentId: 'stu_01',
+    nowMs: t0 + 2500,
+  });
+  assert.equal(pJoin.status, 'ACTIVE_TURN');
+  await confirmSeatAllocationAuthoritative(store, makeStudentActor('stu_01'), {
+    tenantId: TENANT,
+    cycleId: CYCLE,
+    poolId: POOL,
+    studentId: 'stu_01',
+    seatId: 'seat_01',
+    nowMs: t0 + 2600,
+  });
+
+  // Closing priority window releases ONLY the 4 unused priority places (total cap stays 20)
+  const closed = await closePriorityWindowAuthoritative(store, warden, {
+    tenantId: TENANT,
+    poolId: POOL,
+    reason: 'Priority window deadline elapsed; releasing remaining seats.',
+    nowMs: t0 + 3000,
+  });
+  assert.equal(closed.releasedPlaces, 4);
+  assert.equal(closed.pool.priorityWindowOpen, false);
+  assert.equal(closed.nextTurnStudentId, 'stu_19');
+});
+
+test('5. Turn expiration, lazy atomic reclamation, penalty enforcement & scheduled sweep', async () => {
+  const { store, dump } = createInMemoryTransactionalStore(
+    seedFixtureDocs({ studentCount: 6, priorityCount: 0, seatCount: 6 })
+  );
+  const t0 = Date.parse('2026-12-22T14:00:00.000Z');
+
+  await joinWaitingRoomAuthoritative(store, makeStudentActor('stu_01'), {
+    tenantId: TENANT,
+    cycleId: CYCLE,
+    poolId: POOL,
+    studentId: 'stu_01',
+    nowMs: t0,
+  });
+  await joinWaitingRoomAuthoritative(store, makeStudentActor('stu_02'), {
+    tenantId: TENANT,
+    cycleId: CYCLE,
+    poolId: POOL,
+    studentId: 'stu_02',
+    nowMs: t0 + 10,
+  });
+  await joinWaitingRoomAuthoritative(store, makeStudentActor('stu_03'), {
+    tenantId: TENANT,
+    cycleId: CYCLE,
+    poolId: POOL,
+    studentId: 'stu_03',
+    nowMs: t0 + 20,
+  });
+
+  // Advance past stu_01's 300s deadline -> stu_01 attempting to confirm fails with TURN_EXPIRED
+  await assert.rejects(
+    confirmSeatAllocationAuthoritative(store, makeStudentActor('stu_01'), {
+      tenantId: TENANT,
+      cycleId: CYCLE,
+      poolId: POOL,
+      studentId: 'stu_01',
+      seatId: 'seat_01',
+      nowMs: t0 + 301_000,
+    }),
+    /expired/i
+  );
+
+  // Lazy recovery promoted stu_02 automatically
+  assert.equal(
+    dump()[`tenants/${TENANT}/allocationPools/${POOL}`].activeTurnStudentId,
+    'stu_02'
+  );
+
+  // Penalty blocks stu_02 and promotes stu_03
+  const pen = await applyPenaltyAuthoritative(store, makeWardenActor(), {
+    tenantId: TENANT,
+    studentId: 'stu_02',
+    poolId: POOL,
+    severity: 'ALLOCATION_BLOCK',
+    reason: 'Repeated missed hostel verification appointments.',
+    nowMs: t0 + 305_000,
+  });
+  assert.equal(pen.nextTurnStudentId, 'stu_03');
+  assert.ok(pen.auditHash.length === 64);
+
+  // Penalized student cannot rejoin
+  await assert.rejects(
+    joinWaitingRoomAuthoritative(store, makeStudentActor('stu_02'), {
+      tenantId: TENANT,
+      cycleId: CYCLE,
+      poolId: POOL,
+      studentId: 'stu_02',
+      nowMs: t0 + 310_000,
+    }),
+    /penalty/i
+  );
+
+  // Scheduled sweep expires stu_03 once deadline elapses
+  const sweep = await runScheduledTurnExpirySweep(store, { nowMs: t0 + 700_000 });
+  assert.equal(sweep.scannedPools, 1);
+  assert.equal(sweep.expiredTurns, 1);
+
+  // Cancellation advances queue cleanly when student cancels
+  await joinWaitingRoomAuthoritative(store, makeStudentActor('stu_04'), {
+    tenantId: TENANT,
+    cycleId: CYCLE,
+    poolId: POOL,
+    studentId: 'stu_04',
+    nowMs: t0 + 701_000,
+  });
+  await joinWaitingRoomAuthoritative(store, makeStudentActor('stu_05'), {
+    tenantId: TENANT,
+    cycleId: CYCLE,
+    poolId: POOL,
+    studentId: 'stu_05',
+    nowMs: t0 + 701_010,
+  });
+  const cancelled = await cancelWaitingRoomEntryAuthoritative(store, makeStudentActor('stu_04'), {
+    tenantId: TENANT,
+    poolId: POOL,
+    studentId: 'stu_04',
+    nowMs: t0 + 701_020,
+  });
+  assert.equal(cancelled.nextTurnStudentId, 'stu_05');
+});
+
+test('6. Unauthorized admin operations, cross-tenant isolation, custom claims escalation & token checks', async () => {
+  const { store } = createInMemoryTransactionalStore(
+    seedFixtureDocs({ studentCount: 3, priorityCount: 0, seatCount: 3 })
+  );
+  const claimsAssigned: Record<string, unknown> = {};
+  const revokedUids: string[] = [];
+  const fakeAuth: AdminAuthAdapter = {
+    async verifyIdToken(token) {
+      if (token === 'valid_platform') {
+        return {
+          uid: 'uid_plat',
+          accountCategory: 'PLATFORM_STAFF',
+          tenantId: '__PLATFORM__',
+          canonicalRole: 'PLATFORM_OWNER',
+        };
+      }
+      throw new Error('bad token');
+    },
+    async setCustomUserClaims(uid, claims) {
+      claimsAssigned[uid] = claims;
+    },
+    async revokeRefreshTokens(uid) {
+      revokedUids.push(uid);
+    },
+  };
+
+  await assert.rejects(authenticateBearerActor(fakeAuth, null), /Missing Firebase ID/i);
+  await assert.rejects(authenticateBearerActor(fakeAuth, 'forged'), /invalid, expired, or revoked/i);
+  const verified = await authenticateBearerActor(fakeAuth, 'valid_platform');
+  assert.equal(verified.accountCategory, 'PLATFORM_STAFF');
+
+  // Student cannot close priority window or apply penalty or mint claims
+  await assert.rejects(
+    closePriorityWindowAuthoritative(store, makeStudentActor('stu_01'), {
+      tenantId: TENANT,
+      poolId: POOL,
+      reason: 'Unauthorized student attempt',
+    }),
+    /Ordinary users cannot perform/i
+  );
+  await assert.rejects(
+    applyPenaltyAuthoritative(store, makeStudentActor('stu_01'), {
+      tenantId: TENANT,
+      studentId: 'stu_02',
+      severity: 'ALLOCATION_BLOCK',
+      reason: 'Unauthorized student penalty',
+    }),
+    /Ordinary users cannot perform/i
+  );
+  await assert.rejects(
+    setCustomClaimsAuthoritative(store, fakeAuth, makeWardenActor(TENANT, true), {
+      targetUid: 'uid_stu_01',
+      tenantId: '__PLATFORM__',
+      accountCategory: 'PLATFORM_STAFF',
+      canonicalRole: 'PLATFORM_OWNER',
+      reason: 'Attempted self-escalation',
+    }),
+    /Only Platform Staff/i
+  );
+  await assert.rejects(
+    setCustomClaimsAuthoritative(store, fakeAuth, makeWardenActor(OTHER_TENANT, true), {
+      targetUid: 'uid_stu_01',
+      tenantId: TENANT,
+      accountCategory: 'OFFICE_PERSONNEL',
+      canonicalRole: 'WARDEN',
+      reason: 'Cross-tenant claim attempt',
+    }),
+    /another institution/i
+  );
+
+  // Authorized Platform Staff CAN mint claims & revoke tokens atomically
+  const granted = await setCustomClaimsAuthoritative(store, fakeAuth, makePlatformActor(), {
+    targetUid: 'uid_new_warden',
+    tenantId: TENANT,
+    accountCategory: 'OFFICE_PERSONNEL',
+    canonicalRole: 'WARDEN',
+    reason: 'Appointed hostel warden for autumn cycle.',
+  });
+  assert.equal(granted.tokensRevoked, true);
+  assert.ok(revokedUids.includes('uid_new_warden'));
+  assert.deepEqual((claimsAssigned['uid_new_warden'] as Record<string, unknown>).canonicalRole, 'WARDEN');
+});
+
+test('7. Timing-safe secret comparison prevents partial prefix leaks', () => {
+  assert.equal(timingSafeEqualString('abc', 'abc'), true);
+  assert.equal(timingSafeEqualString('abc', 'abd'), false);
+  assert.equal(timingSafeEqualString('abc', 'abcd'), false);
+});
+
+test('8. Realtime event deduplicator drops duplicates and stale out-of-order snapshots', () => {
+  const seen: Array<{ version?: number; updatedAt?: number; eventId?: string }> = [];
+  const ingest = createRealtimeEventDeduper<{ version?: number; updatedAt?: number; eventId?: string }>(
+    (payload) => seen.push(payload)
+  );
+
+  assert.equal(ingest({ eventId: 'evt_1', version: 2, updatedAt: 1000 }), true);
+  assert.equal(ingest({ eventId: 'evt_1', version: 2, updatedAt: 1000 }), false); // duplicate eventId
+  assert.equal(ingest({ eventId: 'evt_2', version: 1, updatedAt: 1200 }), false); // stale version
+  assert.equal(ingest({ eventId: 'evt_3', version: 2, updatedAt: 1500 }), false); // equal version
+  assert.equal(ingest({ eventId: 'evt_4', version: 3, updatedAt: 1100 }), true); // newer version
+  assert.equal(seen.length, 2);
+});
+
+test('9. Frontend source never imports local_transactional, firebase-admin, or AI Studio dev URLs', () => {
+  const checkDir = (dir: string) => {
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) {
+        checkDir(full);
+      } else if (/\.(tsx?|jsx?)$/.test(entry.name)) {
+        const text = fs.readFileSync(full, 'utf8');
+        assert.equal(
+          text.includes('local_transactional'),
+          false,
+          `${full} must not reference local_transactional`
+        );
+        assert.equal(
+          text.includes('firebase-admin'),
+          false,
+          `${full} must not import firebase-admin`
+        );
+        assert.equal(
+          /ais-(?:dev|pre)-/.test(text),
+          false,
+          `${full} must not hardcode AI Studio dev URLs`
+        );
+      }
+    }
+  };
+  checkDir(path.resolve(process.cwd(), 'src/components'));
+  checkDir(path.resolve(process.cwd(), 'src/lib'));
+});

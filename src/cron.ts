@@ -3,8 +3,10 @@
  * SPDX-License-Identifier: Apache-2.0
  *
  * One-Shot Scheduled Task Runner CLI (`npm run cron:tick`).
- * Suitable for Render Cron Jobs, Railway Cron, Fly.io Scheduled Machines, or GitHub Actions.
  * Uses distributed lease locks to prevent duplicate execution across overlapping triggers.
+ * Note: Under Firebase Spark (no Cloud Functions / Cloud Scheduler), scheduled execution
+ * requires an external trusted runner or GitHub Actions schedule; this CLI runs locally
+ * against the repository snapshot for verification and development.
  */
 
 import 'dotenv/config';
@@ -19,12 +21,9 @@ async function main() {
   await repository.initializePersistence();
 
   const authService = new InstitutionalAuthService();
-  authService.attachMongoAdapter(repository.getMongoAdapter());
   await authService.syncFromSharedStore();
 
-  const queue = new DistributedJobQueueService({
-    mongoAdapter: repository.getMongoAdapter(),
-  });
+  const queue = new DistributedJobQueueService();
 
   try {
     const summary = await queue.runScheduledTick({ repository, authService });

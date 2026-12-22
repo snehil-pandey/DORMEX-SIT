@@ -61,8 +61,7 @@ import { sanitizeImportedSvg, saveFloorPlanRevisionDraft } from './revisionEngin
 import { executeAuthorizedFilterQuery, exportFilteredQueryToCsv } from './filterEngine';
 import { ObjectStorageService } from './objectStorage';
 import { InstitutionalAuthService } from './sessionAuth';
-import { MongoStorageAdapter } from './mongoAdapter';
-import { checkMongoConnection } from '../server/mongoConnection';
+import { buildFirebaseDiagnostics } from './firebaseStorageAdapter';
 
 interface TestServerHarness {
   baseUrl: string;
@@ -1325,10 +1324,11 @@ test('Parts F & G: Tamper-evident hash-chained audit ledger, secret redaction, G
     }) as Record<string, unknown>;
     assert.equal(redactedSample.connectionString, '[REDACTED]');
 
-    // Confirm diagnostics report contains zero credentials
-    const mongoDiag = await checkMongoConnection();
-    assert.equal(JSON.stringify(mongoDiag).includes('mongodb+srv://'), false);
-    assert.equal(JSON.stringify(mongoDiag).includes('mongodb://'), false);
+    // Confirm Firebase diagnostics report contains zero credentials or raw URIs
+    const fbDiag = buildFirebaseDiagnostics();
+    assert.equal(JSON.stringify(fbDiag).includes('mongodb+srv://'), false);
+    assert.equal(JSON.stringify(fbDiag).includes('mongodb://'), false);
+    assert.equal(JSON.stringify(fbDiag).includes('PRIVATE KEY'), false);
 
     // 2. Part G: File / Object Storage adversarial upload tests
     // 2a. Unauthenticated upload rejected 401
@@ -1523,14 +1523,9 @@ test('Parts F & G: Tamper-evident hash-chained audit ledger, secret redaction, G
       fs.rmSync(tmpObjDir, { recursive: true, force: true });
     }
 
-    // Also verify MongoStorageAdapter testDbName guard refuses non-dormex_test_ DB names
-    const badDbAdapter = new MongoStorageAdapter({
-      testDbName: 'dormex_prod',
-      connectionUri: 'mongodb://127.0.0.1:27017/dormex_prod',
-    });
-    const badDiag = await badDbAdapter.connectAndMigrate();
-    assert.equal(badDiag.connected, false);
-    assert.match(badDiag.lastError || '', /dormex_test_/i);
+    // Verify Firebase diagnostics never claim connected without real client SDK runtime
+    const fbDiagCheck = buildFirebaseDiagnostics();
+    assert.equal(fbDiagCheck.connected, false);
   } finally {
     await harness.cleanup();
   }

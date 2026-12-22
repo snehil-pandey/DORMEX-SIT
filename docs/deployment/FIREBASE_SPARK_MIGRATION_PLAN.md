@@ -1,11 +1,12 @@
 # DORMEX — Complete Firebase Migration Audit, Feasibility & Plan (Spark Plan Only)
 
-> **Status**: Audit & Planning Deliverable ONLY. **No billing account has been created, no Blaze upgrade has been activated, no Firebase resources have been provisioned, no production data has been modified or deleted, and no existing infrastructure has been removed.**
+> **Status**: Historical Audit & Planning Record. **No billing account has been created, no Blaze upgrade has been activated, no Firebase resources have been provisioned, no production data has been modified or deleted, and no external deployments have occurred.**
 >
-> **Companion Draft Reference Artifacts**:
-> - Draft Firestore Security Rules: `deploy/firebase/firestore.rules.draft`
-> - Draft RTDB Security Rules: `deploy/firebase/database.rules.json.draft`
-> - Draft Firebase Hosting Config: `deploy/firebase/firebase.json.draft`
+> **Superseded by Active Implementation (Firebase Spark + Vercel Functions + GitHub)**:
+> - Firestore Security Rules: `firestore.rules` (replaces removed `deploy/firebase/firestore.rules.draft`)
+> - RTDB Security Rules: `database.rules.json` (replaces removed `deploy/firebase/database.rules.json.draft`)
+> - Firebase Project Config: `firebase.json` (replaces removed `deploy/firebase/firebase.json.draft`)
+> - Vercel Serverless Trusted Layer: `api/*` and `src/server/*` (replaces removed `deploy/cloud-run/`)
 > - Non-Destructive Migration Planner CLI: `scripts/migration/mongo-to-firebase-plan.ts`
 > - Automated Concurrency & Load Benchmark: `src/domain/allocationLoadBenchmark.test.ts`
 

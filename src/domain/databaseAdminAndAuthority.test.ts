@@ -223,7 +223,7 @@ test('2. End-to-End Platform RBAC, Invite Token Activation, Three-Tier Users & D
 
     // Auditor CANNOT mutate database documents (403 INSUFFICIENT_PLATFORM_PERMISSION)
     const audMutDeny = await api(
-      '/api/v1/developer/control-plane/database/collections/dormex_campuses/documents',
+      '/api/v1/developer/control-plane/database/collections/campuses/documents',
       {
         method: 'POST',
         cookie: auditorCookie,
@@ -430,7 +430,7 @@ test('2. End-to-End Platform RBAC, Invite Token Activation, Three-Tier Users & D
 
     // E. Database Admin Center Operations: Redaction, Protected Ledger, Query Guard, Snapshot Restore
     const listUsersDb = await api(
-      '/api/v1/developer/control-plane/database/collections/dormex_users/documents',
+      '/api/v1/developer/control-plane/database/collections/users/documents',
       { cookie: ownerCookie }
     );
     assert.equal(listUsersDb.status, 200);
@@ -443,7 +443,7 @@ test('2. End-to-End Platform RBAC, Invite Token Activation, Three-Tier Users & D
 
     // Protected audit ledger rejects mutations (403 PROTECTED_LEDGER_IMMUTABLE)
     const auditMutDeny = await api(
-      '/api/v1/developer/control-plane/database/collections/dormex_audit_events/documents',
+      '/api/v1/developer/control-plane/database/collections/auditEvents/documents',
       {
         method: 'POST',
         cookie: ownerCookie,
@@ -463,7 +463,7 @@ test('2. End-to-End Platform RBAC, Invite Token Activation, Three-Tier Users & D
       cookie: ownerCookie,
       csrf: ownerCsrf,
       body: {
-        collectionName: 'dormex_users',
+        collectionName: 'users',
         conditions: [{ field: '$where', operator: 'eq', value: '1==1' }],
       },
     });
@@ -476,7 +476,7 @@ test('2. End-to-End Platform RBAC, Invite Token Activation, Three-Tier Users & D
       cookie: ownerCookie,
       csrf: ownerCsrf,
       body: {
-        collectionName: 'dormex_users',
+        collectionName: 'users',
         pipeline: [{ $group: { _id: '$accountCategory', count: { $sum: 1 } } }],
       },
     });
@@ -488,7 +488,7 @@ test('2. End-to-End Platform RBAC, Invite Token Activation, Three-Tier Users & D
       cookie: ownerCookie,
       csrf: ownerCsrf,
       body: {
-        collectionName: 'dormex_users',
+        collectionName: 'users',
         pipeline: [{ $out: 'stolen_collection' }],
       },
     });
@@ -503,7 +503,7 @@ test('2. End-to-End Platform RBAC, Invite Token Activation, Three-Tier Users & D
       body: {
         label: 'Pre-Campus Mutation Checkpoint',
         scopeType: 'COLLECTIONS_SELECTED',
-        selectedCollections: ['dormex_campuses'],
+        selectedCollections: ['campuses'],
         reason: 'Unit test checkpoint',
       },
     });
@@ -511,7 +511,7 @@ test('2. End-to-End Platform RBAC, Invite Token Activation, Three-Tier Users & D
     const snapId = snapCreate.data.snapshot.id as string;
 
     const addCampus = await api(
-      '/api/v1/developer/control-plane/database/collections/dormex_campuses/documents',
+      '/api/v1/developer/control-plane/database/collections/campuses/documents',
       {
         method: 'POST',
         cookie: ownerCookie,
@@ -532,7 +532,7 @@ test('2. End-to-End Platform RBAC, Invite Token Activation, Three-Tier Users & D
 
     // Cross-tenant move blocked (403 CROSS_TENANT_MOVE_FORBIDDEN)
     const crossTenantMove = await api(
-      '/api/v1/developer/control-plane/database/collections/dormex_campuses/documents/cmp_temp_restore_test',
+      '/api/v1/developer/control-plane/database/collections/campuses/documents/cmp_temp_restore_test',
       {
         method: 'PATCH',
         cookie: ownerCookie,
@@ -570,14 +570,14 @@ test('2. End-to-End Platform RBAC, Invite Token Activation, Three-Tier Users & D
     assert.ok(restoreRes.data.safeguardSnapshotId.startsWith('snap_safeguard_'));
 
     const postRestoreDetail = await api(
-      '/api/v1/developer/control-plane/database/collections/dormex_campuses/documents/cmp_temp_restore_test',
+      '/api/v1/developer/control-plane/database/collections/campuses/documents/cmp_temp_restore_test',
       { cookie: ownerCookie }
     );
     assert.equal(postRestoreDetail.status, 404);
 
     // Deleting an occupied seat directly via DB Admin Center must be blocked (409 ACTIVE_OCCUPANCY_CONFLICT)
     const addOccSeat = await api(
-      '/api/v1/developer/control-plane/database/collections/dormex_seats/documents',
+      '/api/v1/developer/control-plane/database/collections/seats/documents',
       {
         method: 'POST',
         cookie: ownerCookie,
@@ -600,7 +600,7 @@ test('2. End-to-End Platform RBAC, Invite Token Activation, Three-Tier Users & D
     assert.equal(addOccSeat.status, 201);
 
     const deleteOccSeat = await api(
-      '/api/v1/developer/control-plane/database/collections/dormex_seats/documents/seat_occ_protected',
+      '/api/v1/developer/control-plane/database/collections/seats/documents/seat_occ_protected',
       {
         method: 'DELETE',
         cookie: ownerCookie,

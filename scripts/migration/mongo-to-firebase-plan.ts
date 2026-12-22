@@ -17,12 +17,13 @@
  * Usage:
  *   npx tsx scripts/migration/mongo-to-firebase-plan.ts --dry-run
  *   npx tsx scripts/migration/mongo-to-firebase-plan.ts --validate-export ./export-dir
- *   MONGODB_URI="..." npx tsx scripts/migration/mongo-to-firebase-plan.ts --export-json ./export-dir
+ *
+ * Note: Direct `mongodb` driver imports have been eliminated from this repository.
+ * Supply JSON exports produced externally via `mongoexport` or Atlas Data Export.
  */
 
 import fs from 'node:fs';
 import path from 'node:path';
-import { MongoClient } from 'mongodb';
 
 export type FirebaseTargetPlane =
   | 'FIRESTORE_TENANT_SCOPED'
@@ -257,72 +258,12 @@ function validateExportDir(exportDir: string) {
   return { exportDir, totalDocs, oversizedDocs, base64Warnings, issues };
 }
 
-async function exportReadOnlyFromMongo(exportDir: string) {
-  const uri = (process.env.MONGODB_URI || '').trim();
-  if (!uri) {
-    throw new Error('MONGODB_URI environment variable is required for --export-json (read-only export).');
-  }
-  fs.mkdirSync(exportDir, { recursive: true });
-  const client = new MongoClient(uri, { readPreference: 'secondaryPreferred' });
-  const manifest: Record<string, { count: number; targetPlane: FirebaseTargetPlane; exported: boolean }> = {};
-
-  try {
-    await client.connect();
-    const db = client.db();
-    for (const spec of MIGRATION_SPECS) {
-      if (spec.containsSensitiveSecrets) {
-        manifest[spec.mongoCollection] = {
-          count: 0,
-          targetPlane: spec.targetPlane,
-          exported: false,
-        };
-        continue;
-      }
-      const docs = await db.collection(spec.mongoCollection).find({}).toArray();
-      const cleaned = docs.map((d) => {
-        const copy: Record<string, unknown> = { ...d };
-        delete copy._id; // Preserve domain id/tenantId rather than BSON ObjectId internals
-        return copy;
-      });
-      fs.writeFileSync(
-        path.join(exportDir, `${spec.mongoCollection}.json`),
-        JSON.stringify(cleaned, null, 2),
-        'utf8'
-      );
-      manifest[spec.mongoCollection] = {
-        count: cleaned.length,
-        targetPlane: spec.targetPlane,
-        exported: true,
-      };
-    }
-    fs.writeFileSync(
-      path.join(exportDir, '_migration_manifest.json'),
-      JSON.stringify(
-        {
-          exportedAt: new Date().toISOString(),
-          mode: 'READ_ONLY_NON_DESTRUCTIVE',
-          totalCollections: MIGRATION_SPECS.length,
-          manifest,
-        },
-        null,
-        2
-      ),
-      'utf8'
-    );
-    return manifest;
-  } finally {
-    await client.close();
-  }
-}
-
 async function main() {
   const args = process.argv.slice(2);
   if (args.includes('--export-json')) {
-    const idx = args.indexOf('--export-json');
-    const outDir = args[idx + 1] || './tmp-firebase-export';
-    const manifest = await exportReadOnlyFromMongo(outDir);
-    console.log(JSON.stringify({ action: 'EXPORT_COMPLETE', outDir, collections: Object.keys(manifest).length }, null, 2));
-    return;
+    throw new Error(
+      'Direct MongoDB driver export has been removed from this repository. Export collections externally (e.g. mongoexport --jsonArray) and run --validate-export <dir> instead.'
+    );
   }
 
   if (args.includes('--validate-export')) {

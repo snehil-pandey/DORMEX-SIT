@@ -259,13 +259,7 @@ export function ensureDefaultPlatformOwnerOperator(
     return existing;
   }
   const nowIso = new Date().toISOString();
-  const resolvedEmail = (
-    ownerEmail ||
-    process.env.DEVELOPER_ADMIN_EMAIL ||
-    'owner@platform.local'
-  )
-    .trim()
-    .toLowerCase();
+  const resolvedEmail = (ownerEmail || 'owner@platform.local').trim().toLowerCase();
 
   const ownerOp: PlatformOperatorRecord = {
     id: PLATFORM_DEVELOPER_USER_ID,

@@ -23,11 +23,10 @@ function resolveChromiumPath(): string | undefined {
 async function main() {
   fs.mkdirSync(RESULTS_DIR, { recursive: true });
 
-  // Strict test isolation: never inherit live MongoDB Atlas or env bootstrap developer credentials
+  // Strict test isolation: never inherit live Firebase project or env bootstrap developer credentials
   process.env.DISABLE_HMR = 'true';
-  delete process.env.MONGODB_URI;
-  delete process.env.DEVELOPER_ADMIN_EMAIL;
-  delete process.env.DEVELOPER_ADMIN_PASSWORD;
+  delete process.env.VITE_FIREBASE_PROJECT_ID;
+  delete process.env.VITE_FIREBASE_API_KEY;
 
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'dormex-ci-e2e-'));
   const server = await createDormexServer({

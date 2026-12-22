@@ -154,10 +154,9 @@ jobs:
       - name: Deterministic dependency install
         run: npm ci --no-audit --no-fund
 
-      - name: Run all 6 non-external test suites with JUnit output
+      - name: Run all core, security, benchmark, and Firebase rules policy test suites with JUnit output
         env:
           NODE_ENV: test
-          GITHUB_REPOSITORY: ''
         run: |
           mkdir -p test-results
           npx tsx --test \
@@ -168,7 +167,10 @@ jobs:
             src/domain/databaseAdminAndAuthority.test.ts \
             src/domain/sitTumkurFoundation.test.ts \
             src/domain/navigationConsistency.test.ts \
-            src/domain/adversarialSecurity.test.ts
+            src/domain/adversarialSecurity.test.ts \
+            src/domain/allocationLoadBenchmark.test.ts \
+            src/firebase/firebaseSecurityRules.test.ts \
+            src/server/vercelFunctions.test.ts
 
       - name: Upload JUnit test report
         if: always()
@@ -178,8 +180,8 @@ jobs:
           path: test-results/core-junit.xml
           retention-days: 14
 
-  mongo-integration:
-    name: Isolated MongoDB 8 Replica Set Integration & Migration Tests
+  firebase-emulator-and-rules:
+    name: Firebase Emulator Suite (Auth, Firestore, RTDB) & Rules Tests
     needs: repo-validation
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -195,82 +197,35 @@ jobs:
           node-version: '22'
           cache: npm
 
+      - name: Setup Java 21 (Required by Firebase Emulator Suite)
+        uses: actions/setup-java@c5195efecf7bdfc987ee8bae7a71cb8b11521c00 # v4.7.1
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+
       - name: Deterministic dependency install
         run: npm ci --no-audit --no-fund
 
-      - name: Start ephemeral isolated MongoDB 8 single-node replica set (rs0)
-        run: |
-          docker run -d --name dormex-ci-mongo -p 27017:27017 mongo:8 --replSet rs0 --bind_ip_all
-          ping_ok=0
-          for i in $(seq 1 45); do
-            if docker exec dormex-ci-mongo mongosh --quiet --eval 'db.adminCommand({ ping: 1 }).ok' 2>/dev/null | grep -q '^1$'; then
-              ping_ok=1
-              break
-            fi
-            sleep 1
-          done
-          if [ "$ping_ok" -ne 1 ]; then
-            echo "MongoDB CI container did not answer ping within 45s" >&2
-            docker logs dormex-ci-mongo >&2 || true
-            exit 1
-          fi
-          init_ok=0
-          for i in $(seq 1 10); do
-            if docker exec dormex-ci-mongo mongosh --quiet --eval 'rs.initiate({_id:"rs0", members:[{_id:0, host:"127.0.0.1:27017"}]})' >/dev/null 2>&1; then
-              init_ok=1
-              break
-            fi
-            sleep 1
-          done
-          if [ "$init_ok" -ne 1 ]; then
-            echo "MongoDB CI replica set initiation failed" >&2
-            docker logs dormex-ci-mongo >&2 || true
-            exit 1
-          fi
-          for i in $(seq 1 45); do
-            if docker exec dormex-ci-mongo mongosh --quiet --eval 'Boolean(db.hello().isWritablePrimary)' 2>/dev/null | grep -q '^true$'; then
-              echo "MongoDB 8 CI replica set primary ready."
-              exit 0
-            fi
-            sleep 1
-          done
-          echo "MongoDB CI replica set failed to become writable primary" >&2
-          docker logs dormex-ci-mongo >&2 || true
-          exit 1
+      - name: Install Firebase CLI for local Emulator Suite
+        run: npm install --no-save firebase-tools
 
-      - name: Verify idempotent MongoDB migrations on isolated container
+      - name: Run Auth, Firestore & RTDB Security Rules suite inside Firebase Emulator Suite
         env:
           NODE_ENV: test
-          GITHUB_REPOSITORY: ''
-          MONGODB_URI: mongodb://127.0.0.1:27017/dormex_ci_migrations?replicaSet=rs0
-        run: |
-          npm run migrate
-          npm run migrate
-          npm run migrate:status
-
-      - name: Run isolated MongoDB integration & ACID test suite
-        env:
-          NODE_ENV: test
-          GITHUB_REPOSITORY: ''
-          MONGODB_TEST_URI: mongodb://127.0.0.1:27017/dormex_ci_test?replicaSet=rs0
         run: |
           mkdir -p test-results
-          npx tsx --test \
-            --test-reporter=spec --test-reporter-destination=stdout \
-            --test-reporter=junit --test-reporter-destination=test-results/mongo-junit.xml \
-            src/domain/mongoIntegration.test.ts
+          npx firebase emulators:exec \
+            --project demo-dormex-rules-test \
+            --only auth,firestore,database \
+            "npx tsx --test --test-reporter=spec --test-reporter-destination=stdout --test-reporter=junit --test-reporter-destination=test-results/firebase-rules-junit.xml src/firebase/firebaseSecurityRules.test.ts"
 
-      - name: Upload MongoDB integration test report
+      - name: Upload Firebase rules emulator test report
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: mongo-test-reports-${{ github.run_id }}
-          path: test-results/mongo-junit.xml
+          name: firebase-rules-test-reports-${{ github.run_id }}
+          path: test-results/firebase-rules-junit.xml
           retention-days: 14
-
-      - name: Tear down ephemeral CI MongoDB container
-        if: always()
-        run: docker rm -f dormex-ci-mongo || true
 
   db-compatibility:
     name: Database Schema & Migration Compatibility
@@ -380,55 +335,8 @@ jobs:
             fs.writeFileSync("dist-server/build-manifest.json", JSON.stringify(manifest, null, 2));
           '
 
-      - name: Start ephemeral isolated MongoDB 8 container for production-mode smoke test
-        run: |
-          docker run -d --name dormex-smoke-mongo -p 27017:27017 mongo:8 --replSet rs0 --bind_ip_all
-          ping_ok=0
-          for i in $(seq 1 45); do
-            if docker exec dormex-smoke-mongo mongosh --quiet --eval 'db.adminCommand({ ping: 1 }).ok' 2>/dev/null | grep -q '^1$'; then
-              ping_ok=1
-              break
-            fi
-            sleep 1
-          done
-          if [ "$ping_ok" -ne 1 ]; then
-            echo "Smoke MongoDB container did not answer ping within 45s" >&2
-            docker logs dormex-smoke-mongo >&2 || true
-            exit 1
-          fi
-          init_ok=0
-          for i in $(seq 1 10); do
-            if docker exec dormex-smoke-mongo mongosh --quiet --eval 'rs.initiate({_id:"rs0", members:[{_id:0, host:"127.0.0.1:27017"}]})' >/dev/null 2>&1; then
-              init_ok=1
-              break
-            fi
-            sleep 1
-          done
-          if [ "$init_ok" -ne 1 ]; then
-            echo "Smoke MongoDB replica set initiation failed" >&2
-            docker logs dormex-smoke-mongo >&2 || true
-            exit 1
-          fi
-          for i in $(seq 1 45); do
-            if docker exec dormex-smoke-mongo mongosh --quiet --eval 'Boolean(db.hello().isWritablePrimary)' 2>/dev/null | grep -q '^true$'; then
-              echo "Smoke MongoDB 8 replica set primary ready."
-              exit 0
-            fi
-            sleep 1
-          done
-          echo "Smoke MongoDB replica set failed to become writable primary" >&2
-          docker logs dormex-smoke-mongo >&2 || true
-          exit 1
-
-      - name: Run compiled bundle production fail-fast & HTTP/cron/migration smoke test
-        env:
-          GITHUB_REPOSITORY: ''
-          MONGODB_TEST_URI: mongodb://127.0.0.1:27017/dormex_ci_smoke?replicaSet=rs0
+      - name: Run compiled bundle production fail-fast & HTTP smoke test
         run: npm run smoke:prod
-
-      - name: Tear down smoke MongoDB container
-        if: always()
-        run: docker rm -f dormex-smoke-mongo || true
 
       - name: Upload verified build release artifacts
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -465,7 +373,6 @@ jobs:
       - name: Execute isolated Playwright E2E test suite
         env:
           NODE_ENV: test
-          GITHUB_REPOSITORY: ''
         run: npm run test:e2e
 
       - name: Upload Playwright failure traces & screenshots
@@ -484,7 +391,7 @@ jobs:
       - static-quality
       - config-api-integrity
       - unit-and-security-tests
-      - mongo-integration
+      - firebase-emulator-and-rules
       - db-compatibility
       - security-audit
       - production-build

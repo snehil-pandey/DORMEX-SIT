@@ -103,7 +103,7 @@ export const DEFAULT_PLATFORM_FEATURE_FLAGS: PlatformFeatureFlagRecord[] = [
   {
     id: 'ff_document_verification',
     featureKey: 'documentVerification',
-    label: 'Document Verification & GridFS Storage',
+    label: 'Document Verification & Evidence Storage',
     description: 'Tenant-isolated private document uploads and institutional verification workflow.',
     category: 'GOVERNANCE',
     globalState: 'ENABLED',
@@ -499,49 +499,50 @@ function getRuntimeEnvVar(key: string): string | undefined {
 }
 
 /**
- * Inspects actual runtime environment variables and live MongoDB diagnostics
+ * Inspects actual runtime environment variables and Firebase persistence diagnostics
  * to report honest storage adapter capabilities.
  */
 export function buildRuntimeStorageCapabilities(runtimeStatus?: {
-  mongoConnected?: boolean;
-  mongoDbName?: string | null;
-  mongoError?: string | null;
-  reusedPooledClient?: boolean;
+  firebaseConfigured?: boolean;
+  firebaseProjectIdRedacted?: string | null;
+  usingEmulators?: boolean;
 }): StorageCapabilityContract[] {
-  const mongoUri = getRuntimeEnvVar('MONGODB_URI');
-  const hasMongoEnv = Boolean(mongoUri && mongoUri.trim().length > 0);
-  const mongoConnected = Boolean(runtimeStatus?.mongoConnected);
+  const projectId = getRuntimeEnvVar('VITE_FIREBASE_PROJECT_ID');
+  const firebaseConfigured =
+    typeof runtimeStatus?.firebaseConfigured === 'boolean'
+      ? runtimeStatus.firebaseConfigured
+      : Boolean(projectId && !/^your[-_]/i.test(projectId));
 
   return [
     {
-      provider: 'mongodb',
-      displayName: 'MongoDB Atlas Authoritative Document Engine (Replica Set Transactions)',
+      provider: 'firebase',
+      displayName: 'Firebase (Cloud Firestore + Realtime Database + Authentication)',
       supportsAcidTransactions: true,
       supportsRowOrDocLocking: true,
       supportsUniqueConstraints: true,
-      supportsConcurrentProductionAllocation: true,
+      supportsConcurrentProductionAllocation: false, // Server-side Admin SDK required for authoritative seat claims
       supportsReversibleMigrations: true,
-      supportsAtomicRevisionPublishing: true,
-      connectionStatus: mongoConnected ? 'CONNECTED' : hasMongoEnv ? 'STANDBY_ADAPTER' : 'STANDBY_ADAPTER',
-      activeReplicaSetOrPool: mongoConnected
-        ? `mongodb-pool (${runtimeStatus?.mongoDbName || 'atlas_configured_db'}${runtimeStatus?.reusedPooledClient ? ', pooled-reused' : ''})`
-        : hasMongoEnv
-          ? runtimeStatus?.mongoError || 'MONGODB_URI configured — connection pending'
-          : 'MONGODB_URI not configured',
-      schemaVersion: '20261207_008',
+      supportsAtomicRevisionPublishing: false,
+      connectionStatus: firebaseConfigured ? 'CONNECTED' : 'STANDBY_ADAPTER',
+      activeReplicaSetOrPool: firebaseConfigured
+        ? runtimeStatus?.usingEmulators
+          ? 'firebase-emulator-suite'
+          : `firebase-spark (${runtimeStatus?.firebaseProjectIdRedacted || 'configured'})`
+        : 'VITE_FIREBASE_* not configured',
+      schemaVersion: '20261222_005',
     },
     {
       provider: 'local_transactional',
-      displayName: 'Isolated Test WAL Adapter (Unit Test Mode Only)',
+      displayName: 'Isolated Local Transactional Engine (Dev/Test Mode)',
       supportsAcidTransactions: true,
       supportsRowOrDocLocking: true,
       supportsUniqueConstraints: true,
       supportsConcurrentProductionAllocation: true,
       supportsReversibleMigrations: true,
       supportsAtomicRevisionPublishing: true,
-      connectionStatus: mongoConnected ? 'STANDBY_ADAPTER' : 'CONNECTED',
-      activeReplicaSetOrPool: 'fs-mutex-wal-test-only',
-      schemaVersion: '20261207_008',
+      connectionStatus: firebaseConfigured ? 'STANDBY_ADAPTER' : 'CONNECTED',
+      activeReplicaSetOrPool: 'fs-mutex-wal-local',
+      schemaVersion: '20261222_005',
     },
     {
       provider: 'json',
@@ -756,8 +757,8 @@ export function createDefaultTenantConfig(params: {
  * Starts with zero fabricated operational records.
  */
 export function createCleanSystemConfigurationState(): PlatformStateSnapshot {
-  const mongoUri = getRuntimeEnvVar('MONGODB_URI');
-  const hasMongoEnv = Boolean(mongoUri && mongoUri.trim().length > 0);
+  const firebaseProjectId = getRuntimeEnvVar('VITE_FIREBASE_PROJECT_ID');
+  const hasFirebaseEnv = Boolean(firebaseProjectId && !/^your[-_]/i.test(firebaseProjectId));
   const nowIso = new Date().toISOString();
 
   return {
@@ -780,7 +781,7 @@ export function createCleanSystemConfigurationState(): PlatformStateSnapshot {
       updatedBy: 'system_init',
       version: 1,
     },
-    activeStorageProvider: hasMongoEnv ? 'mongodb' : 'local_transactional',
+    activeStorageProvider: 'local_transactional',
     storageCapabilities: buildRuntimeStorageCapabilities(),
     tenants: [],
     hierarchySchemas: [],
@@ -843,8 +844,8 @@ export function createCleanSystemConfigurationState(): PlatformStateSnapshot {
     auditTrail: [],
     notifications: [],
     githubControlPlane: {
-      connectedRepo: getRuntimeEnvVar('GITHUB_REPOSITORY') || 'Not Configured (Set GITHUB_REPOSITORY)',
-      appInstallationId: getRuntimeEnvVar('GITHUB_APP_INSTALLATION_ID') || 'Not Configured',
+      connectedRepo: 'Removed (internal request desk active)',
+      appInstallationId: 'Removed',
       activeBranch: 'main',
       allowedBranches: ['dev', 'staging', 'feature/*'],
       protectedBranches: ['main', 'production'],
@@ -853,9 +854,8 @@ export function createCleanSystemConfigurationState(): PlatformStateSnapshot {
       deploymentProfiles: [
         {
           id: 'dep_runtime_active',
-          name: hasMongoEnv ? 'MongoDB Atlas Transactional Runtime' : 'Isolated Test Runtime',
+          name: hasFirebaseEnv ? 'Firebase + Vercel Architecture Runtime' : 'Isolated Local Test Runtime',
           frontendHost:
-            getRuntimeEnvVar('FRONTEND_URL') ||
             getRuntimeEnvVar('APP_URL') ||
             (getRuntimeEnvVar('NODE_ENV') === 'production' ? '' : 'http://localhost:3000'),
           backendHost: getRuntimeEnvVar('APP_URL')
@@ -863,9 +863,9 @@ export function createCleanSystemConfigurationState(): PlatformStateSnapshot {
             : getRuntimeEnvVar('NODE_ENV') === 'production'
               ? '/api'
               : 'http://localhost:3000/api',
-          databaseProvider: hasMongoEnv
-            ? 'MongoDB Atlas (MONGODB_URI)'
-            : 'Isolated Test WAL',
+          databaseProvider: hasFirebaseEnv
+            ? 'Firebase (Firestore + RTDB + Auth)'
+            : 'Isolated Local Transactional Engine',
           environment: getRuntimeEnvVar('NODE_ENV') === 'production' ? 'PRODUCTION' : 'LOCAL',
           healthStatus: 'HEALTHY',
         },
@@ -1099,20 +1099,20 @@ export function createIsolatedTestFixtureState(): PlatformStateSnapshot {
       updatedBy: 'usr_dev_01',
       version: 3,
     },
-    activeStorageProvider: 'mongodb',
+    activeStorageProvider: 'local_transactional',
     storageCapabilities: [
       {
-        provider: 'mongodb',
-        displayName: 'MongoDB Atlas Authoritative Document Engine (Replica Set Transactions)',
+        provider: 'firebase',
+        displayName: 'Firebase (Cloud Firestore + Realtime Database + Authentication)',
         supportsAcidTransactions: true,
         supportsRowOrDocLocking: true,
         supportsUniqueConstraints: true,
-        supportsConcurrentProductionAllocation: true,
+        supportsConcurrentProductionAllocation: false,
         supportsReversibleMigrations: true,
-        supportsAtomicRevisionPublishing: true,
-        connectionStatus: 'CONNECTED',
-        activeReplicaSetOrPool: 'atlas-replica-set',
-        schemaVersion: '20261207_004',
+        supportsAtomicRevisionPublishing: false,
+        connectionStatus: 'STANDBY_ADAPTER',
+        activeReplicaSetOrPool: 'firebase-spark-client-sdk',
+        schemaVersion: '20261222_005',
       },
       {
         provider: 'local_transactional',

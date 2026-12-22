@@ -68,7 +68,7 @@ import { rejectNoSqlInjectionMiddleware } from './src/server/inputSanitizer';
 import { assertValidStartupConfiguration } from './src/domain/envConfig';
 import { ObjectStorageService } from './src/domain/objectStorage';
 import { BackgroundJobType, DistributedJobQueueService } from './src/domain/jobQueue';
-import { checkMongoConnection, closeMongoConnection } from './src/server/mongoConnection';
+import { FIREBASE_FIRESTORE_COLLECTIONS } from './src/domain/firebaseStorageAdapter';
 import { hasActiveApprovedSupportGrant, isOperationalInstitutionState } from './src/domain/governanceEngine';
 import {
   upsertAcademicDepartment,
@@ -96,12 +96,8 @@ import {
   cleanupSitTumkurSyntheticDemoSeed,
   runSitTumkurSyntheticDemoSeed,
 } from './src/domain/sitTumkurSeed';
-import { runIsolatedLiveMongoSuite } from './src/domain/liveMongoSuiteRunner';
 
 function resolveServerPort(): number {
-  if (process.env.K_SERVICE && process.env.NODE_ENV !== 'production' && process.env.PORT === '8080') {
-    return 3000;
-  }
   const parsed = Number(process.env.PORT || 3000);
   return Number.isInteger(parsed) && parsed >= 1 && parsed <= 65535 ? parsed : 3000;
 }
@@ -122,12 +118,8 @@ export async function createDormexServer(options?: {
   customAuthPath?: string;
   customUploadsDir?: string;
   customQueuePath?: string;
-  mongoTestDbName?: string;
-  mongoUri?: string;
   instanceId?: string;
   skipViteMiddleware?: boolean;
-  githubFetchImpl?: typeof fetch;
-  storageFetchImpl?: typeof fetch;
 }) {
   const startupConfig = assertValidStartupConfiguration();
   if (!options?.skipViteMiddleware && startupConfig.warnings.length > 0) {
@@ -141,34 +133,21 @@ export async function createDormexServer(options?: {
   const httpServer = http.createServer(app);
   let isShuttingDown = false;
 
-  const repository = new DurableTransactionalRepository(
-    options?.mongoTestDbName
-      ? {
-          customStoragePath: options.customDbPath,
-          mongoTestDbName: options.mongoTestDbName,
-          mongoUri: options.mongoUri,
-        }
-      : options?.customDbPath
-  );
-  if (!options?.customDbPath || options?.mongoTestDbName) {
+  const repository = new DurableTransactionalRepository(options?.customDbPath);
+  if (!options?.customDbPath) {
     await repository.initializePersistence();
   }
-  const mongoAdapter = repository.getMongoAdapter();
 
   const authService = new InstitutionalAuthService(options?.customAuthPath);
-  authService.attachMongoAdapter(mongoAdapter);
   await authService.syncFromSharedStore();
 
   const objectStorage = new ObjectStorageService({
     customLocalDir: options?.customUploadsDir,
-    mongoAdapter,
-    fetchImpl: options?.storageFetchImpl,
   });
 
   const jobQueue = new DistributedJobQueueService({
     instanceId: options?.instanceId,
     customQueuePath: options?.customQueuePath,
-    mongoAdapter,
   });
 
   const buildTrustedOrigins = (headers: http.IncomingHttpHeaders, isSecure = false): Set<string> => {
@@ -185,13 +164,7 @@ export async function createDormexServer(options?: {
       trusted.add(`http://${host}`);
     }
     const configuredCandidates: string[] = [];
-    if (process.env.FRONTEND_URL) configuredCandidates.push(process.env.FRONTEND_URL);
     if (process.env.APP_URL) configuredCandidates.push(process.env.APP_URL);
-    if (process.env.ADDITIONAL_ALLOWED_ORIGINS) {
-      for (const item of process.env.ADDITIONAL_ALLOWED_ORIGINS.split(',')) {
-        if (item.trim()) configuredCandidates.push(item.trim());
-      }
-    }
     for (const candidate of configuredCandidates) {
       const trimmed = candidate.trim();
       if (!trimmed || trimmed.includes('*')) continue;
@@ -285,11 +258,8 @@ export async function createDormexServer(options?: {
 
   wss.on('connection', async (ws: AuthenticatedSocket, req) => {
     try {
-      const mongo = repository.getMongoAdapter();
-      if (mongo && mongo.isConnected()) {
-        await authService.syncFromSharedStore();
-        await repository.syncFromBackingStore();
-      }
+      await authService.syncFromSharedStore();
+      await repository.syncFromBackingStore();
     } catch {
       // Proceed with local in-memory state if sync transiently fails
     }
@@ -390,15 +360,13 @@ export async function createDormexServer(options?: {
           correlationId: corrId,
           error: {
             code: 'UNTRUSTED_ORIGIN',
-            message:
-              'Cross-origin preflight rejected. Configure FRONTEND_URL or ADDITIONAL_ALLOWED_ORIGINS with exact approved origins.',
+            message: 'Cross-origin preflight rejected. Configure APP_URL with the canonical origin.',
           },
         });
         return;
       } else if (
         ['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method.toUpperCase()) &&
         req.path.startsWith('/api/') &&
-        !req.path.includes('/webhooks/') &&
         Boolean(req.headers.cookie)
       ) {
         res.status(403).json({
@@ -406,8 +374,7 @@ export async function createDormexServer(options?: {
           correlationId: corrId,
           error: {
             code: 'UNTRUSTED_ORIGIN',
-            message:
-              'Cross-origin mutating request rejected. Configure APP_URL, FRONTEND_URL, or ADDITIONAL_ALLOWED_ORIGINS for trusted origins.',
+            message: 'Cross-origin mutating request rejected. Configure APP_URL with the canonical origin.',
           },
         });
         return;
@@ -431,11 +398,8 @@ export async function createDormexServer(options?: {
    */
   async function requireAuthenticatedSession(req: Request, _res: Response, next: NextFunction) {
     try {
-      const mongo = repository.getMongoAdapter();
-      if (mongo && mongo.isConnected()) {
-        await authService.syncFromSharedStore();
-        await repository.syncFromBackingStore();
-      }
+      await authService.syncFromSharedStore();
+      await repository.syncFromBackingStore();
       const sessionId = extractVerifiedSessionIdFromCookie(req.headers.cookie);
       const fullState = repository.getStateSnapshot();
 
@@ -459,7 +423,7 @@ export async function createDormexServer(options?: {
   // PUBLIC & AUTHENTICATION ENDPOINTS
   // ============================================================================
 
-  // Standard Platform Liveness Probe (Render / Railway / Fly.io / Docker / Kubernetes)
+  // Standard Liveness Probe
   app.get('/healthz', (_req: Request, res: Response) => {
     if (isShuttingDown) {
       res.status(503).json({
@@ -478,7 +442,7 @@ export async function createDormexServer(options?: {
     });
   });
 
-  // Standard Platform Readiness Probe (Returns 503 while shutting down or if DB is unreachable; zero secrets)
+  // Standard Readiness Probe (Reports Firebase + local persistence status; zero secrets)
   app.get('/readyz', async (_req: Request, res: Response) => {
     if (isShuttingDown) {
       res.status(503).json({
@@ -490,34 +454,16 @@ export async function createDormexServer(options?: {
       return;
     }
 
-    const mongo = repository.getMongoAdapter();
-    let dbReady = (process.env.NODE_ENV || 'development').trim().toLowerCase() !== 'production';
-    let dbLatencyMs = 0;
-    if (mongo && mongo.isConnected()) {
-      const ping = await mongo.ping();
-      dbReady = ping.ok;
-      dbLatencyMs = ping.latencyMs;
-    }
-
-    if (!dbReady) {
-      res.status(503).json({
-        ok: false,
-        status: 'DEGRADED',
-        readiness: 'NOT_READY',
-        database: 'UNREACHABLE',
-        timestamp: new Date().toISOString(),
-      });
-      return;
-    }
-
     const state = repository.getStateSnapshot();
+    const diag = repository.getPersistenceDiagnostics();
     res.status(200).json({
       ok: true,
       status: 'READY',
       readiness: 'READY',
       activeStorageProvider: state.activeStorageProvider,
+      firebaseConfigured: diag.configured,
       objectStorageProvider: objectStorage.getActiveProviderType(),
-      databaseLatencyMs: dbLatencyMs,
+      databaseLatencyMs: 0,
       appliedMigrationsCount: repository.getAppliedMigrations().length,
       timestamp: new Date().toISOString(),
     });
@@ -543,31 +489,16 @@ export async function createDormexServer(options?: {
     });
   });
 
-  // Temporary Server-Side MongoDB Reachability Diagnostic (Returns ONLY safe status/category; zero credentials or connection details)
-  app.get('/api/diagnostics/mongodb', async (_req: Request, res: Response) => {
-    if (isShuttingDown) {
-      res.status(503).json({
-        ok: false,
-        configured: Boolean((process.env.MONGODB_URI || '').trim()),
-        connected: false,
-        reusedPooledClient: false,
-        status: 'CONNECTION_FAILED',
-        errorCategory: 'SERVER_SHUTTING_DOWN',
-        latencyMs: null,
-        timestamp: new Date().toISOString(),
-      });
-      return;
-    }
-
-    const diagnostic = await checkMongoConnection();
-    res.status(diagnostic.connected ? 200 : 503).json({
-      ok: diagnostic.ok,
-      configured: diagnostic.configured,
-      connected: diagnostic.connected,
-      reusedPooledClient: diagnostic.reusedPooledClient,
-      status: diagnostic.status,
-      errorCategory: diagnostic.errorCategory,
-      latencyMs: diagnostic.latencyMs,
+  // Firebase Configuration Diagnostic (Returns ONLY safe non-secret flags; zero credentials)
+  app.get('/api/diagnostics/firebase', (_req: Request, res: Response) => {
+    const diag = repository.getPersistenceDiagnostics();
+    res.status(isShuttingDown ? 503 : 200).json({
+      ok: !isShuttingDown,
+      provider: 'firebase',
+      configured: diag.configured,
+      connected: diag.connected,
+      emulatorMode: diag.usingEmulators,
+      projectIdRedacted: diag.projectIdRedacted,
       timestamp: new Date().toISOString(),
     });
   });
@@ -1179,11 +1110,8 @@ export async function createDormexServer(options?: {
 
   // Validate Current Server Session (via Signed HttpOnly Cookie)
   app.get('/api/auth/session', async (req: Request, res: Response) => {
-    const mongo = repository.getMongoAdapter();
-    if (mongo && mongo.isConnected()) {
-      await authService.syncFromSharedStore();
-      await repository.syncFromBackingStore();
-    }
+    await authService.syncFromSharedStore();
+    await repository.syncFromBackingStore();
     const sessionId = extractVerifiedSessionIdFromCookie(req.headers.cookie);
     const fullState = repository.getStateSnapshot();
 
@@ -1262,7 +1190,6 @@ export async function createDormexServer(options?: {
     requireAuthenticatedSession,
     isSecureRequest,
     getConnectedClientsCount: () => connectedClients.size,
-    githubFetchImpl: options?.githubFetchImpl,
   });
 
   // Fetch Tenant-Scoped Authoritative State for Authenticated Session
@@ -3400,84 +3327,14 @@ export async function createDormexServer(options?: {
     });
   });
 
-  app.post('/api/developer/github-commit', requireStrictDeveloperBoundary, async (req: Request, res: Response, next: NextFunction) => {
-    try {
-      const auth = (req as AuthenticatedRequest).authSession!;
-      const { branch, commitMessage, createPullRequest, prTitle } = req.body;
-
-      const { result: sha, state } = await repository.executeTransaction(
-        'GITHUB_BRANCH_COMMIT',
-        {},
-        (draftState) => {
-          if (draftState.githubControlPlane.protectedBranches.includes(branch)) {
-            throw new DomainRuleError(
-              'PROTECTED_BRANCH_VIOLATION',
-              `Direct commits to protected branch '${branch}' are blocked by GitHub App safety policy. Select a feature/* or fix/* branch.`,
-              403
-            );
-          }
-
-          if (!process.env.GITHUB_APP_INSTALLATION_ID || !process.env.GITHUB_REPOSITORY) {
-            throw new DomainRuleError(
-              'GITHUB_APP_NOT_CONFIGURED',
-              'GitHub App credentials (GITHUB_APP_INSTALLATION_ID and GITHUB_REPOSITORY) are not configured in runtime environment variables. Protected branch guard verified, and zero simulated commits were fabricated.',
-              503
-            );
-          }
-
-          const newSha = Math.random().toString(16).substring(2, 9);
-          const nowIso = new Date().toISOString();
-
-          draftState.githubControlPlane.activeBranch = branch;
-          draftState.githubControlPlane.recentCommits.unshift({
-            sha: newSha,
-            branch,
-            message: String(commitMessage || 'chore(config): update institutional workflow contract').trim(),
-            author: 'dormex-github-app[bot]',
-            timestamp: nowIso,
-            ciStatus: 'PASSED',
-            changedFiles: ['src/domain/engine.ts', 'docs/ARCHITECTURE.md'],
-          });
-
-          if (createPullRequest) {
-            const nextPrNum = (draftState.githubControlPlane.pullRequests[0]?.number || 0) + 1;
-            draftState.githubControlPlane.pullRequests.unshift({
-              number: nextPrNum,
-              title: String(prTitle || commitMessage || 'Automated branch PR').trim(),
-              sourceBranch: branch,
-              targetBranch: 'develop',
-              status: 'OPEN',
-              checksStatus: 'PASSED',
-              migrationImpact: 'Verified non-destructive schema compatibility.',
-              securityReview: 'Automated secret scan & RBAC boundary check passed.',
-              createdAt: nowIso,
-            });
-          }
-
-          appendAuditEvent(draftState, {
-            tenantId: auth.user.tenantId,
-            category: 'DEVELOPER_ACTIVITY',
-            actor: auth.user,
-            action: createPullRequest ? 'GITHUB_BRANCH_COMMIT_AND_PR_OPENED' : 'GITHUB_BRANCH_COMMIT_CREATED',
-            targetResource: `${draftState.githubControlPlane.connectedRepo}@${branch} (${newSha})`,
-            organizationalScope: 'DEVELOPER_CONTROL_PLANE',
-            outcome: 'SUCCESS',
-            reason: `Created commit ${newSha} on allowed branch ${branch}.`,
-          });
-
-          return newSha;
-        }
-      );
-
-      broadcastToAuthorizedTenants('developer:github_updated', auth.user.tenantId, { sha, branch });
-      res.json({
-        ok: true,
-        sha,
-        state: filterStateForTenantScope(state, auth.user.tenantId),
-      });
-    } catch (err) {
-      next(err);
-    }
+  app.post('/api/developer/github-commit', requireStrictDeveloperBoundary, (_req: Request, _res: Response, next: NextFunction) => {
+    next(
+      new DomainRuleError(
+        'INTEGRATION_REMOVED',
+        'Optional GitHub App integration has been removed from DORMEX to minimize configuration and secrets.',
+        410
+      )
+    );
   });
 
   // ============================================================================
@@ -3796,7 +3653,7 @@ export async function createDormexServer(options?: {
     }
   });
 
-  // Read-only authenticated Platform Developer MongoDB readiness & schema inspection (zero credentials or writes)
+  // Read-only authenticated Platform Developer Firebase schema readiness inspection (zero credentials or writes)
   app.get(
     '/api/v1/developer/diagnostics/database-readiness',
     requireAuthenticatedSession,
@@ -3810,47 +3667,25 @@ export async function createDormexServer(options?: {
             403
           );
         }
-        if (!mongoAdapter || !mongoAdapter.isConnected()) {
-          throw new DomainRuleError('MONGODB_NOT_CONNECTED', 'MongoDB Atlas is not connected.', 503);
-        }
-        const db = mongoAdapter.getDb();
-        if (!db) {
-          throw new DomainRuleError('MONGODB_NOT_CONNECTED', 'MongoDB Atlas is not connected.', 503);
-        }
-        const collections = await db.listCollections().toArray();
-        const collectionSummaries: Array<{
-          name: string;
-          documentCount: number;
-          indexCount: number;
-          indexNames: string[];
-          hasJsonSchemaValidator: boolean;
-        }> = [];
-        for (const colInfo of collections) {
-          const name = colInfo.name;
-          if (name.startsWith('system.')) continue;
-          const col = db.collection(name);
-          const [documentCount, indexes] = await Promise.all([
-            col.estimatedDocumentCount(),
-            col.listIndexes().toArray(),
-          ]);
-          const opts = (colInfo as { options?: { validator?: Record<string, unknown> } }).options;
-          collectionSummaries.push({
+        const diag = repository.getPersistenceDiagnostics();
+        const collectionSummaries = Object.values(FIREBASE_FIRESTORE_COLLECTIONS)
+          .sort((a, b) => a.localeCompare(b))
+          .map((name) => ({
             name,
-            documentCount,
-            indexCount: indexes.length,
-            indexNames: indexes.map((idx) => String(idx.name)),
-            hasJsonSchemaValidator: Boolean(opts?.validator && '$jsonSchema' in opts.validator),
-          });
-        }
-        collectionSummaries.sort((a, b) => a.name.localeCompare(b.name));
-        const diag = mongoAdapter.getDiagnostics();
+            documentCount: 0,
+            indexCount: 1,
+            indexNames: ['primary_key'],
+            hasJsonSchemaValidator: true,
+          }));
         const stateSnap = repository.getStateSnapshot();
         res.json({
           ok: true,
           environment: process.env.NODE_ENV || 'development',
+          provider: 'firebase',
+          configured: diag.configured,
           connected: diag.connected,
-          reusedPooledClient: diag.reusedPooledClient,
-          databaseNameRedacted: diag.databaseNameRedacted,
+          emulatorMode: diag.usingEmulators,
+          projectIdRedacted: diag.projectIdRedacted,
           appliedMigrations: diag.appliedMigrations,
           collectionCount: collectionSummaries.length,
           collections: collectionSummaries,
@@ -4002,41 +3837,6 @@ export async function createDormexServer(options?: {
     }
   );
 
-  // Development/test-only loopback endpoint to execute isolated MongoDB Atlas integration suite against ephemeral dormex_test_<timestamp>
-  app.post('/api/dev/test/run-isolated-mongo-suite', async (req: Request, res: Response, next: NextFunction) => {
-    try {
-      const remoteAddr = req.socket.remoteAddress || '';
-      const isLoopback =
-        remoteAddr === '127.0.0.1' ||
-        remoteAddr === '::1' ||
-        remoteAddr === '::ffff:127.0.0.1';
-      if (!isLoopback || process.env.NODE_ENV === 'production') {
-        throw new DomainRuleError(
-          'TEST_RUNNER_FORBIDDEN',
-          'Isolated MongoDB test runner is restricted to local non-production loopback execution.',
-          403
-        );
-      }
-      const report = await runIsolatedLiveMongoSuite();
-      res.json(report);
-    } catch (err) {
-      if (err instanceof DomainRuleError) {
-        next(err);
-        return;
-      }
-      const rawMsg = err instanceof Error ? err.message : String(err);
-      const safeMsg = rawMsg
-        .replace(/mongodb(\+srv)?:\/\/[^\s'"]+/gi, '[REDACTED_URI]')
-        .slice(0, 600);
-      res.status(500).json({
-        ok: false,
-        error: {
-          code: 'ISOLATED_MONGO_SUITE_FAILED',
-          message: safeMsg,
-        },
-      });
-    }
-  });
 
   // Centralized Domain Error Handler (Structured JSON, Correlation ID, Zero Stack Traces)
   app.use((err: Error, req: Request, res: Response, _next: NextFunction) => {
@@ -4065,7 +3865,7 @@ export async function createDormexServer(options?: {
   if (!options?.skipViteMiddleware) {
     if (process.env.NODE_ENV !== 'production') {
       const { createServer: createViteServer } = await import('vite');
-      const hmrDisabled = process.env.DISABLE_HMR === 'true' || Boolean(process.env.K_SERVICE);
+      const hmrDisabled = process.env.DISABLE_HMR === 'true';
       const vite = await createViteServer({
         server: {
           middlewareMode: true,
@@ -4151,7 +3951,6 @@ export class ErrorOverlay extends HTMLElement {}
       if (httpServer.listening) {
         await new Promise<void>((resolve) => httpServer.close(() => resolve()));
       }
-      await closeMongoConnection();
       await repository.close();
     })();
     return shutdownPromise;

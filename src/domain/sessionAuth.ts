@@ -27,7 +27,6 @@ import { appendAuditEvent, DomainRuleError } from './auditChain';
 import { computeEffectivePermissionsForUser } from './authorizationEngine';
 import { PERMISSION_REGISTRY } from './permissionRegistry';
 import { createDefaultTenantConfig } from './seed';
-import type { MongoStorageAdapter } from './mongoAdapter';
 
 export const PLATFORM_TENANT_ID = '__PLATFORM__';
 export const PLATFORM_DEVELOPER_USER_ID = 'dev_platform_owner';
@@ -128,15 +127,12 @@ export function getSessionSecurityDiagnostics(): {
   sessionSecretConfigured: boolean;
   csrfKeyDerivation: 'DERIVED_FROM_SESSION_SECRET';
   appUrl: string | null;
-  frontendUrl: string | null;
 } {
   const appUrl = (process.env.APP_URL || '').trim() || null;
-  const frontendUrl = (process.env.FRONTEND_URL || '').trim() || appUrl;
   return {
     sessionSecretConfigured: (process.env.SESSION_SECRET || '').trim().length >= 32,
     csrfKeyDerivation: 'DERIVED_FROM_SESSION_SECRET',
     appUrl,
-    frontendUrl,
   };
 }
 
@@ -220,7 +216,6 @@ export function createPlatformVirtualTenant(state: PlatformStateSnapshot): Tenan
 export class InstitutionalAuthService {
   private readonly storePath: string;
   private readonly isIsolatedLocalTestMode: boolean;
-  private mongoAdapter: MongoStorageAdapter | null = null;
   private pendingPersistPromise: Promise<void> = Promise.resolve();
   private lastDiskMtimeMs = 0;
   private credentials: Map<string, StoredCredentialRecord> = new Map();
@@ -243,25 +238,11 @@ export class InstitutionalAuthService {
     }
   }
 
-  public attachMongoAdapter(adapter: MongoStorageAdapter | null): void {
-    this.mongoAdapter = adapter;
-  }
-
   public async flushPendingPersistence(): Promise<void> {
     await this.pendingPersistPromise;
   }
 
   public async syncFromSharedStore(): Promise<void> {
-    if (this.mongoAdapter && this.mongoAdapter.isConnected()) {
-      await this.pendingPersistPromise;
-      const payload = await this.mongoAdapter.loadAuthCollections();
-      if (payload) {
-        this.applyAuthPayload(payload);
-      } else {
-        await this.mongoAdapter.saveAuthCollections(this.exportAuthPayload());
-      }
-      return;
-    }
     this.syncFromDiskIfChanged();
   }
 
@@ -351,12 +332,6 @@ export class InstitutionalAuthService {
 
   private persistToDisk(): void {
     const payload = this.exportAuthPayload();
-    if (this.mongoAdapter && this.mongoAdapter.isConnected()) {
-      const adapter = this.mongoAdapter;
-      this.pendingPersistPromise = this.pendingPersistPromise
-        .then(() => adapter.saveAuthCollections(payload))
-        .catch(() => {});
-    }
     if (!this.isIsolatedLocalTestMode) {
       return;
     }
@@ -416,16 +391,6 @@ export class InstitutionalAuthService {
     return crypto.timingSafeEqual(ha, hb);
   }
 
-  private getMinDevEnvPasswordLength(): number {
-    return (process.env.NODE_ENV || 'development').trim().toLowerCase() === 'production' ? 12 : 8;
-  }
-
-  private isDeveloperEnvConfigured(envEmail: string, envPassword: string): boolean {
-    if (!envEmail || !envPassword) return false;
-    if (parseScryptPasswordHash(envPassword)) return true;
-    return envPassword.length >= this.getMinDevEnvPasswordLength();
-  }
-
   // ============================================================================
   // PLATFORM DEVELOPER TRUST BOUNDARY (STRICTLY ISOLATED FROM INSTITUTION TENANTS)
   // ============================================================================
@@ -436,11 +401,6 @@ export class InstitutionalAuthService {
     claimedEmail: string | null;
   } {
     this.syncFromDiskIfChanged();
-    const envEmail = String(process.env.DEVELOPER_ADMIN_EMAIL || '').trim().toLowerCase();
-    const envPassword = String(process.env.DEVELOPER_ADMIN_PASSWORD || '').trim();
-    if (this.isDeveloperEnvConfigured(envEmail, envPassword)) {
-      return { configured: true, viaEnv: true, claimedEmail: envEmail };
-    }
     const cred = this.credentials.get(PLATFORM_DEVELOPER_USER_ID);
     if (cred && !cred.revoked && this.developerProfile) {
       return {
@@ -454,7 +414,7 @@ export class InstitutionalAuthService {
 
   /**
    * One-time atomic first-run Platform Developer Owner Claim.
-   * Locks permanently once claimed (or if DEVELOPER_ADMIN_EMAIL/PASSWORD env vars are configured).
+   * Locks permanently once claimed.
    */
   public claimPlatformDeveloperOwner(
     state: PlatformStateSnapshot,
@@ -651,25 +611,10 @@ export class InstitutionalAuthService {
       );
     }
 
-    const envEmail = String(process.env.DEVELOPER_ADMIN_EMAIL || '').trim().toLowerCase();
-    const envPassword = String(process.env.DEVELOPER_ADMIN_PASSWORD || '').trim();
-
     let authenticatedUser: PlatformUser | null = null;
     let blockedOperatorReason: string | null = null;
 
-    if (this.isDeveloperEnvConfigured(envEmail, envPassword) && this.verifyConstantTimeString(cleanEmail, envEmail)) {
-      const parsedHash = parseScryptPasswordHash(envPassword);
-      const passOk = parsedHash
-        ? this.verifyPasswordConstantTime(cleanPassword, parsedHash.saltHex, parsedHash.hashHex)
-        : this.verifyConstantTimeString(cleanPassword, envPassword);
-      if (passOk) {
-        const ownerOp = (state.platformOperators || []).find((op) => op.id === PLATFORM_DEVELOPER_USER_ID);
-        authenticatedUser = createPlatformDeveloperUser('Platform Developer', envEmail, {
-          userId: PLATFORM_DEVELOPER_USER_ID,
-          sessionVersion: ownerOp?.sessionVersion || 1,
-        });
-      }
-    } else if (!this.isDeveloperEnvConfigured(envEmail, envPassword)) {
+    {
       const cred = this.credentials.get(PLATFORM_DEVELOPER_USER_ID);
       if (cred && !cred.revoked && this.developerProfile && cred.identifierEmail === cleanEmail) {
         const passOk = this.verifyPasswordConstantTime(
@@ -779,14 +724,6 @@ export class InstitutionalAuthService {
   ): PlatformUser | null {
     if (userId === PLATFORM_DEVELOPER_USER_ID) {
       const ownerOp = state?.platformOperators?.find((op) => op.id === PLATFORM_DEVELOPER_USER_ID);
-      const envEmail = String(process.env.DEVELOPER_ADMIN_EMAIL || '').trim().toLowerCase();
-      const envPassword = String(process.env.DEVELOPER_ADMIN_PASSWORD || '').trim();
-      if (this.isDeveloperEnvConfigured(envEmail, envPassword)) {
-        return createPlatformDeveloperUser('Platform Developer', envEmail, {
-          userId: PLATFORM_DEVELOPER_USER_ID,
-          sessionVersion: ownerOp?.sessionVersion || 1,
-        });
-      }
       const cred = this.credentials.get(PLATFORM_DEVELOPER_USER_ID);
       if (cred && !cred.revoked && this.developerProfile) {
         return createPlatformDeveloperUser(this.developerProfile.name, this.developerProfile.email, {
@@ -1401,18 +1338,6 @@ export class InstitutionalAuthService {
         'A valid recovery token and a new password of at least 8 characters are required.',
         400
       );
-    }
-    const tokenHashHex = crypto.createHash('sha256').update(rawToken).digest('hex');
-    if (this.mongoAdapter && this.mongoAdapter.isConnected()) {
-      const atomicClaim = await this.mongoAdapter.consumeRecoveryTokenAtomic(tokenHashHex);
-      if (!atomicClaim) {
-        throw new DomainRuleError('RESET_TOKEN_INVALID', 'Password recovery token is invalid or expired.', 400);
-      }
-      const inMem = this.passwordResetTokens.get(tokenHashHex);
-      if (inMem) inMem.used = true;
-      this.applyPasswordResetRotation(state, atomicClaim.userId, newPassword);
-      await this.flushPendingPersistence();
-      return;
     }
     this.completePasswordReset(state, params);
   }

@@ -18,10 +18,10 @@
 
 ## Manual Staging QA Sign-Off *(Required for `staging` -> `main` Production Promotion PRs)*
 - [ ] **Vercel Preview frontend** loads cleanly from the `staging` deployment.
-- [ ] **Staging backend API** is reachable and `VITE_API_BASE_URL` points exclusively to the staging API (never production).
+- [ ] **Staging `/api/*` routes** are reachable via same-origin relative paths (no split-origin override).
 - [ ] **Authentication & sessions** work cleanly on staging (sign-in, CSRF mutations, logout, role isolation).
 - [ ] **Core user & admin workflows** verified manually on staging.
-- [ ] **Staging database reads/writes** succeed against the isolated staging MongoDB database only (no production data or Atlas URI references).
+- [ ] **Staging Firebase Auth / Firestore / RTDB reads & writes** succeed against the non-production Firebase project only.
 - [ ] **Browser DevTools console** has zero critical/React runtime errors.
-- [ ] **Staging backend logs** show zero blocking errors and `/readyz` returns HTTP 200.
+- [ ] **Vercel Function logs** show zero blocking errors and `/api/health` returns HTTP 200.
 - [ ] **E2E & CI Gate** checks passed cleanly before approving promotion to `main`.

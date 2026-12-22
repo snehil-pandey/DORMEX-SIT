@@ -9,7 +9,6 @@ import { collectProjectFiles, parseSourceAst, walkAst } from './astUtils';
 import type { IntegrityFinding, ScannerReport } from './types';
 
 const RUNTIME_AMBIENT_ENV_NAMES = new Set([
-  'K_SERVICE',
   'GITHUB_ACTIONS',
   'NODE_TEST_CONTEXT',
   'ALLOW_MONGODB_URI_TEST_FALLBACK',
@@ -210,7 +209,14 @@ export function runEnvironmentConfigCheck(rootDir: string): ScannerReport {
       }
     }
     for (const def of AUTHORITATIVE_ENV_REGISTRY) {
-      if (def.name === 'SESSION_SECRET' || def.name === 'DISABLE_HMR') continue;
+      if (
+        def.name === 'SESSION_SECRET' ||
+        def.name === 'DISABLE_HMR' ||
+        def.name === 'NODE_ENV' ||
+        def.name === 'PORT'
+      ) {
+        continue;
+      }
       if (!exampleVars.has(def.name)) {
         findings.push({
           ruleId: 'MISSING_ENV_EXAMPLE_DECLARATION',
@@ -293,7 +299,7 @@ export function runEnvironmentConfigCheck(rootDir: string): ScannerReport {
       column: 1,
       message: 'Production startup validation must fail when mandatory variables are missing.',
       remediationHint:
-        'Enforce MONGODB_URI, SESSION_SECRET, and APP_URL requirements in NODE_ENV=production.',
+        'Enforce VITE_FIREBASE_*, SESSION_SECRET, and APP_URL requirements in NODE_ENV=production.',
     });
   }
 

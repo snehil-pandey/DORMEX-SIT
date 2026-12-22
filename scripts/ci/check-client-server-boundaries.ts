@@ -21,10 +21,18 @@ const NODE_BUILTINS = new Set([
   'dns',
 ]);
 
-const SERVER_ONLY_PACKAGES = new Set(['mongodb', 'pg', 'express', 'ws', 'dotenv']);
+const SERVER_ONLY_PACKAGES = new Set([
+  'mongodb',
+  'pg',
+  'express',
+  'ws',
+  'dotenv',
+  'firebase-admin',
+]);
 
 const SERVER_ONLY_LOCAL_MODULE_PATTERNS = [
   /^server$/,
+  /^api\//,
   /^src\/server\//,
   /^src\/migrate$/,
   /^src\/worker$/,

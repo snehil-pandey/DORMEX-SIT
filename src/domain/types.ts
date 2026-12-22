@@ -13,7 +13,7 @@
  *   5. Resource Occupancy & Assignment Graph
  */
 
-export type StorageProviderType = 'postgres' | 'local_transactional' | 'mongodb' | 'json';
+export type StorageProviderType = 'firebase' | 'local_transactional' | 'json';
 
 export type CanonicalRoleKey =
   | 'INSTITUTION_OWNER'

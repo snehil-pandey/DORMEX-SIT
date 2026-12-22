@@ -358,7 +358,7 @@ export function confirmSeatAllocation(
   if (activeAdapter && !activeAdapter.supportsConcurrentProductionAllocation) {
     throw new DomainRuleError(
       'UNSAFE_STORAGE_ADAPTER',
-      `Active storage adapter (${activeAdapter.displayName}) does not provide atomic concurrent seat-claim guarantees. Switch to PostgreSQL or MongoDB replica-set adapter for allocation confirmation.`,
+      `Active storage adapter (${activeAdapter.displayName}) does not provide atomic concurrent seat-claim guarantees. Use the isolated local transactional engine for dev/test or a trusted server-authoritative backend for production allocation confirmation.`,
       409
     );
   }

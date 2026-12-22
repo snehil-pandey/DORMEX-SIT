@@ -1074,15 +1074,15 @@ export const DeveloperControlPlane: React.FC<DeveloperControlPlaneProps> = ({
                   </div>
                   <div>
                     <dt className="text-slate-500 text-[10px]">ACTIVE STORAGE ENGINE</dt>
-                    <dd className="font-semibold">{health?.activeStorageProvider || 'local_transactional'}</dd>
+                    <dd className="font-semibold">{health?.activeStorageProvider || 'firebase'}</dd>
                   </div>
                   <div>
-                    <dt className="text-slate-500 text-[10px]">MONGODB ATLAS</dt>
+                    <dt className="text-slate-500 text-[10px]">FIREBASE FIRESTORE</dt>
                     <dd className="font-semibold">
-                      {health?.mongoDiagnostics?.connected
-                        ? `CONNECTED (${health.mongoDiagnostics.appliedMigrations?.length || 0} migrations)`
-                        : health?.mongoDiagnostics?.configured
-                          ? 'CONFIGURED — CONNECTION FAILED'
+                      {health?.persistenceDiagnostics?.connected
+                        ? `CONNECTED (${health.persistenceDiagnostics.appliedMigrations?.length || 0} schema steps)`
+                        : health?.persistenceDiagnostics?.configured
+                          ? 'CONFIGURED — SPARK CLIENT MODE'
                           : 'NOT CONFIGURED'}
                     </dd>
                   </div>
@@ -1098,34 +1098,24 @@ export const DeveloperControlPlane: React.FC<DeveloperControlPlaneProps> = ({
               <div className="border border-slate-300 dark:border-slate-800 bg-white dark:bg-slate-950 p-6 space-y-3 text-xs">
                 <div className="flex items-center gap-2 font-mono font-bold uppercase text-slate-900 dark:text-white">
                   <GitBranch className="w-4 h-4 text-blue-700" />
-                  <span>GitHub App Issue Synchronization (Optional Adapter)</span>
+                  <span>Institutional Request Desk (Internal)</span>
                 </div>
                 <dl className="grid grid-cols-2 gap-3 font-mono">
                   <div>
-                    <dt className="text-slate-500 text-[10px]">REPOSITORY</dt>
-                    <dd className="font-semibold">{overview?.githubIntegration?.repository || 'Unconfigured'}</dd>
+                    <dt className="text-slate-500 text-[10px]">STORAGE MODE</dt>
+                    <dd className="font-semibold">INTERNAL STATE</dd>
                   </div>
                   <div>
-                    <dt className="text-slate-500 text-[10px]">AUTH MODE</dt>
-                    <dd className="font-semibold">
-                      {overview?.githubIntegration?.authMode || 'UNCONFIGURED'}
-                    </dd>
+                    <dt className="text-slate-500 text-[10px]">EXTERNAL GITHUB APP</dt>
+                    <dd className="font-semibold">REMOVED (NOT REQUIRED)</dd>
                   </div>
                   <div>
-                    <dt className="text-slate-500 text-[10px]">WEBHOOK HMAC</dt>
-                    <dd className="font-semibold">
-                      {overview?.githubIntegration?.webhookSecretConfigured ? 'ACTIVE' : 'NOT_SET'}
-                    </dd>
+                    <dt className="text-slate-500 text-[10px]">WEBHOOK SECRETS</dt>
+                    <dd className="font-semibold">NONE REQUIRED</dd>
                   </div>
                   <div>
-                    <dt className="text-slate-500 text-[10px]">INSTALLATION TOKEN</dt>
-                    <dd className="font-semibold">
-                      {overview?.githubIntegration?.installationTokenCached
-                        ? 'CACHED (SHORT-LIVED)'
-                        : overview?.githubIntegration?.configured
-                          ? 'ON-DEMAND RS256 JWT'
-                          : 'INACTIVE'}
-                    </dd>
+                    <dt className="text-slate-500 text-[10px]">OPEN REQUESTS</dt>
+                    <dd className="font-semibold">{overview?.counts?.openPlatformRequests ?? 0}</dd>
                   </div>
                 </dl>
               </div>
@@ -1472,59 +1462,10 @@ export const DeveloperControlPlane: React.FC<DeveloperControlPlaneProps> = ({
         {activeTab === 'repository' && (
           <div className="space-y-6">
             <h2 className="font-display text-lg font-bold">
-              GitHub App Repository &amp; Issue Integration (Optional Adapter)
+              External GitHub App Integration (Removed)
             </h2>
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-6 text-xs font-mono">
-              <div className="border border-slate-300 dark:border-slate-800 bg-white dark:bg-slate-950 p-6 space-y-3">
-                <div className="font-bold uppercase text-slate-500">App Authentication &amp; Target</div>
-                <dl className="space-y-2.5">
-                  <div className="flex justify-between gap-4">
-                    <dt className="text-slate-500">Repository</dt>
-                    <dd className="font-semibold">{overview?.githubIntegration?.repository || 'Not configured'}</dd>
-                  </div>
-                  <div className="flex justify-between gap-4">
-                    <dt className="text-slate-500">Auth Mode</dt>
-                    <dd className="font-semibold">{overview?.githubIntegration?.authMode || 'UNCONFIGURED'}</dd>
-                  </div>
-                  <div className="flex justify-between gap-4">
-                    <dt className="text-slate-500">App ID Configured</dt>
-                    <dd>{overview?.githubIntegration?.appIdConfigured ? 'YES' : 'NO'}</dd>
-                  </div>
-                  <div className="flex justify-between gap-4">
-                    <dt className="text-slate-500">Private Key PEM</dt>
-                    <dd>{overview?.githubIntegration?.privateKeyConfigured ? 'LOADED (SERVER-ONLY)' : 'NOT_SET'}</dd>
-                  </div>
-                  <div className="flex justify-between gap-4">
-                    <dt className="text-slate-500">Installation ID</dt>
-                    <dd>{overview?.githubIntegration?.appInstallationId || 'Not set'}</dd>
-                  </div>
-                </dl>
-              </div>
-              <div className="border border-slate-300 dark:border-slate-800 bg-white dark:bg-slate-950 p-6 space-y-3">
-                <div className="font-bold uppercase text-slate-500">Webhook &amp; Least-Privilege Permissions</div>
-                <dl className="space-y-2.5">
-                  <div className="flex justify-between gap-4">
-                    <dt className="text-slate-500">Webhook Endpoint</dt>
-                    <dd>POST /api/webhooks/github</dd>
-                  </div>
-                  <div className="flex justify-between gap-4">
-                    <dt className="text-slate-500">HMAC Signature Secret</dt>
-                    <dd>{overview?.githubIntegration?.webhookSecretConfigured ? 'ACTIVE (SHA-256)' : 'NOT_SET'}</dd>
-                  </div>
-                  <div className="flex justify-between gap-4">
-                    <dt className="text-slate-500">Token Cache</dt>
-                    <dd>
-                      {overview?.githubIntegration?.installationTokenCached
-                        ? `ACTIVE (expires ${overview.githubIntegration.installationTokenExpiresAt})`
-                        : 'On-demand exchange'}
-                    </dd>
-                  </div>
-                  <div className="pt-2 border-t border-slate-200 dark:border-slate-800">
-                    <dt className="text-slate-500 mb-1">Required GitHub App Scopes</dt>
-                    <dd>Repository metadata: Read · Issues: Read and write</dd>
-                  </div>
-                </dl>
-              </div>
+            <div className="border border-slate-300 dark:border-slate-800 bg-white dark:bg-slate-950 p-6 text-xs font-mono text-slate-600 dark:text-slate-400">
+              Optional GitHub App issue sync and webhook verification were removed to minimize environment variables and secrets. Institutional support requests are managed directly inside DORMEX.
             </div>
           </div>
         )}
@@ -1545,7 +1486,7 @@ export const DeveloperControlPlane: React.FC<DeveloperControlPlaneProps> = ({
                 </div>
                 <div>
                   <dt className="text-slate-500 uppercase">Active Storage</dt>
-                  <dd className="font-semibold mt-1">{health?.activeStorageProvider || 'local_transactional'}</dd>
+                  <dd className="font-semibold mt-1">{health?.activeStorageProvider || 'firebase'}</dd>
                 </div>
                 <div>
                   <dt className="text-slate-500 uppercase">Schema Version</dt>
@@ -1735,15 +1676,17 @@ export const DeveloperControlPlane: React.FC<DeveloperControlPlaneProps> = ({
                   </div>
                 </div>
                 <div>
-                  <div className="text-slate-500 text-[10px]">MONGODB ATLAS CONFIGURED</div>
+                  <div className="text-slate-500 text-[10px]">FIREBASE CONFIGURED</div>
                   <div className="font-semibold mt-1">
-                    {health?.configValidation?.mongoConfigured ? 'YES (Cluster Active)' : 'NO (Isolated Mode)'}
+                    {health?.configValidation?.firebaseConfigured ? 'YES (Firebase SDK)' : 'NO (Isolated Mode)'}
                   </div>
                 </div>
                 <div>
-                  <div className="text-slate-500 text-[10px]">GITHUB APP ENABLED</div>
+                  <div className="text-slate-500 text-[10px]">FIREBASE ADMIN CONFIGURED</div>
                   <div className="font-semibold mt-1">
-                    {health?.configValidation?.githubAppEnabled ? 'YES (RS256 JWT)' : 'NO (Local Queue)'}
+                    {health?.configValidation?.firebaseAdminConfigured
+                      ? 'YES (Service Account)'
+                      : 'NO (Client/Dev Only)'}
                   </div>
                 </div>
               </div>
@@ -1797,10 +1740,8 @@ export const DeveloperControlPlane: React.FC<DeveloperControlPlaneProps> = ({
                 </div>
               </div>
               <div className="border border-slate-300 dark:border-slate-800 bg-white dark:bg-slate-950 p-5 space-y-1.5">
-                <div className="text-slate-500 text-[10px]">WEBHOOK HMAC GUARD</div>
-                <div className="font-semibold">
-                  {overview?.githubIntegration?.webhookSecretConfigured ? 'ACTIVE (TIMING-SAFE SHA-256)' : 'REJECTING UNCONFIGURED (503)'}
-                </div>
+                <div className="text-slate-500 text-[10px]">CONFIGURATION PROFILE</div>
+                <div className="font-semibold">MINIMAL CORE (FIREBASE + VERCEL)</div>
               </div>
             </div>
             <div className="border border-slate-300 dark:border-slate-800 bg-white dark:bg-slate-950 divide-y divide-slate-200 dark:divide-slate-800">

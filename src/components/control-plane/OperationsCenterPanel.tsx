@@ -192,10 +192,10 @@ export const OperationsCenterPanel: React.FC<OperationsCenterPanelProps> = ({
           <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 pb-2.5">
             <div className="flex items-center gap-2 font-mono font-bold uppercase text-slate-900 dark:text-white">
               <Database className="w-4 h-4 text-blue-700" />
-              <span>MongoDB Atlas &amp; Schema Migrations</span>
+              <span>Firebase Firestore &amp; Schema Migrations</span>
             </div>
             <span className="font-mono text-[11px] font-semibold text-emerald-700 dark:text-emerald-400">
-              {db.mongoConnected ? 'CONNECTED' : db.connectionStatus || 'LOCAL'}
+              {db.firebaseConnected ? 'CONNECTED' : db.firebaseConfigured ? 'CONFIGURED' : db.connectionStatus || 'LOCAL'}
             </span>
           </div>
           <dl className="grid grid-cols-2 gap-3 font-mono">
@@ -208,8 +208,8 @@ export const OperationsCenterPanel: React.FC<OperationsCenterPanelProps> = ({
               <dd className="font-semibold mt-0.5 tabular-nums">{db.appliedMigrationsCount ?? 0}</dd>
             </div>
             <div>
-              <dt className="text-[10px] text-slate-500 uppercase">Database (Redacted)</dt>
-              <dd className="font-semibold mt-0.5">{db.databaseNameRedacted || 'Local Store'}</dd>
+              <dt className="text-[10px] text-slate-500 uppercase">Project ID (Redacted)</dt>
+              <dd className="font-semibold mt-0.5">{db.projectIdRedacted || 'Local Store'}</dd>
             </div>
             <div>
               <dt className="text-[10px] text-slate-500 uppercase">Uptime / Sockets</dt>

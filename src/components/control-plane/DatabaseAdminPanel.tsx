@@ -591,12 +591,13 @@ export const DatabaseAdminPanel: React.FC<DatabaseAdminPanelProps> = ({
               </div>
             </div>
             <div className="p-4">
-              <div className="font-mono text-[10px] uppercase text-slate-500">GridFS Evidence Store</div>
+              <div className="font-mono text-[10px] uppercase text-slate-500">Evidence Object Store</div>
               <div className="font-mono text-xl font-bold tabular-nums mt-1">
-                {overview?.gridFsSummary?.fileCount ?? 0} files
+                {overview?.objectStoreSummary?.fileCount ?? overview?.gridFsSummary?.fileCount ?? 0} files
               </div>
               <div className="font-mono text-[10px] text-slate-500 mt-1 tabular-nums">
-                {formatBytes(overview?.gridFsSummary?.totalBytes)} · {overview?.gridFsSummary?.metadataRecordCount ?? 0}{' '}
+                {formatBytes(overview?.objectStoreSummary?.totalBytes ?? overview?.gridFsSummary?.totalBytes)} ·{' '}
+                {overview?.objectStoreSummary?.metadataRecordCount ?? overview?.gridFsSummary?.metadataRecordCount ?? 0}{' '}
                 meta rows
               </div>
             </div>

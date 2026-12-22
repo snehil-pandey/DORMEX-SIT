@@ -12,31 +12,6 @@ import type { AllowlistEntry, IntegrityFinding } from './types';
  */
 export const INTEGRITY_ALLOWLIST: readonly AllowlistEntry[] = [
   {
-    id: 'allow-github-integration-api',
-    ruleId: 'HARDCODED_EXTERNAL_URL',
-    file: 'src/domain/githubIntegration.ts',
-    pattern: 'https://api.github.com/',
-    reason:
-      'Official GitHub REST API v3 endpoint governed by GITHUB_APP_ID, GITHUB_APP_INSTALLATION_ID, and GITHUB_REPOSITORY configuration.',
-    approvedOn: '2026-12-22',
-  },
-  {
-    id: 'allow-github-integration-fetch',
-    ruleId: 'API_BOUNDARY_DIRECT_FETCH',
-    file: 'src/domain/githubIntegration.ts',
-    reason:
-      'Server-side GitHub App REST client using injectable fetchFn dependency for production calls and isolated unit mocking.',
-    approvedOn: '2026-12-22',
-  },
-  {
-    id: 'allow-object-storage-fetch',
-    ruleId: 'API_BOUNDARY_DIRECT_FETCH',
-    file: 'src/domain/objectStorage.ts',
-    reason:
-      'Server-side AWS Signature V4 S3-compatible object storage adapter calling configured OBJECT_STORAGE_ENDPOINT via injectable fetchImpl.',
-    approvedOn: '2026-12-22',
-  },
-  {
     id: 'allow-vite-pwa-google-fonts-css',
     ruleId: 'HARDCODED_EXTERNAL_URL',
     file: 'vite.config.ts',
@@ -88,7 +63,7 @@ export const INTEGRITY_ALLOWLIST: readonly AllowlistEntry[] = [
     approvedOn: '2026-12-22',
   },
   // Existing UI callers using relative `/api/...` paths transparently routed through
-  // `installGovernedApiFetchAdapter()` in `src/main.tsx` (enforcing VITE_API_BASE_URL,
+  // `installGovernedApiFetchAdapter()` in `src/main.tsx` (enforcing same-origin
   // timeout policy, credentials: include, and transient GET retries).
   ...[
     'src/App.tsx',

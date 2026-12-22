@@ -9,7 +9,7 @@
  * - Institutional CHIEF_WARDEN (SUPER_ADMIN) receives 403 FORBIDDEN on all /api/v1/developer/* endpoints.
  * - Routes and URL slugs never grant permissions; backend derives identity, institution, role, and resource scope from server-managed HttpOnly session.
  * - Transactional persistence through DurableTransactionalRepository.
- * - Real GitHub Issue sync with PII/secret redaction, idempotency, PENDING_SYNC fallback, and signed webhook receiver.
+ * - Internal institutional request desk persisted inside DORMEX state (optional GitHub App integration removed).
  */
 
 import crypto from 'crypto';
@@ -29,11 +29,6 @@ import {
   validateAndApplyBrandingConfig,
   validateFloorPlanRevision,
 } from '../domain/engine';
-import {
-  getGitHubIntegrationStatus,
-  syncPlatformRequestToGitHub,
-  verifyGitHubWebhookSignature,
-} from '../domain/githubIntegration';
 import { DurableTransactionalRepository } from '../domain/repository';
 import { validateStartupConfiguration } from '../domain/envConfig';
 import {
@@ -190,7 +185,6 @@ export function registerV1ApiRoutes(deps: {
   requireAuthenticatedSession: (req: Request, res: Response, next: NextFunction) => void;
   isSecureRequest: (req: Request) => boolean;
   getConnectedClientsCount: () => number;
-  githubFetchImpl?: typeof fetch;
 }) {
   const {
     app,
@@ -201,7 +195,6 @@ export function registerV1ApiRoutes(deps: {
     requireAuthenticatedSession,
     isSecureRequest,
     getConnectedClientsCount,
-    githubFetchImpl,
   } = deps;
 
   const publicRateBuckets = new Map<string, SlidingRateBucket>();
@@ -722,11 +715,8 @@ export function registerV1ApiRoutes(deps: {
   });
 
   app.get('/api/v1/auth/session', async (req: Request, res: Response) => {
-    const mongo = repository.getMongoAdapter();
-    if (mongo && mongo.isConnected()) {
-      await authService.syncFromSharedStore();
-      await repository.syncFromBackingStore();
-    }
+    await authService.syncFromSharedStore();
+    await repository.syncFromBackingStore();
     const sessionId = extractVerifiedSessionIdFromCookie(req.headers.cookie);
     const fullState = repository.getStateSnapshot();
 
@@ -2532,26 +2522,8 @@ export function registerV1ApiRoutes(deps: {
         }
       );
 
-      // Step 2: Synchronize to GitHub (idempotent, PII/secret-redacted, SECURITY_ISSUE restricted locally)
-      const tenant = postCreateState.tenants.find((t) => t.tenantId === createdRequest.tenantId)!;
-      const syncResult = await syncPlatformRequestToGitHub(createdRequest, tenant, {
-        fetchImpl: githubFetchImpl,
-      });
-
-      const { result: finalRequest } = await repository.executeTransaction(
-        'UPDATE_PLATFORM_REQUEST_GITHUB_SYNC',
-        { requireAcidTransactions: true },
-        (draftState) => {
-          const target = (draftState.platformRequests || []).find((r) => r.id === createdRequest.id);
-          if (!target) return createdRequest;
-          target.githubIssue = syncResult;
-          if (syncResult.syncStatus === 'SYNCED') {
-            target.lifecycleState = 'ISSUE_CREATED';
-          }
-          target.updatedAt = new Date().toISOString();
-          return target;
-        }
-      );
+      const finalRequest = createdRequest;
+      void postCreateState;
 
       broadcastToAuthorizedTenants('platform_request:created', auth.user.tenantId, {
         requestId: finalRequest.id,
@@ -2664,7 +2636,6 @@ export function registerV1ApiRoutes(deps: {
   app.get('/api/v1/developer/overview', requirePlatformDeveloperSession, (_req: Request, res: Response) => {
     const state = repository.getStateSnapshot();
     const activeAdapter = repository.getActiveCapabilities();
-    const ghStatus = getGitHubIntegrationStatus();
     const requests = state.platformRequests || [];
     const accessRequests = state.institutionAccessRequests || [];
 
@@ -2682,9 +2653,7 @@ export function registerV1ApiRoutes(deps: {
           openPlatformRequests: requests.filter(
             (r) => r.lifecycleState !== 'RESOLVED' && r.lifecycleState !== 'CLOSED' && r.lifecycleState !== 'REJECTED'
           ).length,
-          pendingGitHubSync: requests.filter(
-            (r) => r.githubIssue && (r.githubIssue.syncStatus === 'PENDING_SYNC' || r.githubIssue.syncStatus === 'SYNC_FAILED')
-          ).length,
+          pendingGitHubSync: 0,
           totalBuildings: state.buildings.length,
           totalUsers: state.users.length,
         },
@@ -2693,10 +2662,9 @@ export function registerV1ApiRoutes(deps: {
           connectionStatus: activeAdapter.connectionStatus,
           schemaVersion: activeAdapter.schemaVersion,
           appliedMigrations: repository.getAppliedMigrations().length,
-          mongoDiagnostics: repository.getMongoDiagnostics(),
+          persistenceDiagnostics: repository.getPersistenceDiagnostics(),
         },
         sessionSecurity: getSessionSecurityDiagnostics(),
-        githubIntegration: ghStatus,
         realtimeConnections: getConnectedClientsCount(),
         timestamp: new Date().toISOString(),
       },
@@ -3241,76 +3209,25 @@ export function registerV1ApiRoutes(deps: {
     }
   });
 
-  const handleDevSyncPlatformRequest = async (req: Request, res: Response, next: NextFunction) => {
-    try {
-      const auth = (req as V1AuthenticatedRequest).authSession!;
-      const state = repository.getStateSnapshot();
-      const lookupId = req.params.requestId || req.params.id;
-      const found = (state.platformRequests || []).find(
-        (r) => r.id === lookupId || r.requestRef === lookupId
-      );
-      if (!found) throw new DomainRuleError('REQUEST_NOT_FOUND', 'Platform request not found.', 404);
-      const tenant = state.tenants.find((t) => t.tenantId === found.tenantId);
-
-      const syncRecord = await syncPlatformRequestToGitHub(found, tenant, {
-        fetchImpl: githubFetchImpl,
-      });
-
-      const { result: updated } = await repository.executeTransaction(
-        'DEV_RETRY_GITHUB_SYNC',
-        { requireAcidTransactions: true },
-        (draftState) => {
-          const target = (draftState.platformRequests || []).find((r) => r.id === found.id)!;
-          target.githubIssue = syncRecord;
-          if (syncRecord.syncStatus === 'SYNCED' && target.lifecycleState === 'SUBMITTED') {
-            target.lifecycleState = 'ISSUE_CREATED';
-          }
-          target.updatedAt = new Date().toISOString();
-
-          appendAuditEvent(draftState, {
-            tenantId: PLATFORM_TENANT_ID,
-            category: 'DEVELOPER_ACTIVITY',
-            actor: auth.user,
-            action: 'GITHUB_ISSUE_SYNC_ATTEMPTED',
-            targetResource: `${target.requestRef} -> ${syncRecord.syncStatus}`,
-            organizationalScope: 'PLATFORM_DEVELOPER_PORTAL',
-            outcome: syncRecord.syncStatus === 'SYNCED' ? 'SUCCESS' : 'DENIED',
-            reason: syncRecord.lastSyncError || `Synced issue #${syncRecord.issueNumber}`,
-          });
-          return target;
-        }
-      );
-
-      res.json({ ok: true, request: updated, githubSync: syncRecord });
-    } catch (err) {
-      next(err);
-    }
+  const handleDevSyncPlatformRequest = (_req: Request, res: Response) => {
+    res.status(410).json({
+      ok: false,
+      error: {
+        code: 'INTEGRATION_REMOVED',
+        message: 'Optional GitHub App synchronization has been removed. Platform requests are tracked internally inside DORMEX.',
+      },
+    });
   };
 
   app.post('/api/v1/developer/requests/:requestId/sync-github', requirePlatformDeveloperSession, handleDevSyncPlatformRequest);
   app.post('/api/dev/requests/:id/sync', requirePlatformDeveloperSession, handleDevSyncPlatformRequest);
 
   app.get('/api/v1/developer/github/issues', requirePlatformDeveloperSession, (_req: Request, res: Response) => {
-    const state = repository.getStateSnapshot();
-    const status = getGitHubIntegrationStatus();
-    const linkedIssues = (state.platformRequests || [])
-      .filter((r) => r.githubIssue !== null)
-      .map((r) => ({
-        requestId: r.id,
-        requestRef: r.requestRef,
-        tenantId: r.tenantId,
-        institutionName: r.institutionName,
-        category: r.category,
-        priority: r.priority,
-        lifecycleState: r.lifecycleState,
-        githubIssue: r.githubIssue,
-        linkedPullRequests: r.linkedPullRequests,
-      }));
     res.json({
       ok: true,
-      integration: status,
-      linkedIssues,
-      recentWebhookEvents: (state.githubWebhookEvents || []).slice(0, 25),
+      integration: { configured: false, removed: true },
+      linkedIssues: [],
+      recentWebhookEvents: [],
     });
   });
 
@@ -3344,9 +3261,8 @@ export function registerV1ApiRoutes(deps: {
         storageReadiness: activeAdapter.connectionStatus,
         schemaVersion: activeAdapter.schemaVersion,
         appliedMigrations: repository.getAppliedMigrations(),
-        mongoDiagnostics: repository.getMongoDiagnostics(),
+        persistenceDiagnostics: repository.getPersistenceDiagnostics(),
         sessionSecurity: getSessionSecurityDiagnostics(),
-        githubIntegration: getGitHubIntegrationStatus(),
         configValidation: validateStartupConfiguration(),
         connectedRealtimeClients: getConnectedClientsCount(),
         timestamp: new Date().toISOString(),
@@ -3365,99 +3281,7 @@ export function registerV1ApiRoutes(deps: {
     res.json({ ok: true, auditTrail: logs.slice(0, maxItems), totalMatched: logs.length });
   });
 
-  // ============================================================================
-  // SECTION J: SIGNED GITHUB WEBHOOK RECEIVER (/api/v1/webhooks/github & /api/webhooks/github)
-  // ============================================================================
-
-  const handleGitHubWebhook = async (req: Request, res: Response, next: NextFunction) => {
-    try {
-      const deliveryId = String(req.headers['x-github-delivery'] || '').trim();
-      const eventName = String(req.headers['x-github-event'] || 'unknown').trim();
-      const signature = req.headers['x-hub-signature-256'] as string | undefined;
-      const rawBody =
-        (req as V1AuthenticatedRequest).rawBodyBuffer ||
-        Buffer.from(JSON.stringify(req.body || {}), 'utf-8');
-
-      const webhookSecret = process.env.GITHUB_WEBHOOK_SECRET;
-      const verification = verifyGitHubWebhookSignature(rawBody, signature, webhookSecret);
-      if (!verification.valid) {
-        res.status(verification.reason.includes('not configured') ? 503 : 401).json({
-          ok: false,
-          error: {
-            code: 'GITHUB_WEBHOOK_SIGNATURE_INVALID',
-            message: verification.reason,
-          },
-        });
-        return;
-      }
-
-      if (!deliveryId) {
-        throw new DomainRuleError('MISSING_DELIVERY_ID', 'X-GitHub-Delivery header is required for idempotency.', 400);
-      }
-
-      const payload = req.body || {};
-      const action = String(payload.action || '');
-      const issueNum = payload.issue?.number ? Number(payload.issue.number) : undefined;
-      const prUrl = payload.pull_request?.html_url ? String(payload.pull_request.html_url) : undefined;
-
-      const { result } = await repository.executeTransaction(
-        'PROCESS_GITHUB_WEBHOOK',
-        { requireAcidTransactions: true },
-        (draftState) => {
-          draftState.githubWebhookEvents = draftState.githubWebhookEvents || [];
-          const duplicate = draftState.githubWebhookEvents.find((ev) => ev.deliveryId === deliveryId);
-          if (duplicate) {
-            return { deduplicated: true, deliveryId };
-          }
-
-          let linkedRequestId: string | null = null;
-          if (issueNum) {
-            const matched = (draftState.platformRequests || []).find(
-              (r) => r.githubIssue && r.githubIssue.issueNumber === issueNum
-            );
-            if (matched) {
-              linkedRequestId = matched.id;
-              if (eventName === 'issues') {
-                if (action === 'closed') {
-                  matched.lifecycleState = 'RESOLVED';
-                  if (matched.githubIssue) matched.githubIssue.issueState = 'closed';
-                } else if (action === 'reopened') {
-                  matched.lifecycleState = 'IN_PROGRESS';
-                  if (matched.githubIssue) matched.githubIssue.issueState = 'open';
-                }
-              }
-              if (prUrl && !matched.linkedPullRequests.includes(prUrl)) {
-                matched.linkedPullRequests.push(prUrl);
-              }
-              matched.updatedAt = new Date().toISOString();
-            }
-          }
-
-          draftState.githubWebhookEvents.unshift({
-            deliveryId,
-            event: eventName,
-            action,
-            issueNumber: issueNum,
-            processedAt: new Date().toISOString(),
-            outcome: linkedRequestId ? 'PROCESSED' : 'IGNORED',
-            linkedRequestId,
-          });
-          if (draftState.githubWebhookEvents.length > 200) {
-            draftState.githubWebhookEvents.length = 200;
-          }
-
-          return { deduplicated: false, deliveryId, linkedRequestId };
-        }
-      );
-
-      res.json({ ok: true, ...result });
-    } catch (err) {
-      next(err);
-    }
-  };
-
-  app.post('/api/v1/webhooks/github', handleGitHubWebhook);
-  app.post('/api/webhooks/github', handleGitHubWebhook);
+  // Optional GitHub webhook integration removed (requests are managed internally in DORMEX).
 
   // Mount Formal Handover, Resource Ownership/Visibility/Sharing, Policy Inheritance,
   // Temporary Delegation, Support Access Grants, Onboarding Templates & Allowlisted Filter Engine APIs

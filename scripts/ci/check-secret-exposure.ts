@@ -274,10 +274,7 @@ export function runSecretExposureCheck(
       (d) => d.isSecret || d.scope !== 'PUBLIC_FRONTEND'
     )
       .map((d) => d.name)
-      .filter(
-        (name) =>
-          name !== 'NODE_ENV' && name !== 'PORT' && name !== 'APP_URL' && name !== 'FRONTEND_URL'
-      );
+      .filter((name) => name !== 'NODE_ENV' && name !== 'PORT' && name !== 'APP_URL');
 
     const walkDist = (dir: string) => {
       for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
@@ -306,6 +303,23 @@ export function runSecretExposureCheck(
                 'Remove any browser import referencing server modules or server-only env names.',
               isSecret: true,
               suggestedEnvVar: secretVar,
+            });
+          }
+        }
+
+        for (const forbiddenRuntime of ['local_transactional', 'firebase-admin']) {
+          if (body.includes(forbiddenRuntime)) {
+            findings.push({
+              ruleId: 'SERVER_RUNTIME_LEAKED_IN_DIST_BUNDLE',
+              severity: 'ERROR',
+              category: 'PRODUCTION_BUNDLE',
+              file: rel,
+              line: 1,
+              column: 1,
+              message: `Server/dev-only runtime identifier "${forbiddenRuntime}" detected inside compiled frontend bundle "${rel}".`,
+              remediationHint:
+                'Keep local transactional adapters and firebase-admin strictly inside server/api modules.',
+              isSecret: false,
             });
           }
         }

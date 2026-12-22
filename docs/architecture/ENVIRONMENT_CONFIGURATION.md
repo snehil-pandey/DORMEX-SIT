@@ -1,45 +1,31 @@
-# DORMEX Environment Variable & Secret Management Reference
+# DORMEX — Architecture Environment Configuration
 
-This document mirrors `/docs/ENVIRONMENT_CONFIGURATION.md` and `AUTHORITATIVE_ENV_REGISTRY` in `src/domain/envConfig.ts`. Both documents and `.env.example` are validated automatically in CI by the **Configuration & API Integrity Gate**.
+Single authoritative minimal configuration specification matching `src/domain/envConfig.ts` and `.env.example`.
 
----
+## Active Core Variables
 
-## 1. Configuration Scope Separation
+### Public Frontend (`VITE_*`)
+- `VITE_FIREBASE_API_KEY` — Public Firebase Web API key (Vercel Prod/Preview, local Firebase dev).
+- `VITE_FIREBASE_AUTH_DOMAIN` — Public Firebase Auth domain (`<project-id>.firebaseapp.com`).
+- `VITE_FIREBASE_PROJECT_ID` — Shared Firebase project ID (Auth, Firestore, RTDB).
+- `VITE_FIREBASE_APP_ID` — Registered Firebase Web App identifier.
+- `VITE_FIREBASE_DATABASE_URL` — Public Realtime Database URL (live pool/seat feeds).
+- `VITE_USE_FIREBASE_EMULATORS` — Local/CI only (`true` | `false`; forbidden in production).
+- `VITE_FIREBASE_EMULATOR_HOST` — Local/CI only (defaults to `127.0.0.1`).
 
-1. **Public Frontend Configuration (`PUBLIC_FRONTEND`)**: Only `VITE_API_BASE_URL` (optional split-origin API origin). No secrets may ever use a `VITE_` prefix.
-2. **Non-Sensitive Server Configuration (`SERVER_CONFIG`)**: `NODE_ENV`, `APP_ENV`, `PORT`, `APP_URL`, `FRONTEND_URL`, `ADDITIONAL_ALLOWED_ORIGINS`, `AUTO_MIGRATE_ON_STARTUP`, `OBJECT_STORAGE_ENDPOINT`, `OBJECT_STORAGE_BUCKET`, `OBJECT_STORAGE_REGION`, `GITHUB_REPOSITORY`, `GITHUB_APP_ID`, `GITHUB_APP_INSTALLATION_ID`, `DEVELOPER_ADMIN_EMAIL`, `DISABLE_HMR`.
-3. **Private Server Secrets (`SERVER_SECRET`)**: `MONGODB_URI`, `MONGODB_TEST_URI`, `SESSION_SECRET`, `CRON_SECRET`, `OBJECT_STORAGE_ACCESS_KEY_ID`, `OBJECT_STORAGE_SECRET_ACCESS_KEY`, `GITHUB_PRIVATE_KEY`, `GITHUB_WEBHOOK_SECRET`, `DEVELOPER_ADMIN_PASSWORD`.
+### Server-Side Vercel Functions (`api/*`, NEVER `VITE_*`)
+- `FIREBASE_ADMIN_PROJECT_ID` — Service account project ID.
+- `FIREBASE_ADMIN_CLIENT_EMAIL` — Service account email.
+- `FIREBASE_ADMIN_PRIVATE_KEY` — Service account PEM private key (**secret**).
+- `FIREBASE_ADMIN_DATABASE_URL` — Optional RTDB mirroring URL.
+- `APP_URL` — Canonical deployed origin for exact CORS and Origin CSRF validation.
+- `CRON_SECRET` — Bearer secret (`>= 16` chars) protecting `/api/cron/expire-turns` (**secret**).
 
----
+### Runtime-Managed Defaults (Not Required on Vercel)
+- `NODE_ENV` — Auto-set by runtime (`development` | `test` | `production`).
+- `PORT` — Express local dev server port (defaults to `3000`).
+- `SESSION_SECRET` — Express `server.ts` cookie/CSRF signing secret (`>= 32` chars; ephemeral in dev/test; **not used by Vercel Functions**).
+- `DISABLE_HMR` — Disables Vite HMR in container/E2E runs when `true`.
 
-## 2. Authoritative Environment Variable Summary
-
-| Variable | Scope | Requirement | Synthetic Example |
-|---|---|---|---|
-| `VITE_API_BASE_URL` | Public Frontend | Optional (split-origin builds; **required** on Vercel Preview & Production) | `https://api.dormex.example.edu` |
-| `NODE_ENV` | Server Config | Recommended (`production` in staging/prod) | `production` |
-| `APP_ENV` | Server Config | Optional (`staging` enforces fail-fast & blocks local disk fallback) | `staging` |
-| `PORT` | Server Config | Optional (default `3000`; auto-injected `8080` on Cloud Run) | `3000` |
-| `APP_URL` | Server Config | Required in `production` / `APP_ENV=staging` | `https://dormex.example.edu` |
-| `FRONTEND_URL` | Server Config | Optional (split-origin CORS origin) | `https://app.dormex.example.edu` |
-| `ADDITIONAL_ALLOWED_ORIGINS` | Server Config | Optional (comma-separated exact origins, no wildcards) | `https://staging-app.dormex.example.edu` |
-| `AUTO_MIGRATE_ON_STARTUP` | Server Config | Optional (`false` recommended on Cloud Run HTTP services) | `false` |
-| `MONGODB_URI` | Server Secret | Required in `production` | `mongodb+srv://user:password@cluster.example.edu/dormex` |
-| `MONGODB_TEST_URI` | Test Secret | Dedicated isolated replica set for tests/CI | `mongodb://127.0.0.1:27017/dormex_ci_test?replicaSet=rs0` |
-| `SESSION_SECRET` | Server Secret | Required in `production` (>= 32 chars) | `<high-entropy-secret>` |
-| `CRON_SECRET` | Server Secret | Optional (>= 16 chars) | `<high-entropy-cron-secret>` |
-| `OBJECT_STORAGE_ENDPOINT` | Server Config | Conditional (`OBJECT_STORAGE_*` group) | `https://s3.example.com` |
-| `OBJECT_STORAGE_BUCKET` | Server Config | Conditional (`OBJECT_STORAGE_*` group) | `dormex-uploads-example` |
-| `OBJECT_STORAGE_REGION` | Server Config | Optional (default `auto`) | `auto` |
-| `OBJECT_STORAGE_ACCESS_KEY_ID` | Server Secret | Conditional (`OBJECT_STORAGE_*` group) | `<s3-access-key-id>` |
-| `OBJECT_STORAGE_SECRET_ACCESS_KEY` | Server Secret | Conditional (`OBJECT_STORAGE_*` group) | `<s3-secret-access-key>` |
-| `GITHUB_REPOSITORY` | Server Config | Conditional (`GITHUB_APP_*` group) | `example-org/dormex-ops` |
-| `GITHUB_APP_ID` | Server Config | Conditional (`GITHUB_APP_*` group) | `123456` |
-| `GITHUB_PRIVATE_KEY` | Server Secret | Conditional (`GITHUB_APP_*` group) | `<pem-private-key>` |
-| `GITHUB_APP_INSTALLATION_ID` | Server Config | Conditional (`GITHUB_APP_*` group) | `98765432` |
-| `GITHUB_WEBHOOK_SECRET` | Server Secret | Conditional (webhooks) | `<high-entropy-webhook-secret>` |
-| `DEVELOPER_ADMIN_EMAIL` | Server Config | Optional bootstrap account email | `owner@dormex.example.edu` |
-| `DEVELOPER_ADMIN_PASSWORD` | Server Secret | Optional bootstrap password / `scrypt:` hash | `scrypt:<saltHex>:<hashHex>` |
-| `DISABLE_HMR` | Server Config | Optional (container runtime flag) | `true` |
-
-See `/docs/ENVIRONMENT_CONFIGURATION.md` for full behavioral specifications, production fail-fast rules, and secret rotation procedures.
+## Removed Optional & Legacy Variables
+All retired MongoDB/PostgreSQL/Cloud Run vars (`DATABASE_URL`, `MONGODB_URI`, `MONGODB_TEST_URI`, `AUTO_MIGRATE_ON_STARTUP`, `K_SERVICE`, `PROD_APP_URL`), GitHub App/webhook vars (`GITHUB_REPOSITORY`, `GITHUB_APP_ID`, `GITHUB_PRIVATE_KEY`, `GITHUB_APP_INSTALLATION_ID`, `GITHUB_WEBHOOK_SECRET`, `GITHUB_APP_TOKEN`, `GITHUB_TOKEN`, `GITHUB_BASE_BRANCH`, `GITHUB_BRANCH`), external object storage vars (`OBJECT_STORAGE_*`, `VITE_FIREBASE_STORAGE_BUCKET`), and redundant/unused vars (`FRONTEND_URL`, `ADDITIONAL_ALLOWED_ORIGINS`, `APP_BASE_URL`, `APP_ENV`, `VITE_API_BASE_URL`, `VITE_FIREBASE_MESSAGING_SENDER_ID`, `CSRF_SECRET`, `DEVELOPER_ADMIN_EMAIL`, `DEVELOPER_ADMIN_PASSWORD`) have been removed.

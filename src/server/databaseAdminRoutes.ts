@@ -127,7 +127,7 @@ export function registerDatabaseAdminRoutes(deps: {
 }): void {
   const { app, repository, jobQueue, requirePlatformDeveloperSession } = deps;
 
-  // 1. Database Overview (Atlas stats, pool diagnostics, migrations, GridFS, collections)
+  // 1. Database Overview (Firebase diagnostics, collections, migrations, object store)
   app.get(
     '/api/v1/developer/control-plane/database/overview',
     requirePlatformDeveloperSession,
@@ -139,7 +139,6 @@ export function registerDatabaseAdminRoutes(deps: {
     async (_req: Request, res: Response, next: NextFunction) => {
       try {
         const overview = await getDatabaseOverview({
-          mongoAdapter: repository.getMongoAdapter(),
           state: repository.getStateSnapshot(),
           appliedMigrations: repository.getAppliedMigrations(),
           jobQueue,
@@ -163,7 +162,6 @@ export function registerDatabaseAdminRoutes(deps: {
     async (_req: Request, res: Response, next: NextFunction) => {
       try {
         const overview = await getDatabaseOverview({
-          mongoAdapter: repository.getMongoAdapter(),
           state: repository.getStateSnapshot(),
           appliedMigrations: repository.getAppliedMigrations(),
           jobQueue,
@@ -187,7 +185,6 @@ export function registerDatabaseAdminRoutes(deps: {
     async (req: Request, res: Response, next: NextFunction) => {
       try {
         const result = await listCollectionDocuments({
-          mongoAdapter: repository.getMongoAdapter(),
           state: repository.getStateSnapshot(),
           collectionName: req.params.collectionName,
           tenantId: req.query.tenantId ? String(req.query.tenantId) : undefined,
@@ -212,7 +209,6 @@ export function registerDatabaseAdminRoutes(deps: {
     async (req: Request, res: Response, next: NextFunction) => {
       try {
         const document = await getCollectionDocumentDetail({
-          mongoAdapter: repository.getMongoAdapter(),
           state: repository.getStateSnapshot(),
           collectionName: req.params.collectionName,
           documentId: req.params.documentId,
@@ -315,7 +311,6 @@ export function registerDatabaseAdminRoutes(deps: {
       try {
         const { collectionName, conditions, projectionFields, sortBy, sortDir, limit } = req.body || {};
         const result = await executeSafeCollectionQuery({
-          mongoAdapter: repository.getMongoAdapter(),
           state: repository.getStateSnapshot(),
           collectionName: String(collectionName || ''),
           conditions: Array.isArray(conditions) ? conditions : [],
@@ -340,7 +335,6 @@ export function registerDatabaseAdminRoutes(deps: {
       try {
         const { collectionName, pipeline } = req.body || {};
         const result = await executeReadOnlyAggregation({
-          mongoAdapter: repository.getMongoAdapter(),
           state: repository.getStateSnapshot(),
           collectionName: String(collectionName || ''),
           pipeline: Array.isArray(pipeline) ? pipeline : [],
@@ -362,7 +356,6 @@ export function registerDatabaseAdminRoutes(deps: {
         const auth = (req as PlatformAuthedRequest).authSession!;
         const { field, direction, unique, reason } = req.body || {};
         const created = await createCollectionIndex({
-          mongoAdapter: repository.getMongoAdapter(),
           repository,
           collectionName: req.params.collectionName,
           field: String(field || ''),
@@ -406,7 +399,6 @@ export function registerDatabaseAdminRoutes(deps: {
         const { actionType, reason } = req.body || {};
         const outcome = await runDatabaseMaintenanceAction({
           repository,
-          mongoAdapter: repository.getMongoAdapter(),
           actionType: actionType === 'RECONCILE_VALIDATORS' ? 'RECONCILE_VALIDATORS' : 'PRUNE_STALE_EDITORS',
           actorUserId: auth.user.id || PLATFORM_DEVELOPER_USER_ID,
           actorName: auth.user.name,
@@ -431,7 +423,6 @@ export function registerDatabaseAdminRoutes(deps: {
         const format = String(req.query.format || 'json').toLowerCase() === 'csv' ? 'csv' : 'json';
         const tenantId = req.query.tenantId ? String(req.query.tenantId) : undefined;
         const exported = await exportDatabaseCollectionSlice({
-          mongoAdapter: repository.getMongoAdapter(),
           state: repository.getStateSnapshot(),
           collectionName,
           tenantId,

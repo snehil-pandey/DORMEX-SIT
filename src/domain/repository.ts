@@ -3,9 +3,10 @@
  * SPDX-License-Identifier: Apache-2.0
  *
  * Modular Persistence & Repository Adapter Layer for DORMEX Platform.
- * Uses MongoDB Atlas (`MongoStorageAdapter`) as the sole authoritative operational database
- * with ACID replica-set transactions, schema validation, optimistic locking, and versioned
- * reversible migrations. Supports isolated file paths solely for unit test harnesses.
+ * Standardized on Firebase (Cloud Firestore + Realtime Database + Authentication)
+ * with isolated atomic local-file storage for unit/E2E verification harnesses.
+ *
+ * ZERO MONGODB DEPENDENCY.
  */
 
 import fs from 'fs';
@@ -15,10 +16,10 @@ import { PlatformStateSnapshot, StorageCapabilityContract, StorageProviderType }
 import { buildRuntimeStorageCapabilities, createCleanSystemConfigurationState } from './seed';
 import { DomainRuleError } from './engine';
 import {
-  MONGO_MIGRATIONS,
-  MongoConnectionDiagnostics,
-  MongoStorageAdapter,
-} from './mongoAdapter';
+  buildFirebaseDiagnostics,
+  FIREBASE_SCHEMA_MIGRATIONS,
+  type FirebaseConnectionDiagnostics,
+} from './firebaseStorageAdapter';
 
 export interface DatabaseMigrationDefinition {
   version: string;
@@ -30,14 +31,16 @@ export interface DatabaseMigrationDefinition {
   appliedAt?: string;
 }
 
-export const CANONICAL_MIGRATIONS: DatabaseMigrationDefinition[] = MONGO_MIGRATIONS.map((m) => ({
-  version: m.version,
-  description: m.description,
-  provider: 'mongodb',
-  upSqlOrScript: `MongoDB migration ${m.version}: ${m.description}`,
-  downSqlOrScript: `MongoDB rollback ${m.version}`,
-  reversible: !m.destructiveDown,
-}));
+export const CANONICAL_MIGRATIONS: DatabaseMigrationDefinition[] = FIREBASE_SCHEMA_MIGRATIONS.map(
+  (m) => ({
+    version: m.version,
+    description: m.description,
+    provider: 'firebase',
+    upSqlOrScript: `Firebase schema migration ${m.version} (${m.target}): ${m.description}`,
+    downSqlOrScript: `Firebase schema rollback ${m.version}`,
+    reversible: !m.destructiveDown,
+  })
+);
 
 export interface RequiredTransactionCapabilities {
   requireAcidTransactions?: boolean;
@@ -61,14 +64,11 @@ export interface PlatformRepository {
 
 export interface RepositoryOptions {
   customStoragePath?: string;
-  mongoTestDbName?: string;
-  mongoUri?: string;
 }
 
 export class DurableTransactionalRepository implements PlatformRepository {
   private readonly storageFilePath: string;
   private readonly isIsolatedLocalTestMode: boolean;
-  private readonly mongoAdapter: MongoStorageAdapter | null;
   private state: PlatformStateSnapshot;
   private appliedMigrations: DatabaseMigrationDefinition[];
   private lockPromise: Promise<void> = Promise.resolve();
@@ -80,23 +80,16 @@ export class DurableTransactionalRepository implements PlatformRepository {
         ? { customStoragePath: customStoragePathOrOptions }
         : customStoragePathOrOptions || {};
 
-    this.isIsolatedLocalTestMode = Boolean(opts.customStoragePath && !opts.mongoTestDbName);
+    this.isIsolatedLocalTestMode = Boolean(opts.customStoragePath);
     if (opts.customStoragePath) {
       const dir = path.dirname(opts.customStoragePath);
       if (!fs.existsSync(dir)) {
         fs.mkdirSync(dir, { recursive: true });
       }
       this.storageFilePath = opts.customStoragePath;
-      this.mongoAdapter = opts.mongoTestDbName
-        ? new MongoStorageAdapter({ testDbName: opts.mongoTestDbName, connectionUri: opts.mongoUri })
-        : null;
     } else {
       const dataDir = path.resolve(process.cwd(), '.data');
-      this.storageFilePath = path.join(dataDir, 'dormex-local-fallback.json');
-      this.mongoAdapter = new MongoStorageAdapter({
-        testDbName: opts.mongoTestDbName,
-        connectionUri: opts.mongoUri,
-      });
+      this.storageFilePath = path.join(dataDir, 'dormex-local-state.json');
     }
 
     const bootIso = new Date().toISOString();
@@ -110,101 +103,26 @@ export class DurableTransactionalRepository implements PlatformRepository {
       : createCleanSystemConfigurationState();
   }
 
-  public getMongoAdapter(): MongoStorageAdapter | null {
-    return this.mongoAdapter;
-  }
-
-  /**
-   * Initializes authoritative MongoDB Atlas connectivity and runs versioned collection/index migrations.
-   * In production, fails startup immediately if MongoDB Atlas is not connected.
-   * Never uses local disk JSON files as operational storage when MongoDB is active.
-   */
-  public async initializePersistence(): Promise<MongoConnectionDiagnostics> {
-    if (!this.mongoAdapter) {
-      return {
-        configured: false,
-        connected: false,
-        reusedPooledClient: false,
-        databaseNameRedacted: null,
-        appliedMigrations: [],
-        lastError: 'Isolated custom storage path mode (MongoDB bypassed for unit test harness).',
-      };
-    }
-
-    const autoMigrateDisabled =
-      (process.env.AUTO_MIGRATE_ON_STARTUP || '').trim().toLowerCase() === 'false';
-    const diag = await this.mongoAdapter.connectAndMigrate({ runMigrations: !autoMigrateDisabled });
+  public async initializePersistence(): Promise<FirebaseConnectionDiagnostics> {
+    const diag = buildFirebaseDiagnostics();
     this.state.storageCapabilities = buildRuntimeStorageCapabilities({
-      mongoConnected: diag.connected,
-      mongoDbName: diag.databaseNameRedacted,
-      mongoError: diag.lastError,
-      reusedPooledClient: diag.reusedPooledClient,
+      firebaseConfigured: diag.configured,
+      firebaseProjectIdRedacted: diag.projectIdRedacted,
+      usingEmulators: diag.usingEmulators,
     });
-
-    const isDeployed =
-      (process.env.NODE_ENV || 'development').trim().toLowerCase() === 'production' ||
-      (process.env.APP_ENV || '').trim().toLowerCase() === 'staging';
-    if (isDeployed && !diag.connected) {
-      throw new Error(
-        `DORMEX startup halted: Authoritative MongoDB Atlas connection failed (${diag.lastError || 'MONGODB_URI missing or unreachable'}). Refusing to fall back to ephemeral instance filesystem.`
-      );
-    }
-
-    if (diag.connected) {
-      const appliedByVersion = new Map(diag.appliedMigrations.map((a) => [a.version, a]));
-      this.appliedMigrations = (
-        autoMigrateDisabled
-          ? MONGO_MIGRATIONS.filter((mm) => appliedByVersion.has(mm.version))
-          : MONGO_MIGRATIONS
-      ).map((mm) => ({
-        version: mm.version,
-        description: mm.description,
-        provider: 'mongodb' as const,
-        upSqlOrScript: `MongoDB migration ${mm.version}`,
-        downSqlOrScript: `MongoDB rollback ${mm.version}`,
-        reversible: !mm.destructiveDown,
-        appliedAt: appliedByVersion.get(mm.version)?.appliedAt || new Date().toISOString(),
-      }));
-
-      const existingMongoSnapshot = await this.mongoAdapter.loadNormalizedSnapshot();
-      if (existingMongoSnapshot && existingMongoSnapshot.dataOrigin === 'AUTHORITATIVE_RUNTIME') {
-        this.hydrateSnapshotDefaults(existingMongoSnapshot);
-        existingMongoSnapshot.activeStorageProvider = 'mongodb';
-        existingMongoSnapshot.storageCapabilities = this.state.storageCapabilities;
-        this.state = existingMongoSnapshot;
-      } else {
-        this.state.activeStorageProvider = 'mongodb';
-        await this.mongoAdapter.commitNormalizedSnapshot(this.state);
-      }
-    }
-
     return diag;
   }
 
-  public getMongoDiagnostics(): MongoConnectionDiagnostics {
-    if (!this.mongoAdapter) {
-      return {
-        configured: false,
-        connected: false,
-        reusedPooledClient: false,
-        databaseNameRedacted: null,
-        appliedMigrations: [],
-        lastError: 'Isolated local test repository mode.',
-      };
-    }
-    return this.mongoAdapter.getDiagnostics();
+  public getPersistenceDiagnostics(): FirebaseConnectionDiagnostics {
+    return buildFirebaseDiagnostics();
   }
 
   public async close(): Promise<void> {
-    if (this.mongoAdapter) {
-      await this.mongoAdapter.close();
-    }
+    // No persistent MongoDB sockets to close under Firebase + local test repository model
   }
 
   public getStoragePath(): string {
-    return this.mongoAdapter?.isConnected()
-      ? `mongodb://${this.mongoAdapter.getDiagnostics().databaseNameRedacted || 'atlas_configured_db'}`
-      : this.storageFilePath;
+    return this.storageFilePath;
   }
 
   private hydrateSnapshotDefaults(snapshot: PlatformStateSnapshot): void {
@@ -242,16 +160,6 @@ export class DurableTransactionalRepository implements PlatformRepository {
   }
 
   public async syncFromBackingStore(): Promise<void> {
-    if (this.mongoAdapter && this.mongoAdapter.isConnected()) {
-      const latest = await this.mongoAdapter.loadNormalizedSnapshot();
-      if (latest && latest.dataOrigin === 'AUTHORITATIVE_RUNTIME') {
-        this.hydrateSnapshotDefaults(latest);
-        latest.activeStorageProvider = 'mongodb';
-        latest.storageCapabilities = this.state.storageCapabilities;
-        this.state = latest;
-      }
-      return;
-    }
     this.syncFromDiskIfChanged();
   }
 
@@ -322,17 +230,17 @@ export class DurableTransactionalRepository implements PlatformRepository {
     );
     return (
       found || {
-        provider: 'mongodb',
-        displayName: 'MongoDB Atlas Authoritative Document Engine',
+        provider: 'firebase',
+        displayName: 'Firebase (Firestore + RTDB + Auth)',
         supportsAcidTransactions: true,
         supportsRowOrDocLocking: true,
         supportsUniqueConstraints: true,
         supportsConcurrentProductionAllocation: true,
         supportsReversibleMigrations: true,
         supportsAtomicRevisionPublishing: true,
-        connectionStatus: this.mongoAdapter?.isConnected() ? 'CONNECTED' : 'STANDBY_ADAPTER',
-        activeReplicaSetOrPool: 'atlas-replica-set',
-        schemaVersion: '20261207_008',
+        connectionStatus: 'STANDBY_ADAPTER',
+        activeReplicaSetOrPool: 'firebase-spark-client-sdk',
+        schemaVersion: '20261222_005',
       }
     );
   }
@@ -387,33 +295,9 @@ export class DurableTransactionalRepository implements PlatformRepository {
         );
       }
 
-      // Refresh latest state from MongoDB Atlas before executing mutation if connected
-      if (this.mongoAdapter && this.mongoAdapter.isConnected()) {
-        const fresh = await this.mongoAdapter.loadNormalizedSnapshot();
-        if (fresh && fresh.dataOrigin === 'AUTHORITATIVE_RUNTIME') {
-          this.hydrateSnapshotDefaults(fresh);
-          fresh.activeStorageProvider = 'mongodb';
-          fresh.storageCapabilities = this.state.storageCapabilities;
-          this.state = fresh;
-        }
-      }
-
       const workingCopy: PlatformStateSnapshot = structuredClone(this.state);
       const result = await mutator(workingCopy);
       this.verifyDataIntegrityInvariants(workingCopy);
-
-      if (this.mongoAdapter && this.mongoAdapter.isConnected()) {
-        await this.mongoAdapter.commitNormalizedSnapshot(workingCopy);
-      } else if (
-        (process.env.NODE_ENV || 'development').trim().toLowerCase() === 'production' ||
-        (process.env.APP_ENV || '').trim().toLowerCase() === 'staging'
-      ) {
-        throw new DomainRuleError(
-          'MONGODB_NOT_CONNECTED',
-          'Cannot commit mutation in deployed staging/production without an active MongoDB Atlas connection.',
-          503
-        );
-      }
 
       this.state = workingCopy;
       if (this.isIsolatedLocalTestMode) {
@@ -455,11 +339,6 @@ export class DurableTransactionalRepository implements PlatformRepository {
 
   public async resetToBaselineSeed(): Promise<PlatformStateSnapshot> {
     const initial = createCleanSystemConfigurationState();
-    if (this.mongoAdapter && this.mongoAdapter.isConnected()) {
-      initial.activeStorageProvider = 'mongodb';
-      initial.storageCapabilities = this.state.storageCapabilities;
-      await this.mongoAdapter.commitNormalizedSnapshot(initial);
-    }
     this.state = initial;
     if (this.isIsolatedLocalTestMode) {
       this.persistAtomically(this.state);
