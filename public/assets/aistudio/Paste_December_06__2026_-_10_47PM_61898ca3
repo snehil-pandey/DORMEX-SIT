@@ -1,0 +1,951 @@
+# DORMEX — SIT TUMKUR DEMONSTRATION INSTITUTION, CONFIGURABLE HOSTEL DATABASE AND ALLOCATION FOUNDATION
+
+Implement the next DORMEX development milestone: a complete, configurable institutional data foundation with SIT Tumkur as the initial demonstration institution.
+
+This is an actual backend and database implementation task, not a UI mockup or a static JSON exercise.
+
+Before implementation, inspect the existing DORMEX architecture, MongoDB collections, authentication, authorization, hierarchy, audit system, GridFS implementation, route registry and navigation.
+
+Preserve the verified Phase 1 foundation. Extend existing abstractions instead of creating duplicate systems.
+
+Do not deploy.
+
+---
+
+# 1. CORE DESIGN PRINCIPLE
+
+DORMEX must be configurable by institution staff without requiring code modifications.
+
+SIT Tumkur is the first demonstration institution, not a hardcoded institution in the application.
+
+Initial demonstration hostels:
+
+- LBS Hostel
+- BVB Hostel
+- ALP Hostel
+
+These names should be stored as ordinary institution-owned database records.
+
+Do not hardcode these hostels into frontend components, backend business logic, authorization rules, allocation algorithms or database schemas.
+
+The same system must support another institution with entirely different:
+- Hostel names.
+- Academic structures.
+- Academic years.
+- Student identifiers.
+- Student categories.
+- Organizational hierarchy.
+- Allocation priorities.
+- Eligibility conditions.
+- Room types.
+- Staff hierarchy.
+- Custom fields.
+- Policies and exceptions.
+
+The application must remain institution-agnostic.
+
+# 2. DATABASE DESIGN
+
+Use MongoDB Atlas as the only authoritative operational database.
+
+First inspect existing collections and reuse or extend existing structures where appropriate.
+
+Design properly separated collections for concepts such as:
+
+- institutions
+- campuses
+- organizational_units
+- hierarchy_types
+- hierarchy_nodes
+- people
+- student_profiles
+- staff_profiles
+- memberships
+- hostel_profiles
+- buildings
+- floors
+- rooms
+- beds_or_seats
+- academic_sessions
+- academic_year_definitions
+- student_categories
+- field_definitions
+- field_validation_profiles
+- saved_views
+- filter_presets
+- allocation_policies
+- allocation_policy_versions
+- allocation_rounds
+- allocation_applications
+- allocation_preferences
+- allocation_results
+- waitlist_entries
+- assignments
+- role_definitions
+- permission_definitions
+- scoped_authority_assignments
+- delegations
+- audit_events
+
+This is a conceptual inventory, not an instruction to blindly create one collection per item. Evaluate whether some concepts belong in existing collections or embedded documents.
+
+For every collection, define:
+- Purpose.
+- Ownership and tenant scope.
+- Document structure.
+- Required fields.
+- Optional fields.
+- References and relationships.
+- Uniqueness constraints.
+- Validation rules.
+- Index strategy.
+- Retention requirements.
+- Authorization requirements.
+
+Use stable identifiers and explicit institution ownership for institutional records.
+
+Never trust a client-provided institution ID without independently verifying membership and authorization.
+
+Avoid excessive document embedding, unbounded arrays and uncontrolled document growth.
+
+Use transactions where multi-document atomicity is required and supported by the deployment topology.
+
+Implement optimistic concurrency control for editable policies, hierarchy and assignments.
+
+# 3. CONFIGURABLE INSTITUTIONAL HIERARCHY
+
+Support a configurable physical hierarchy.
+
+An institution may define:
+
+Institution → Campus → Organizational Unit → Building → Floor → Room → Bed/Seat
+
+However, this exact sequence must not be mandatory.
+
+Staff with sufficient permissions must be able to:
+- Configure hierarchy types.
+- Rename hierarchy levels.
+- Add or remove optional levels.
+- Define valid parent-child relationships.
+- Define which levels are physical, organizational or administrative.
+- Configure required attributes for each level.
+- Define whether a level represents an allocatable resource.
+- Define capacity and occupancy behaviour.
+- Define visibility and access scope.
+
+Do not mix physical containment with reporting relationships, authority relationships or student assignments.
+
+Validate hierarchy changes against existing dependencies.
+
+Prevent circular relationships and invalid reparenting.
+
+# 4. CONFIGURABLE STUDENT AND STAFF DATA FIELDS
+
+This is a critical requirement.
+
+Every institution must be able to define its own student and staff record formats.
+
+Do not assume a fixed student schema containing only USN, name, year, branch and hostel.
+
+Create a metadata-driven field definition system.
+
+Each field definition should support:
+
+- Stable field key.
+- Display label.
+- Description.
+- Data type.
+- Required or optional.
+- Default value, if appropriate.
+- Validation rules.
+- Searchable flag.
+- Filterable flag.
+- Sortable flag.
+- Groupable flag.
+- Exportable flag.
+- Visibility rules.
+- Editable-by roles or permissions.
+- Sensitive-data classification.
+- Uniqueness scope.
+- Index preference.
+- Active/inactive state.
+- Field order and display configuration.
+
+Support types such as:
+
+- Text.
+- Long text.
+- Integer.
+- Decimal.
+- Boolean.
+- Date.
+- Date-time.
+- Single select.
+- Multi-select.
+- Reference to another institutional record.
+- Structured object, with controlled schema.
+
+Allow institution staff to create custom fields without modifying application source code.
+
+Support custom fields for:
+- Students.
+- Staff.
+- Hostels.
+- Buildings.
+- Rooms.
+- Beds.
+- Applications.
+- Allocations.
+- Other institutional entities.
+
+Do not allow arbitrary executable code or unsafe expressions inside field definitions.
+
+## 4.1 Identifier configuration
+
+Student identification must be configurable.
+
+Examples of possible identifier concepts:
+- USN.
+- Registration number.
+- Admission number.
+- Institution-specific student code.
+- Employee ID.
+
+Allow staff to configure:
+- Identifier label.
+- Prefix or pattern.
+- Minimum and maximum length.
+- Case sensitivity.
+- Allowed characters.
+- Regular-expression validation.
+- Uniqueness scope.
+- Whether the identifier is mandatory.
+- Whether multiple identifiers are supported.
+
+Regular expressions must be safely validated and executed with appropriate limits to prevent ReDoS and excessive processing.
+
+Do not hardcode a presumed official SIT Tumkur USN format.
+
+For the demo, use clearly synthetic student identifiers and a clearly labelled editable example validation profile.
+
+A validation profile must be institution-configurable and versioned.
+
+Changing the validation profile must not silently rewrite existing identifiers.
+
+# 5. YEAR-WISE STUDENT ORGANIZATION
+
+Support academic-year classifications as configurable institutional data.
+
+For the SIT Tumkur demonstration dataset, create four academic-year groups:
+
+- First Year.
+- Second Year.
+- Third Year.
+- Fourth Year.
+
+These are records/configurations, not hardcoded application constants.
+
+Also support:
+- Academic session.
+- Department or branch.
+- Programme.
+- Student category.
+- Admission year.
+- Graduation year.
+- Current academic status.
+- Active, inactive, graduated or other institution-defined statuses.
+
+Do not assume that academic year alone determines hostel eligibility or allocation.
+
+Allow students to have custom attributes and additional classifications.
+
+Support future academic sessions without code changes.
+
+# 6. CONFIGURABLE HOSTEL ALLOCATION ENGINE
+
+This is one of the most important parts of DORMEX.
+
+Do not hardcode an allocation rule such as:
+
+- First-year students always get Hostel A.
+- Second-year students always get Hostel B.
+- Third-year students always get Hostel C.
+
+Instead, implement a configurable allocation policy engine.
+
+The institution should be able to define a policy through an administrative interface or policy configuration system.
+
+## 6.1 Allocation dimensions
+
+Allow allocation policies to use combinations of:
+
+- Academic year.
+- Department.
+- Programme.
+- Student category.
+- Admission year.
+- Existing hostel.
+- Previous allocation.
+- Student preferences.
+- Hostel eligibility.
+- Room type.
+- Accessibility requirements.
+- Institution-defined priority.
+- Institution-defined numeric score.
+- USN or other identifier.
+- Application timestamp.
+- Custom student fields.
+- Approved exceptions.
+
+Every policy must specify which fields it uses and how they are evaluated.
+
+## 6.2 Priority strategies
+
+Support configurable strategies:
+
+1. Explicit priority number.
+2. Ordered categories.
+3. Academic-year priority.
+4. Weighted scoring.
+5. Lexicographic ordering.
+6. Custom rule combinations.
+7. Institution-defined tie-breakers.
+
+For example, an institution might define:
+
+Primary ordering:
+- Academic-year category.
+
+Secondary ordering:
+- Approved priority number.
+
+Final tie-breaker:
+- Application timestamp or institution-selected identifier.
+
+This is an example configuration, not a mandatory SIT policy.
+
+Some institutions may prioritize a numeric priority number.
+
+Others may use USN, registration number or another identifier as a tie-breaker.
+
+Do not assume identifiers are numeric. Define explicit comparison types and normalization rules.
+
+Never convert arbitrary identifiers into numbers and silently lose leading zeros.
+
+## 6.3 Hostel preferences and exceptions
+
+Allow institutions to define:
+
+- Preferred hostel.
+- Alternative hostel.
+- Hostel priority order.
+- Eligible hostels.
+- Excluded hostels.
+- Reserved capacity.
+- Category-based capacity.
+- Year-wise capacity.
+- Temporary capacity changes.
+- Special accommodation requirements.
+- Approved exceptions.
+- Manual overrides.
+- Waitlist priority.
+
+A student belonging to one academic-year group may be assigned to another hostel when policy conditions or approved exceptions permit it.
+
+An exception must contain:
+- Reason.
+- Supporting evidence where required.
+- Requesting staff member.
+- Approving authority.
+- Effective period.
+- Audit reference.
+- Policy version.
+- Resulting allocation impact.
+
+Do not let ordinary users bypass allocation constraints through manual database updates.
+
+## 6.4 Allocation execution
+
+The allocation engine must support:
+
+- Draft policies.
+- Versioned policies.
+- Policy approval.
+- Effective dates.
+- Simulation.
+- Allocation rounds.
+- Preview of affected students and capacity.
+- Explainable allocation decisions.
+- Execution.
+- Waitlists.
+- Reconciliation.
+- Controlled manual overrides.
+- Rollback through new corrective records, not destructive history rewriting.
+
+Before execution, validate:
+- Student eligibility.
+- Hostel eligibility.
+- Resource capacity.
+- Existing assignments.
+- Reserved capacity.
+- Duplicate allocations.
+- Policy validity.
+- Permission to execute.
+
+Every allocation result must be explainable.
+
+Store the policy version and the reasons for the decision.
+
+Use concurrency-safe operations so two simultaneous allocation processes cannot allocate the same exclusive bed.
+
+# 7. CUSTOM FILTERING AND DATA EXPLORATION ENGINE
+
+Implement one reusable, metadata-driven filtering engine for the whole application.
+
+Do not create separate hardcoded filters for every page.
+
+Staff must be able to filter data using all fields marked filterable.
+
+Support:
+
+- Text search.
+- Exact match.
+- Partial match.
+- Numeric comparison.
+- Numeric ranges.
+- Date ranges.
+- Relative dates.
+- Boolean filters.
+- Single-select filters.
+- Multi-select filters.
+- Include and exclude.
+- Empty and non-empty values.
+- AND groups.
+- OR groups.
+- Nested filter groups with depth limits.
+- Relationship filters.
+- Academic-year filters.
+- Hostel filters.
+- Occupancy filters.
+- Custom-field filters.
+- Sorting.
+- Grouping.
+- Pagination.
+- Column selection.
+- Saved views.
+- Shared institutional views.
+- Personal views.
+- Role-specific default views.
+
+Examples:
+
+- All third-year students.
+- All first-year students assigned to LBS Hostel.
+- Students with a particular priority number.
+- Students whose identifier matches a configurable pattern.
+- Students assigned to a hostel other than their preferred hostel.
+- All vacant rooms in a selected hostel.
+- Students with an approved exception.
+- Students with no current allocation.
+
+The filtering engine must:
+- Derive available fields from field metadata.
+- Validate filter operators against field types.
+- Apply tenant restrictions before user filters.
+- Apply permission restrictions before returning results.
+- Use server-side query construction.
+- Prevent MongoDB operator injection.
+- Limit query complexity and result size.
+- Support efficient pagination.
+- Avoid unbounded regex searches.
+- Reject unsupported fields and operators.
+
+Saved views must never grant permissions.
+
+A user must not gain access to sensitive records by creating or sharing a filter.
+
+# 8. PERFORMANCE, INDEXING AND CACHING
+
+DORMEX must remain responsive as institutional data grows.
+
+Do not index every field indiscriminately.
+
+Build an index strategy based on actual access patterns and query frequency.
+
+Consider:
+- Institution ID.
+- Entity ID.
+- Academic session.
+- Academic year.
+- Hostel ID.
+- Building ID.
+- Student identifier.
+- Allocation status.
+- Current assignment.
+- Common combinations used in filtering.
+- Unique constraints.
+- Frequently used relationship lookups.
+
+Use compound indexes where query patterns justify them.
+
+Verify important query plans using explain execution statistics.
+
+Avoid collection scans on important high-volume operational queries where a suitable index can be used.
+
+## 8.1 Caching architecture
+
+Implement a reusable caching layer.
+
+Caching must be tenant-aware and permission-aware.
+
+Cache keys must incorporate all relevant dimensions, including:
+- Institution.
+- Resource type.
+- Query/filter fingerprint.
+- Relevant academic session.
+- Permission or visibility scope.
+- Data version where necessary.
+
+Never share sensitive cached results between institutions or users with different effective permissions.
+
+Support:
+- Frequently used reference data.
+- Institution configuration.
+- Hierarchy metadata.
+- Field definitions.
+- Academic-year definitions.
+- Hostel metadata.
+- Permission metadata.
+- Frequently reused filter results, where safe.
+- Allocation policy versions.
+
+Use appropriate TTLs and invalidation strategies.
+
+Invalidate or version relevant cached entries after:
+- Institution configuration changes.
+- Field definition changes.
+- Role and permission changes.
+- Membership changes.
+- Delegation changes.
+- Hierarchy changes.
+- Student record changes.
+- Hostel capacity changes.
+- Allocation changes.
+- Policy publication.
+
+Do not cache authorization decisions indefinitely.
+
+Never allow stale permission caches to preserve access after revocation.
+
+Use request coalescing or other appropriate protection against cache stampedes.
+
+Do not introduce Redis or another mandatory infrastructure dependency without demonstrating the need.
+
+An in-process cache may be used for development if it is correctly scoped, bounded and invalidated. Clearly document its limitations in multi-instance deployments.
+
+# 9. ROLE AND DATA VISIBILITY MATRIX
+
+Define a permission model for every operational role.
+
+Initial suggested roles:
+
+1. Platform Developer.
+2. Institution Owner.
+3. Institution Administrator.
+4. Chief Warden.
+5. Warden.
+6. Deputy Warden.
+7. Hostel Office Staff.
+8. Allocation Officer.
+9. Institutional Auditor.
+10. Student.
+
+These are initial role templates, not immutable application roles.
+
+Institution administrators with sufficient authority must be able to create custom roles.
+
+Allow custom role configuration using:
+- Permissions.
+- Resource scopes.
+- Building/hostel scopes.
+- Organizational scopes.
+- Data visibility.
+- Field-level visibility.
+- Create/read/update/delete capabilities.
+- Approval capabilities.
+- Export capabilities.
+- Audit visibility.
+- Delegation capabilities.
+- Effective dates.
+
+A user may hold multiple roles simultaneously.
+
+Effective permissions must be calculated server-side from role assignments, scopes, attributes, relationships, delegation and applicable restrictions.
+
+## 9.1 Initial visibility expectations
+
+Use these as initial templates, subject to institution configuration:
+
+### Platform Developer
+- Manages platform infrastructure and institution provisioning.
+- Cannot routinely inspect institutional student records after handover.
+- No unrestricted permanent access to institution operational data.
+- Exceptional support access must be approved, purpose-specific, time-limited and audited.
+
+### Institution Owner
+- Institution-wide administrative governance.
+- Controls institutional role and policy administration.
+- Can appoint authorized administrators.
+- Cannot bypass audit history or security invariants.
+
+### Institution Administrator
+- Manages authorized institutional configuration.
+- Manages student/staff records and organizational setup within granted scope.
+- Cannot automatically grant themselves higher authority.
+
+### Chief Warden
+- Institution-wide hostel operational visibility where authorized.
+- Can oversee allocation, occupancy, wardens, exceptions and reports.
+- Sensitive actions require appropriate permissions and approval rules.
+
+### Warden
+- Sees assigned hostel/building scope.
+- Manages authorized room, occupancy and student operations.
+- Cannot inspect or modify unrelated hostel records.
+
+### Deputy Warden
+- Sees assigned subordinate operational scope.
+- Operates under the applicable delegated or assigned authority.
+- Cannot exceed supervising authority.
+
+### Hostel Office Staff
+- Manages authorized records, applications, verification and routine operations.
+- Sensitive actions and approvals are controlled independently.
+
+### Allocation Officer
+- Manages allocation applications, simulations and allocation rounds within authorized scope.
+- Cannot change approved policy without the necessary permission.
+- Cannot silently override allocation results.
+
+### Institutional Auditor
+- Read-only access to authorized audit and compliance information.
+- Cannot alter operational records or historical audit events.
+- Sensitive student information should be minimized unless explicitly authorized.
+
+### Student
+- Can view and update only permitted parts of their own profile.
+- Can view their own application, preferences, allocation and notices.
+- Cannot view other students' private information.
+
+## 9.2 Field-level access
+
+Implement field-level data visibility.
+
+Examples:
+- A warden may view the student name, identifier, academic year and hostel assignment.
+- A hostel office employee may have additional document verification fields.
+- An auditor may view change history without automatically viewing every sensitive personal document.
+- A student may see their own data but not internal staff notes.
+
+These are example defaults, not hardcoded global rules.
+
+All visibility and edit restrictions must be enforceable by the backend.
+
+## 9.3 Custom role administration
+
+Authorized institution administrators must be able to:
+- Create roles.
+- Duplicate roles.
+- Edit permissions.
+- Define scopes.
+- Assign roles.
+- Set effective dates.
+- Revoke roles.
+- Create temporary assignments.
+- Configure approval requirements.
+
+Prevent self-promotion, privilege escalation and delegation beyond authority.
+
+Audit every role and permission change.
+
+# 10. AUDITABILITY
+
+Staff actions must be auditable.
+
+Record sensitive actions such as:
+- Viewing sensitive records, where policy requires.
+- Creating or editing students.
+- Changing student identifiers.
+- Changing hostel assignments.
+- Approving exceptions.
+- Editing policies.
+- Running allocation rounds.
+- Changing room capacity.
+- Editing hierarchy.
+- Changing permissions.
+- Creating or revoking delegations.
+- Exporting records.
+- Uploading or downloading protected documents.
+
+Each audit record should include:
+- Actor.
+- Institution.
+- Action.
+- Target entity.
+- Timestamp.
+- Relevant scope.
+- Reason, where required.
+- Before/after change summary, with sensitive values appropriately redacted.
+- Request/correlation ID.
+- Approval reference where applicable.
+- Policy version where relevant.
+
+Preserve the existing hash-chained audit implementation.
+
+Do not expose secrets, credentials, tokens or full sensitive documents through audit records.
+
+# 11. INITIAL SYNTHETIC SIT TUMKUR DATASET
+
+Create an initial demonstration institution:
+
+Name: SIT Tumkur
+
+Create the following hostel records:
+- LBS Hostel.
+- BVB Hostel.
+- ALP Hostel.
+
+Create a synthetic dataset covering all four academic years.
+
+Suggested demonstration scale:
+- 20 synthetic students per academic year.
+- Multiple synthetic departments or branches.
+- A small synthetic staff population.
+- Hostel/building/floor/room/bed hierarchy.
+- A mixture of vacant and occupied resources.
+- Student hostel preferences.
+- A small number of clearly labelled approved and pending exceptions.
+- A few allocation rounds in draft or simulated state.
+
+All data must be fictional and explicitly marked as synthetic demonstration data.
+
+Do not copy real students, staff, phone numbers, email addresses, USNs or private institutional records.
+
+Do not claim that the generated hostels, buildings, capacities, room types, departments or allocation policies represent official SIT Tumkur information.
+
+Where official information is unknown:
+- Use clearly labelled demonstration values.
+- Make them editable by authorized staff.
+- Avoid presenting them as institutional facts.
+
+## 11.1 Configurable example student identifiers
+
+Use synthetic identifiers only.
+
+Create an editable example validation profile for the demonstration institution.
+
+Do not hardcode that profile into application code.
+
+Do not claim it is SIT's official USN format.
+
+Demonstrate that staff can change the pattern and validation rules through configuration without modifying the student schema or application source.
+
+## 11.2 Seed policy
+
+Create a clearly labelled sample allocation policy.
+
+It should demonstrate:
+- Academic-year grouping.
+- Hostel preferences.
+- Numeric priority.
+- Alternative identifier-based tie-breaking.
+- Cross-hostel eligibility.
+- Approved exceptions.
+- Capacity checks.
+
+Do not present the sample policy as an official SIT Tumkur allocation policy.
+
+Initially create it as a draft or simulation policy requiring institutional review before execution.
+
+# 12. SAFE SEEDING AND DATA MANAGEMENT
+
+Seeding must be:
+- Explicitly enabled.
+- Development-only.
+- Idempotent.
+- Institution-scoped.
+- Reversible where safe.
+- Clearly marked as synthetic.
+
+Use an explicit seed mode such as SYNTHETIC_DEMO.
+
+Refuse to run seeding if the target database cannot be positively identified as an approved development/demo database.
+
+Never seed production or an unknown database.
+
+Do not overwrite existing institution records or delete real data.
+
+Use stable seed identifiers and upserts.
+
+Provide:
+- Seed script.
+- Seed manifest.
+- Record counts.
+- Validation report.
+- Safe cleanup procedure that only removes records created by the seed process.
+
+Do not automatically run the seed script during ordinary application startup.
+
+# 13. UI AND NAVIGATION
+
+Implement only the interfaces necessary to configure and verify this milestone.
+
+Provide coherent interfaces for:
+- Institution configuration.
+- Hostel management.
+- Academic-year management.
+- Student field configuration.
+- Student record management.
+- Custom filtering and saved views.
+- Role and permission management.
+- Allocation policy configuration.
+- Allocation simulation.
+- Audit inspection.
+
+Preserve the separation between:
+- Public platform.
+- Institution application.
+- Developer Control Plane.
+
+Use the existing central route registry.
+
+Do not create duplicate navbars, broken links, fake pages or generic placeholder dashboards.
+
+Navigation must reflect effective permissions and scopes.
+
+Do not treat hidden navigation as authorization.
+
+# 14. TESTING AND ACCEPTANCE CRITERIA
+
+Add actual automated tests for:
+
+DATABASE:
+- Collection validators.
+- Tenant-scoped unique constraints.
+- Index creation.
+- Query plans.
+- Referential integrity.
+- Concurrent updates.
+
+CONFIGURATION:
+- Custom field creation and editing.
+- Different identifier formats for different institutions.
+- Validation profile changes.
+- Configurable academic-year structures.
+- Hierarchy type changes.
+
+FILTERING:
+- Every supported field type.
+- AND/OR groups.
+- Nested conditions.
+- Include/exclude.
+- Sorting and pagination.
+- Saved views.
+- Tenant and permission boundaries.
+- Injection resistance.
+
+ALLOCATION:
+- Academic-year priority.
+- Numeric priority.
+- Identifier-based tie-breaking.
+- Hostel preferences.
+- Cross-hostel assignment.
+- Approved exceptions.
+- Capacity limits.
+- Concurrent allocation.
+- Explainable results.
+- Policy version preservation.
+
+AUTHORIZATION:
+- Every role template.
+- Custom roles.
+- Multiple roles.
+- Scoped permissions.
+- Field-level visibility.
+- Revocation.
+- Delegation.
+- Cross-tenant denial.
+
+CACHING:
+- Tenant isolation.
+- Permission-sensitive cache keys.
+- Correct invalidation.
+- Role revocation.
+- Stale configuration prevention.
+- Concurrent request behaviour.
+
+AUDIT:
+- Staff changes.
+- Role changes.
+- Allocation actions.
+- Exceptions.
+- Exports.
+- Tamper detection.
+
+Run integration tests against an isolated MongoDB test database.
+
+Do not silently skip database integration tests when MONGODB_TEST_URI is missing.
+
+Do not claim unexecuted tests passed.
+
+# 15. IMPLEMENTATION ORDER
+
+Implement in independently testable milestones:
+
+Milestone 1: Inspect existing architecture and produce a collection/schema migration plan.
+
+Milestone 2: Implement configurable institutional fields, academic structures and hierarchy extensions.
+
+Milestone 3: Implement reusable custom filtering and saved views.
+
+Milestone 4: Implement the allocation policy model and simulation engine.
+
+Milestone 5: Implement role templates, custom roles, field-level visibility and auditing.
+
+Milestone 6: Implement tenant-aware caching and performance optimizations.
+
+Milestone 7: Create the synthetic SIT Tumkur demo seed dataset.
+
+Milestone 8: Build the required administrative interfaces and consistent navigation.
+
+Milestone 9: Run full offline and isolated MongoDB integration tests.
+
+After each milestone:
+- Typecheck.
+- Run relevant tests.
+- Review tenant isolation.
+- Review audit coverage.
+- Record files changed.
+- Report failures honestly.
+
+Do not mark the overall milestone complete while critical integration tests remain unexecuted.
+
+# FINAL NON-NEGOTIABLE REQUIREMENTS
+
+- MongoDB remains the only authoritative operational database.
+- No PostgreSQL or SQLite.
+- No hardcoded SIT-specific business rules.
+- No hardcoded student identifier format.
+- No hardcoded year-to-hostel mapping.
+- No fake operational fallback.
+- No real personal student data in the synthetic seed.
+- No unrestricted developer access after institution handover.
+- No client-trusted authorization.
+- No cross-tenant data leakage through filters, exports, caches or GridFS.
+- No GitHub App dependency for core application operation or testing.
+- No deployment.
+- No weakening of existing security controls.
+
+Begin by inspecting the current codebase and presenting the schema/migration plan. Then implement the milestones in order.
+
+Do not blindly recreate existing collections or replace working Phase 1 systems.

@@ -1,0 +1,191 @@
+name: Continuous Delivery
+
+on:
+  workflow_run:
+    workflows: ['CI']
+    types: [completed]
+    branches: [main, staging]
+  workflow_dispatch:
+    inputs:
+      target_environment:
+        description: Target deployment environment
+        required: true
+        type: choice
+        default: staging
+        options:
+          - staging
+          - production
+      source_run_id:
+        description: Verified CI workflow run ID whose immutable build artifact will be promoted (optional when deploying latest head)
+        required: false
+        type: string
+
+permissions: {}
+
+concurrency:
+  group: cd-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  promote-gate:
+    name: Verify CI Provenance Before Delivery
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      target_env: ${{ steps.resolve.outputs.target_env }}
+      target_sha: ${{ steps.resolve.outputs.target_sha }}
+      run_id: ${{ steps.resolve.outputs.run_id }}
+    steps:
+      - name: Enforce successful CI provenance
+        id: resolve
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_run" ]; then
+            if [ "${{ github.event.workflow_run.conclusion }}" != "success" ]; then
+              echo "::error::Refusing delivery: upstream CI run concluded with '${{ github.event.workflow_run.conclusion }}'."
+              exit 1
+            fi
+            BRANCH="${{ github.event.workflow_run.head_branch }}"
+            if [ "$BRANCH" = "main" ]; then
+              echo "target_env=production" >> "$GITHUB_OUTPUT"
+            elif [ "$BRANCH" = "staging" ]; then
+              echo "target_env=staging" >> "$GITHUB_OUTPUT"
+            else
+              echo "target_env=none" >> "$GITHUB_OUTPUT"
+            fi
+            echo "target_sha=${{ github.event.workflow_run.head_sha }}" >> "$GITHUB_OUTPUT"
+            echo "run_id=${{ github.event.workflow_run.id }}" >> "$GITHUB_OUTPUT"
+          else
+            TARGET="${{ inputs.target_environment }}"
+            if [ "$TARGET" = "production" ] && [ "${{ github.ref }}" != "refs/heads/main" ]; then
+              echo "::error::Production dispatch is restricted strictly to refs/heads/main."
+              exit 1
+            fi
+            echo "target_env=$TARGET" >> "$GITHUB_OUTPUT"
+            echo "target_sha=${{ github.sha }}" >> "$GITHUB_OUTPUT"
+            echo "run_id=${{ inputs.source_run_id }}" >> "$GITHUB_OUTPUT"
+          fi
+
+  deploy-staging:
+    name: Deploy Verified Artifact to Staging
+    needs: promote-gate
+    if: needs.promote-gate.outputs.target_env == 'staging'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment: staging
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - name: Checkout exact commit for deploy runtime dependencies
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ needs.promote-gate.outputs.target_sha }}
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '22'
+          cache: npm
+
+      - name: Download immutable CI build artifact
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: app-bundle-${{ needs.promote-gate.outputs.target_sha }}
+          run-id: ${{ needs.promote-gate.outputs.run_id || github.run_id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          path: .
+
+      - name: Install production dependencies
+        run: npm ci --omit=dev --no-audit --no-fund
+
+      - name: Controlled Staging Database Migration (Pre-Deploy)
+        if: ${{ secrets.STAGING_MONGODB_URI != '' }}
+        env:
+          NODE_ENV: production
+          MONGODB_URI: ${{ secrets.STAGING_MONGODB_URI }}
+        run: |
+          node dist-server/migrate.mjs status
+          node dist-server/migrate.mjs up
+
+      - name: Trigger Staging Deployment Hook
+        if: ${{ secrets.STAGING_DEPLOY_WEBHOOK_URL != '' }}
+        run: |
+          curl -fsS -X POST "${{ secrets.STAGING_DEPLOY_WEBHOOK_URL }}"
+
+      - name: Post-Deploy Staging Readiness & Health Verification
+        if: ${{ vars.STAGING_APP_URL != '' }}
+        run: |
+          for i in $(seq 1 24); do
+            if curl -fsS "${{ vars.STAGING_APP_URL }}/healthz" >/dev/null 2>&1 && curl -fsS "${{ vars.STAGING_APP_URL }}/readyz" >/dev/null 2>&1; then
+              echo "Staging /healthz and /readyz passed on attempt $i."
+              exit 0
+            fi
+            sleep 5
+          done
+          echo "::error::Staging failed post-deploy readiness checks within 120s."
+          exit 1
+
+  deploy-production:
+    name: Deploy Verified Artifact to Production
+    needs: promote-gate
+    if: needs.promote-gate.outputs.target_env == 'production'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    environment: production
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - name: Checkout exact verified main commit
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ needs.promote-gate.outputs.target_sha }}
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '22'
+          cache: npm
+
+      - name: Download immutable CI build artifact
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: app-bundle-${{ needs.promote-gate.outputs.target_sha }}
+          run-id: ${{ needs.promote-gate.outputs.run_id || github.run_id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          path: .
+
+      - name: Verify release build-manifest provenance
+        run: cat dist-server/build-manifest.json
+
+      - name: Install production dependencies
+        run: npm ci --omit=dev --no-audit --no-fund
+
+      - name: Controlled Production Atlas Migration (Pre-Deploy)
+        if: ${{ secrets.PROD_MONGODB_URI != '' }}
+        env:
+          NODE_ENV: production
+          MONGODB_URI: ${{ secrets.PROD_MONGODB_URI }}
+        run: |
+          node dist-server/migrate.mjs status
+          node dist-server/migrate.mjs up
+
+      - name: Trigger Production Deployment Hook
+        if: ${{ secrets.PROD_DEPLOY_WEBHOOK_URL != '' }}
+        run: |
+          curl -fsS -X POST "${{ secrets.PROD_DEPLOY_WEBHOOK_URL }}"
+
+      - name: Post-Deploy Production Readiness & Health Verification
+        if: ${{ vars.PROD_APP_URL != '' }}
+        run: |
+          for i in $(seq 1 30); do
+            if curl -fsS "${{ vars.PROD_APP_URL }}/healthz" >/dev/null 2>&1 && curl -fsS "${{ vars.PROD_APP_URL }}/readyz" >/dev/null 2>&1; then
+              echo "Production /healthz and /readyz verified healthy on attempt $i."
+              exit 0
+            fi
+            sleep 5
+          done
+          echo "::error::Production deployment failed readiness verification. Initiate rollback immediately per docs/RELEASE_PROCESS.md."
+          exit 1

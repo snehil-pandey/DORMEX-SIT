@@ -1,0 +1,62 @@
+# Render Blueprint for DORMEX
+# Separates API server, continuous background worker, and scheduled cron tick backed by MongoDB Atlas.
+# All private secrets use `sync: false` and must be supplied in Render's encrypted environment store.
+
+services:
+  - type: web
+    name: dormex-api
+    runtime: node
+    plan: starter
+    buildCommand: npm ci && npm run build
+    preDeployCommand: npm run migrate:prod
+    startCommand: npm run start:prod
+    healthCheckPath: /readyz
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: MONGODB_URI
+        sync: false
+      - key: APP_URL
+        sync: false
+      - key: FRONTEND_URL
+        sync: false
+      - key: SESSION_SECRET
+        generateValue: true
+      - key: CRON_SECRET
+        generateValue: true
+      - key: DEVELOPER_ADMIN_EMAIL
+        sync: false
+      - key: DEVELOPER_ADMIN_PASSWORD
+        sync: false
+
+  - type: worker
+    name: dormex-worker
+    runtime: node
+    plan: starter
+    buildCommand: npm ci && npm run build:server
+    startCommand: npm run worker:prod
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: MONGODB_URI
+        sync: false
+      - key: APP_URL
+        sync: false
+      - key: SESSION_SECRET
+        sync: false
+
+  - type: cron
+    name: dormex-scheduler
+    runtime: node
+    schedule: "*/5 * * * *"
+    buildCommand: npm ci && npm run build:server
+    startCommand: npm run cron:tick:prod
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: MONGODB_URI
+        sync: false
+      - key: APP_URL
+        sync: false
+      - key: SESSION_SECRET
+        sync: false

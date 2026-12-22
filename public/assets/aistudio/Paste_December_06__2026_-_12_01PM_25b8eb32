@@ -1,0 +1,1764 @@
+# DORMEX — FULL PRODUCT FORENSIC AUDIT, REQUIREMENTS RECONSTRUCTION & COMPLETE APPLICATION REBUILD
+
+## 0. Your mission
+
+You are taking responsibility for an existing project called **DORMEX**.
+
+The application has been described as a multi-institutional management platform with:
+
+- A public institutional home page.
+- PWA installation support.
+- Real-time synchronization.
+- Customizable dashboards.
+- A separate Developer Control Plane.
+- Five institutional workspaces.
+- Configurable platform and tenant identity.
+- Multi-building accommodation management.
+- Role-based access control.
+- Priority-aware allocation.
+- Interactive floor plans.
+- Governance and audit capabilities.
+
+However, the actual application has not achieved even 60% of the intended product requirements.
+
+The existing feature descriptions, previous AI-generated reports, changelogs, test counts and implementation summaries must not be treated as proof of completion.
+
+**Your actual objective is to reconstruct the complete product requirements, audit the existing implementation, identify the real gaps, and bring the application to the intended product standard.**
+
+Do not merely add another dashboard.
+
+Do not merely improve the existing screens.
+
+Do not merely increase the number of passing tests.
+
+Build the actual application.
+
+You have significant engineering freedom. You may redesign, restructure, refactor, replace or extend existing implementation where justified.
+
+However, preserve working functionality and existing data integrity. Do not perform destructive changes merely to make the architecture look cleaner.
+
+---
+
+# 1. THE MOST IMPORTANT RULE: VERIFY EVERYTHING
+
+The project contains historical prompts, implementation reports, architectural descriptions, changelogs and potentially outdated decisions.
+
+These documents are useful evidence of intent and development history. They are not necessarily accurate descriptions of the current application.
+
+You must distinguish between:
+
+- What the owner requested.
+- What was subsequently decided.
+- What was proposed.
+- What was implemented.
+- What is actually functional.
+- What was only tested in isolation.
+- What was tested through real application workflows.
+- What is incomplete or broken.
+
+Use these statuses:
+
+| Status | Meaning |
+|---|---|
+| VERIFIED | Directly inspected and successfully verified |
+| PARTIALLY VERIFIED | Some functionality works, but requirements remain incomplete |
+| NOT IMPLEMENTED | No actual implementation found |
+| BROKEN | Implementation exists but fails its intended behavior |
+| MISREPRESENTED | Described as complete without sufficient implementation |
+| OUTDATED | Historical requirement or implementation no longer applicable |
+| CONFLICTING | Requirements or implementation decisions contradict one another |
+| PROPOSED | Recommended future design, not an established requirement |
+| BLOCKED | Cannot verify or implement because of a real external limitation |
+
+Never claim something is implemented merely because:
+
+- A route exists.
+- A component exists.
+- A button is visible.
+- An API returns HTTP 200.
+- A test passes against a mock.
+- A changelog says it was completed.
+- A previous AI agent reported success.
+- A dashboard displays plausible numbers.
+
+Verify actual behavior.
+
+**The source code and observable application behavior are the evidence.**
+
+---
+
+# 2. READ THE COMPLETE PROJECT HISTORY
+
+Before making architectural decisions, inspect all available project materials.
+
+Read:
+
+- Original product prompts.
+- All substantive follow-up prompts.
+- Existing project instructions.
+- README and setup instructions.
+- Product specifications.
+- Architecture documents.
+- Domain models.
+- Database documentation.
+- API documentation.
+- Changelogs.
+- Implementation reports.
+- Security reports.
+- Audit reports.
+- Deployment documentation.
+- Testing documentation.
+- AI-generated project handoffs.
+- Known issue reports.
+- Existing TODOs and unfinished features.
+
+Also inspect the actual repository.
+
+Do not rely on filenames alone.
+
+Trace the relevant implementation.
+
+## Reconstruct the requirement history
+
+Create a canonical requirements register.
+
+For each requirement, record:
+
+1. Requirement ID.
+2. Original user intention.
+3. Relevant source document or prompt.
+4. Subsequent modifications.
+5. Final accepted interpretation.
+6. Current implementation status.
+7. Evidence.
+8. Missing functionality.
+9. Dependencies.
+10. Priority.
+
+If two requirements conflict, inspect their chronology and context.
+
+Prefer the latest explicit user decision over an older proposal.
+
+Do not silently discard an older requirement simply because a newer AI-generated architecture does not mention it.
+
+If the original prompt is unavailable, state that it is unavailable. Do not reconstruct missing wording and pretend it is exact.
+
+---
+
+# 3. INSPECT THE REAL APPLICATION
+
+Perform a complete product and engineering inspection.
+
+Inspect the following areas.
+
+## Frontend
+
+- Application entry point.
+- Routing.
+- Authentication screens.
+- Public home page.
+- Application shell.
+- Navigation.
+- Every role workspace.
+- Dashboards.
+- Forms.
+- Tables.
+- Modals.
+- Drawers.
+- Floor plans.
+- Notifications.
+- Settings.
+- Branding.
+- PWA behavior.
+- Responsive layouts.
+- Accessibility.
+- Error states.
+- Empty states.
+- Loading states.
+- Real-time UI updates.
+
+Trace actual user journeys.
+
+## Backend
+
+- Server initialization.
+- API routes.
+- Authentication.
+- Authorization.
+- Domain services.
+- Validation.
+- Business rules.
+- Database repositories.
+- Transactions.
+- Background jobs.
+- WebSocket implementation.
+- Notifications.
+- File handling.
+- Integrations.
+- Audit logging.
+- Error handling.
+
+Trace requests from the browser through the API and into the database.
+
+## Database
+
+Inspect:
+
+- Schema.
+- Tables and collections.
+- Relationships.
+- Constraints.
+- Indexes.
+- Migrations.
+- Seed scripts.
+- Existing records.
+- Transaction behavior.
+- Allocation integrity.
+- Audit integrity.
+- Data ownership.
+- Tenant isolation.
+
+Identify which operations are actually atomic.
+
+## Infrastructure
+
+Inspect:
+
+- Hosting configuration.
+- Frontend deployment.
+- Backend deployment.
+- Database configuration.
+- Environment variables.
+- Secret handling.
+- Build scripts.
+- CI/CD workflows.
+- Health checks.
+- Monitoring.
+- Logging.
+- Backups.
+- Recovery procedures.
+
+Do not invent the current deployment topology.
+
+Verify it.
+
+---
+
+# 4. CREATE A COMPLETE PRODUCT REQUIREMENTS MAP
+
+The application must be mapped from the perspective of every type of user and every major system boundary.
+
+Do not limit the audit to the five existing workspaces.
+
+Create separate maps for:
+
+1. Public visitors.
+2. Students and ordinary end users.
+3. Hostel Office and operational personnel.
+4. Deputy Wardens.
+5. Wardens.
+6. Chief Warden or equivalent institutional authority.
+7. Institutional configuration administrators.
+8. Platform developers.
+9. External integration systems.
+10. Background jobs and automated workflows.
+
+For every user type, document:
+
+- How the user enters the application.
+- How identity is established.
+- How the user selects an institution where relevant.
+- How the user receives authority.
+- What the user can view.
+- What the user can create.
+- What the user can modify.
+- What the user can approve.
+- What the user can reject.
+- What the user can delegate.
+- What the user cannot access.
+- How the user receives notifications.
+- How the user audits relevant activity.
+- How the user exits or loses access.
+
+Map complete workflows, not just navigation menus.
+
+---
+
+# 5. MULTI-INSTITUTION PLATFORM
+
+DORMEX must be a genuinely multi-institution platform.
+
+Do not treat an institution as a hardcoded configuration of one college.
+
+Support independent institutions with different organizational structures and operational policies.
+
+Potential structure:
+
+Platform
+→ Institution
+→ Campus
+→ Organizational Unit
+→ Building
+→ Floor
+→ Room
+→ Seat / Bed
+
+This is an example, not a mandatory hierarchy.
+
+Different institutions may need different structures.
+
+Support:
+
+- Multiple institutions.
+- Multiple campuses.
+- Multiple buildings.
+- Different building types.
+- Different organizational units.
+- Different resource structures.
+- Different staff hierarchies.
+- Different policies.
+- Different onboarding methods.
+- Different operational workflows.
+
+An institution must not access another institution's records.
+
+Tenant isolation must be enforced at every relevant data and service boundary.
+
+Do not implement tenant isolation merely by filtering the frontend.
+
+---
+
+# 6. CONFIGURABLE IDENTITY AND BRANDING
+
+The product name itself must be configurable.
+
+The current default name is **DORMEX**, but it is not an immutable product identity.
+
+Implement a Platform Identity and Branding system.
+
+## Platform identity
+
+Support configurable:
+
+- Product name.
+- Logo.
+- Favicon.
+- Application icon.
+- Tagline.
+- Brand colors.
+- Typography where appropriate.
+- Public landing-page identity.
+- Login-page identity.
+- Notification identity.
+- Email identity.
+- PWA display identity.
+- Default terminology.
+
+## Institutional identity
+
+Each institution may configure:
+
+- Institutional name.
+- Logo.
+- Colors.
+- Domain or subdomain where supported.
+- Public landing page.
+- Login branding.
+- Contact information.
+- Institutional terminology.
+- User-facing instructions.
+- Notification branding.
+
+Example:
+
+One tenant may display:
+
+Residence Central
+
+Another may display:
+
+Campus Living
+
+Both use the same underlying platform.
+
+## Terminology configuration
+
+Support custom terminology for concepts such as:
+
+- Building.
+- Block.
+- Residence.
+- Hostel.
+- Floor.
+- Room.
+- Bed.
+- Seat.
+- Student.
+- Resident.
+- Warden.
+- Manager.
+- Administrator.
+
+Do not change internal database identifiers when display terminology changes.
+
+Use immutable internal identifiers and stable domain contracts.
+
+Renaming must not break:
+
+- Existing records.
+- Permissions.
+- API contracts.
+- Audit history.
+- Integrations.
+- Database relationships.
+- Historical reports.
+
+Configuration changes must be versioned and audited.
+
+---
+
+# 7. FLEXIBLE ORGANIZATIONAL HIERARCHY
+
+Do not permanently hardcode one institutional hierarchy.
+
+Authorized platform developers must be able to define and modify organizational structures.
+
+Support:
+
+- Custom organizational unit types.
+- Multiple levels.
+- Optional levels.
+- Parent-child relationships.
+- Reporting relationships.
+- Scoped ownership.
+- Delegation.
+- Structural changes.
+- Historical assignments.
+- Controlled activation and deactivation.
+
+The system must be able to represent the existing DORMEX hierarchy:
+
+Chief Warden
+→ Warden
+→ Deputy Warden
+
+Hostel Office operates as a separate operational authority.
+
+Students remain self-scoped.
+
+Preserve these established relationships in the current institution configuration.
+
+But do not force every future institution to use these exact roles.
+
+A hierarchy modification must trigger an impact analysis.
+
+Identify affected users, permissions, assignments, resources, pending workflows and historical references before applying it.
+
+Never allow hierarchy customization to silently grant additional authority.
+
+---
+
+# 8. CONFIGURABLE ROLES AND PERMISSIONS
+
+Build a genuine permission architecture.
+
+Do not make role names the primary authorization mechanism.
+
+Use:
+
+- RBAC.
+- ABAC.
+- Relationship-based authorization where appropriate.
+- Explicit resource scopes.
+- Validated reporting relationships.
+
+Allow authorized developers to create custom roles.
+
+Allow institution administrators to configure roles only within their granted authority.
+
+Support:
+
+- Role creation.
+- Role editing.
+- Role retirement.
+- Permission assignment.
+- Permission revocation.
+- Multiple-role assignments where permitted.
+- Scope assignment.
+- Temporary authority.
+- Delegation.
+- Supervisor relationships.
+- Approval requirements.
+- Effective dates.
+- Revocation.
+
+A role must not automatically inherit unlimited access because it is higher in a configurable hierarchy.
+
+Enforce:
+
+- No self-promotion.
+- No unauthorized privilege escalation.
+- No cross-tenant privilege inheritance.
+- No delegation beyond the delegator's authority.
+- No circular reporting relationships.
+- Immediate enforcement of revocation.
+
+Every protected API operation must independently evaluate authorization on the server.
+
+---
+
+# 9. CONFIGURABLE AUTHENTICATION AND USER ENTRY
+
+Different institutions must be able to define different user entry experiences.
+
+Support configuration for:
+
+- Email and password.
+- Institutional email verification.
+- Student registration identifiers.
+- Staff identifiers.
+- Invitation-based onboarding.
+- Administrator-provisioned accounts.
+- Approved single sign-on providers.
+- Other supported identity providers.
+- Custom login branding.
+- Custom registration fields.
+- Verification steps.
+- Onboarding sequences.
+- Account recovery.
+- Multi-factor authentication policies.
+
+Separate:
+
+- Identity.
+- Account.
+- Institution membership.
+- Active tenant.
+- Role assignment.
+- Permission evaluation.
+- Session.
+
+Custom login experiences must use the same secure authentication foundation.
+
+Never trust frontend role or tenant selections as proof of authority.
+
+Use established authentication standards and libraries.
+
+Do not implement cryptographic protocols from scratch.
+
+Preserve the current explicit project decision not to reintroduce demo-specific runtime behavior or passkey/WebAuthn functionality unless the owner explicitly changes that decision.
+
+---
+
+# 10. ALL INSTITUTIONAL WORKSPACES
+
+Implement the complete workflows for every established role.
+
+Do not settle for five attractive but shallow dashboards.
+
+## A. Student workspace
+
+Support the complete student lifecycle:
+
+- Registration or institutional onboarding.
+- Profile management.
+- Application submission.
+- Document submission.
+- Eligibility status.
+- Priority qualification.
+- Allocation registration.
+- Waiting-room entry.
+- Queue visibility.
+- Active turn.
+- Remaining selection time.
+- Seat selection.
+- Booking confirmation.
+- Accommodation details.
+- Floor-plan viewing.
+- Room-change requests.
+- Complaints.
+- Fee information.
+- Notifications.
+- Key-related information.
+- Clearance.
+- Relevant history.
+
+A student must not access another student's private information.
+
+## B. Hostel Office workspace
+
+Support:
+
+- Building proposals.
+- Floor and room management.
+- Floor-plan submission.
+- Document verification.
+- Student operational records.
+- Fee collection records.
+- Key dispatch.
+- Clearance certificates.
+- Operational queues.
+- Student assistance.
+- Relevant reports.
+- Approved institutional workflows.
+
+Hostel Office must not automatically become an executive authority.
+
+## C. Deputy Warden workspace
+
+Support:
+
+- Assigned building overview.
+- Relevant room and occupancy information.
+- Delegated operational tasks.
+- Student requests.
+- Complaint handling.
+- Authorized approvals.
+- Operational history.
+- Supervisor escalation.
+
+Deputies must operate within their assigned building and supervisor relationship.
+
+## D. Warden workspace
+
+Support:
+
+- Assigned building overview.
+- Occupancy.
+- Capacity.
+- Rooms.
+- Students.
+- Operational requests.
+- Complaints.
+- Deputy appointment and revocation.
+- Deputy activity inspection.
+- Authorized overrides.
+- Building reports.
+- Audit history.
+
+A Warden must not gain access to unrelated buildings.
+
+Warden overrides must preserve the original action and the override as separate traceable events.
+
+## E. Chief Warden workspace
+
+Support institution-wide authority.
+
+Include:
+
+- Executive overview.
+- Building proposals.
+- Building approvals.
+- Building activation.
+- Warden appointment and revocation.
+- Deputy governance oversight.
+- Allocation cycles.
+- Allocation policy.
+- Capacity.
+- Priority configuration.
+- Institutional reports.
+- Governance.
+- Audit inspection.
+- Operational oversight.
+
+The Chief Warden is not the developer.
+
+Do not merge institutional executive authority with platform technical authority.
+
+---
+
+# 11. ALLOCATION ENGINE — CRITICAL PRODUCT WORKFLOW
+
+This is a core DORMEX function.
+
+It must work in the actual application.
+
+Do not treat it as complete merely because its screens or isolated tests exist.
+
+Preserve the established allocation policy.
+
+## Capacity
+
+- Maximum admitted capacity: 20.
+- Standard capacity: 15.
+- Reserved priority capacity: 5.
+
+While the priority window remains open, standard admission is capped at 15.
+
+After the priority window closes, unused reserved capacity may be released to the general pool.
+
+The total admitted capacity must never exceed 20.
+
+Priority qualification and priority ordering are different concepts.
+
+## Required workflow
+
+1. Administrator configures the allocation cycle.
+2. Eligibility rules are evaluated.
+3. Priority candidates are determined.
+4. Allocation pools are configured.
+5. Seat inventory is validated.
+6. Cycle is opened.
+7. Eligible students enter the waiting room.
+8. Queue positions are determined.
+9. Server authorizes the active turn.
+10. Student selects a seat.
+11. Server validates the selection.
+12. Booking is confirmed atomically.
+13. Queue advances.
+14. Expired turns are handled.
+15. Available seats are replenished.
+16. Remaining students are handled appropriately.
+17. Cycle closes.
+18. Reports and audit history are generated.
+
+## Waiting-room behavior
+
+Support:
+
+- Duplicate prevention.
+- Eligibility checks.
+- Pool isolation.
+- Queue positions.
+- Active turns.
+- Turn expiration.
+- Withdrawal.
+- Cancellation.
+- Rolling refill.
+- Atomic booking.
+- Idempotent confirmation.
+- Conflict handling.
+- Explicit waitlisted states.
+
+Do not falsely mark a student as allocated.
+
+Do not discard a student when no seat is available.
+
+Do not allow concurrent students to claim the same seat.
+
+Do not allow the frontend to decide whose turn it is.
+
+The server and database must remain authoritative.
+
+## Real verification
+
+Test the entire workflow through actual API and database interactions.
+
+Test simultaneous users.
+
+Test race conditions.
+
+Test expired turns.
+
+Test cancellation.
+
+Test network retries.
+
+Test duplicate submissions.
+
+Test pool boundaries.
+
+Test priority-window closure.
+
+Do not accept mock-only evidence as proof of allocation correctness.
+
+---
+
+# 12. BUILDING MANAGEMENT AND INTERACTIVE FLOOR PLANS
+
+Building management must be data-driven.
+
+Adding a new building should not require rewriting application code.
+
+Support:
+
+- Buildings.
+- Floors.
+- Wings.
+- Rooms.
+- Beds.
+- Seats.
+- Capacity.
+- Room types.
+- Facilities.
+- Occupancy.
+- Availability.
+- Maintenance status.
+- Floor-plan geometry.
+- Building lifecycle.
+
+Preserve the established lifecycle:
+
+PROPOSED → SUBMITTED → APPROVED → ACTIVE
+
+Also support REJECTED and INACTIVE states.
+
+Only permitted approved and active buildings may participate in allocation.
+
+## Floor-plan experience
+
+Support interactive floor plans, including SVG-based representation where appropriate.
+
+Users should be able to:
+
+- View floors.
+- Navigate buildings.
+- Inspect rooms.
+- See availability.
+- See occupancy within their permissions.
+- Zoom.
+- Pan.
+- Select a room.
+- Inspect relevant information.
+
+Authorized staff should be able to edit geometry through a controlled editor.
+
+Support import/export of validated floor-plan formats where appropriate.
+
+Never trust uploaded SVG or HTML as safe executable content.
+
+---
+
+# 13. REAL-TIME SYNCHRONIZATION
+
+The application has been described as having WebSocket synchronization.
+
+Verify that this actually works.
+
+If it does not, implement it properly.
+
+Real-time events may include:
+
+- Queue advancement.
+- Turn activation.
+- Turn expiration.
+- Seat confirmation.
+- Occupancy changes.
+- Complaint updates.
+- Approval changes.
+- Notifications.
+- Building status changes.
+- Relevant dashboard updates.
+
+Requirements:
+
+- Authenticated connections.
+- Tenant-scoped subscriptions.
+- Resource-scoped authorization.
+- Connection lifecycle handling.
+- Reconnection.
+- Event deduplication.
+- Consistent event ordering where required.
+- Stale-state recovery.
+- Server-authoritative timestamps.
+- No sensitive cross-tenant broadcasts.
+
+Do not broadcast all institutional events to all connected users.
+
+A WebSocket event must not become a substitute for backend authorization.
+
+---
+
+# 14. PWA AND PUBLIC HOME PAGE
+
+Verify actual PWA behavior.
+
+A manifest file alone does not prove installability.
+
+Check:
+
+- Web app manifest.
+- Icons.
+- Service worker.
+- HTTPS requirements.
+- Installation behavior.
+- Desktop support.
+- Mobile support.
+- Update handling.
+- Offline fallback.
+- Cache boundaries.
+- Application launch.
+- Navigation.
+- Recovery from network failure.
+
+Do not cache sensitive API responses or authenticated student records by default.
+
+Do not queue allocation bookings for automatic offline replay.
+
+The public institutional home page must be a real, configurable public-facing experience.
+
+Support institutional branding, information, entry points, contact details and relevant public content.
+
+Do not expose private institutional information on public pages.
+
+---
+
+# 15. CUSTOMIZABLE DASHBOARDS
+
+Dashboard widgets must be functional.
+
+Support:
+
+- Widget registration.
+- Widget permissions.
+- Widget visibility.
+- Widget configuration.
+- Layout preferences.
+- Role-specific defaults.
+- Institutional defaults.
+- Responsive arrangements.
+- Refresh behavior.
+- Empty states.
+- Loading and error states.
+
+Widgets should consume actual authorized data.
+
+Do not fill dashboards with hardcoded counts, fake activity or placeholder analytics.
+
+A widget must not bypass the permissions of its underlying data source.
+
+---
+
+# 16. PLATFORM MODULES AND DETACHABLE CAPABILITIES
+
+The platform must be modular and extensible.
+
+Features should be designed as detachable capabilities.
+
+Examples:
+
+- Authentication providers.
+- Notification providers.
+- File storage.
+- Database adapters.
+- Reporting.
+- Analytics.
+- Monitoring.
+- Allocation.
+- Document verification.
+- Workflow engine.
+- External integrations.
+- Audit capabilities.
+
+Each module should have:
+
+- A clear responsibility.
+- A defined interface.
+- Explicit dependencies.
+- Versioning.
+- Configuration validation.
+- Permission requirements.
+- Health checks.
+- Tests.
+- Upgrade procedures.
+- Disablement rules.
+
+Avoid tightly coupling unrelated modules.
+
+If the notification provider changes, allocation should not need rewriting.
+
+If a storage provider changes, student workflows should remain unaffected.
+
+If monitoring is added, domain logic should not need to understand a particular monitoring vendor.
+
+Use a modular monolith as the default unless real operational requirements justify service separation.
+
+Do not create unnecessary microservices.
+
+---
+
+# 17. DATABASE AND STORAGE PORTABILITY
+
+The intended platform must support different data backends.
+
+Targets include:
+
+- PostgreSQL.
+- MongoDB.
+- JSON import/export.
+- Local development storage where appropriate.
+
+The existing PostgreSQL implementation is an important baseline. Inspect it and preserve its proven integrity mechanisms.
+
+Do not force every database into an artificial common abstraction that removes important guarantees.
+
+Define adapter capabilities explicitly:
+
+- Transactions.
+- Unique constraints.
+- Referential integrity.
+- Atomic operations.
+- Concurrency control.
+- Indexing.
+- Query support.
+- Pagination.
+- Migrations.
+- Backup and recovery.
+
+Allocation and other critical workflows must refuse to operate when the selected backend cannot provide required guarantees.
+
+JSON is a portability format, not a substitute for a transactional production database.
+
+Support:
+
+- Versioned exports.
+- Validated imports.
+- Dry runs.
+- Conflict detection.
+- Referential integrity.
+- Import reports.
+- Recovery procedures.
+
+Never silently overwrite production records.
+
+---
+
+# 18. HOSTING PORTABILITY
+
+Avoid permanent coupling to one provider.
+
+Support appropriate deployment profiles for:
+
+- Vercel.
+- Render.
+- Compatible Node.js hosts.
+- Container-based environments.
+- Neon PostgreSQL.
+- Other PostgreSQL providers.
+- MongoDB Atlas.
+- Compatible object storage.
+
+Separate:
+
+- Development.
+- Testing.
+- Staging.
+- Production.
+
+Use validated environment configuration.
+
+Do not expose server secrets in frontend variables.
+
+Implement:
+
+- Health checks.
+- Readiness checks.
+- Database checks.
+- Graceful shutdown.
+- Migration validation.
+- Deployment version identification.
+- Rollback readiness.
+
+Do not claim provider compatibility without testing the relevant deployment path.
+
+---
+
+# 19. DEVELOPER CONTROL PLANE
+
+The Developer Control Plane is a separate technical workspace.
+
+It must not be another institutional administrator dashboard.
+
+Its primary purpose is inspection, auditing, diagnosis, monitoring and controlled technical operations.
+
+## Developer capabilities
+
+### Platform overview
+
+- Institutions.
+- Modules.
+- Module versions.
+- Application versions.
+- Deployment environments.
+- Storage providers.
+- Database providers.
+- Integration status.
+- System health.
+
+### Configuration inspection
+
+- Institutional hierarchy.
+- Roles.
+- Permissions.
+- Workflow definitions.
+- Authentication configuration.
+- Branding.
+- Module configuration.
+- Provider configuration.
+
+### Auditing
+
+- Administrative actions.
+- Role assignments.
+- Permission changes.
+- Authentication events.
+- Security events.
+- Tenant-isolation failures.
+- Configuration changes.
+- Data import/export.
+- Deployment activity.
+- Module changes.
+
+### Diagnostics
+
+- API errors.
+- Request correlation IDs.
+- Database health.
+- Background jobs.
+- WebSocket health.
+- Integration failures.
+- Deployment information.
+- Migration status.
+- Structured logs.
+- Relevant traces.
+
+### Controlled technical actions
+
+- Validate configuration.
+- Run diagnostics.
+- Inspect module health.
+- Review migrations.
+- Prepare configuration changes.
+- Inspect repository state.
+- Review CI results.
+- Initiate authorized maintenance tasks.
+
+## Developer authority boundaries
+
+Developer access must not automatically grant access to:
+
+- Student documents.
+- Private student information.
+- Accommodation decisions.
+- Financial records.
+- Institutional approval authority.
+- Every tenant's business data.
+
+Provide privacy-preserving diagnostics.
+
+Use explicit technical permissions.
+
+Sensitive operations require authorization, impact previews and audit records.
+
+The Developer Control Plane must be primarily observational and must not require editing application source files for ordinary audits.
+
+---
+
+# 20. GITHUB APP AND ENGINEERING INTEGRATION
+
+Support controlled GitHub operations through a GitHub App where appropriate.
+
+Potential capabilities:
+
+- Repository inspection.
+- Branch inspection.
+- Commit history.
+- Pull request inspection.
+- CI status.
+- Workflow logs.
+- Deployment status.
+- Issue tracking.
+- Controlled branch commits.
+- Pull request preparation.
+
+Use minimum permissions.
+
+A development workflow should follow:
+
+1. Identify repository.
+2. Identify branch.
+3. Inspect instructions.
+4. Inspect current changes.
+5. Identify affected modules.
+6. Prepare scoped changes.
+7. Run relevant checks.
+8. Review the diff.
+9. Review security implications.
+10. Create a commit on an authorized branch.
+11. Run CI.
+12. Prepare a pull request.
+13. Review results.
+14. Merge only through authorized policy.
+15. Deploy only through approved release procedures.
+
+Never blindly stage all files.
+
+Never commit secrets, environment files, student data or local databases.
+
+Do not bypass branch protections.
+
+Do not automatically deploy production changes without authorization.
+
+---
+
+# 21. SECURITY: PLATFORM-WIDE NON-NEGOTIABLES
+
+Security must be designed into every module.
+
+Do not promise that vulnerabilities are impossible.
+
+Instead implement defense-in-depth and continuously test against realistic threats.
+
+## Input and injection security
+
+Defend against:
+
+- SQL injection.
+- NoSQL injection.
+- Command injection.
+- XSS.
+- CSRF.
+- SSRF.
+- Path traversal.
+- Unsafe deserialization.
+- Header injection.
+- Open redirects.
+- Unsafe dynamic query construction.
+- Malicious uploaded files.
+
+Use:
+
+- Strict schemas.
+- Parameterized queries.
+- Safe query builders.
+- Allowlisted operators.
+- Context-aware output encoding.
+- Secure file handling.
+- Explicit command boundaries.
+- Validated URLs.
+- Appropriate security headers.
+
+Never execute arbitrary user-supplied code or configuration.
+
+## Authorization
+
+Prevent:
+
+- IDOR.
+- BOLA.
+- BFLA.
+- Privilege escalation.
+- Cross-tenant access.
+- Unauthorized delegation.
+- Stale session authority.
+- Workflow bypass.
+
+Every protected operation must enforce authorization on the server.
+
+## Tenant isolation
+
+Validate tenant membership and resource scope on every relevant access path.
+
+Include:
+
+- APIs.
+- WebSockets.
+- Background jobs.
+- Files.
+- Exports.
+- Reports.
+- Caches.
+- Notifications.
+- Integrations.
+
+## Secrets
+
+Never commit credentials.
+
+Use secure environment variables or managed secret storage.
+
+Mask sensitive diagnostics.
+
+Support rotation and access reviews.
+
+## Audit integrity
+
+Audit records must be append-only for ordinary application operations.
+
+Protect them against tampering.
+
+Preserve original actions and subsequent overrides separately.
+
+Never let normal administrators rewrite historical records.
+
+---
+
+# 22. USABILITY AND PRODUCT QUALITY
+
+The application must be genuinely easy to use.
+
+Do not expose internal architecture to ordinary users.
+
+Do not create generic dashboards filled with cards simply to make the product appear complete.
+
+For each workspace:
+
+- Identify the user's most important tasks.
+- Make the next action obvious.
+- Keep navigation predictable.
+- Use understandable language.
+- Avoid unnecessary steps.
+- Provide useful feedback.
+- Handle empty states.
+- Handle loading.
+- Handle errors.
+- Support mobile layouts.
+- Maintain accessibility.
+- Avoid unnecessary visual clutter.
+
+Use progressive disclosure for advanced functionality.
+
+Institution-specific customization must not make the interface inconsistent or confusing.
+
+The Developer Portal may expose advanced technical information, but it should remain organized and understandable.
+
+---
+
+# 23. CI/CD, TESTING AND QUALITY ASSURANCE
+
+Establish a systematic development pipeline.
+
+Recommended stages:
+
+1. Formatting and linting.
+2. Type checking.
+3. Unit tests.
+4. Integration tests.
+5. API contract tests.
+6. Authorization tests.
+7. Tenant-isolation tests.
+8. Database tests.
+9. Concurrency tests.
+10. Security scanning.
+11. Secret scanning.
+12. Production builds.
+13. Staging deployment.
+14. Smoke tests.
+15. Release approval.
+16. Production deployment.
+17. Post-deployment verification.
+
+Clearly distinguish:
+
+- Passed.
+- Failed.
+- Skipped.
+- Not run.
+- Not configured.
+- Blocked.
+- Inconclusive.
+
+Do not report skipped tests as passing.
+
+Do not treat mock tests as proof of real database behavior.
+
+Do not treat a successful build as proof that a user workflow works.
+
+---
+
+# 24. THE REBUILD STRATEGY
+
+Do not start by rewriting everything.
+
+Do not start by adding more features.
+
+Start by discovering the real condition of the application.
+
+Then rebuild systematically.
+
+## Phase 0 — Forensic reconstruction
+
+Deliver:
+
+- Complete requirement register.
+- Project history summary.
+- Actual architecture map.
+- User journey map.
+- API map.
+- Database map.
+- Security boundary map.
+- Deployment map.
+- Existing feature verification matrix.
+- Missing functionality list.
+- Broken workflow list.
+- Contradiction list.
+- Technical debt list.
+
+Identify all claims that are not supported by evidence.
+
+## Phase 1 — Product foundation
+
+Establish:
+
+- Multi-tenant model.
+- Identity model.
+- Membership model.
+- Authorization architecture.
+- Organizational structure.
+- Configuration architecture.
+- Audit architecture.
+- Module boundaries.
+
+Do not weaken existing PostgreSQL integrity mechanisms.
+
+## Phase 2 — Core institutional workflows
+
+Prioritize complete working journeys:
+
+1. Institutional setup.
+2. Building setup.
+3. Staff appointment.
+4. Student onboarding.
+5. Document verification.
+6. Allocation.
+7. Room and seat management.
+8. Student operations.
+9. Warden operations.
+10. Executive oversight.
+
+## Phase 3 — Configuration and extensibility
+
+Implement:
+
+- Platform identity.
+- Tenant branding.
+- Custom terminology.
+- Configurable hierarchies.
+- Custom roles.
+- Permission configuration.
+- Login configuration.
+- Workflow configuration.
+- Attachment configuration.
+- Module interfaces.
+
+## Phase 4 — Complete user experience
+
+Implement and verify:
+
+- Public home page.
+- All role workspaces.
+- Responsive application shell.
+- Customizable dashboards.
+- Interactive floor plans.
+- Real-time synchronization.
+- PWA installation and update handling.
+- Useful notifications.
+- Proper empty and error states.
+
+## Phase 5 — Developer Control Plane
+
+Implement:
+
+- Platform overview.
+- Configuration inspection.
+- Audit explorer.
+- Security diagnostics.
+- Logs.
+- Monitoring.
+- Module health.
+- Integration status.
+- Repository and CI inspection.
+
+## Phase 6 — Portability and integration
+
+Implement progressively:
+
+- Database adapters.
+- JSON import/export.
+- MongoDB support.
+- Provider-neutral hosting.
+- Object storage adapters.
+- GitHub App.
+- Deployment integration.
+
+Do not prioritize superficial provider compatibility over working core product behavior.
+
+## Phase 7 — Final quality and release
+
+Perform:
+
+- Full end-to-end tests.
+- Security verification.
+- Tenant-isolation verification.
+- Concurrency testing.
+- Real database verification.
+- PWA verification.
+- WebSocket verification.
+- Mobile and desktop QA.
+- Backup and recovery checks.
+- Deployment validation.
+
+---
+
+# 25. WORK INCREMENTALLY, BUT DO NOT STOP AT THE AUDIT
+
+The first deliverable must be a proper forensic report and implementation roadmap.
+
+However, this is not a request to produce only a report and stop.
+
+After creating the roadmap:
+
+- Begin implementation.
+- Work through the highest-priority dependencies.
+- Build complete user-facing workflows.
+- Fix broken functionality.
+- Remove misleading or nonfunctional UI.
+- Replace placeholder data with real data.
+- Update documentation.
+- Verify actual behavior.
+- Continue until the agreed product scope is delivered.
+
+Do not ask for approval for every normal, reversible engineering improvement.
+
+Use sound judgment and proceed autonomously.
+
+Ask only when a consequential product decision cannot be determined from the available requirements or when an action could cause destructive or externally consequential effects.
+
+Do not delete production data.
+
+Do not replace production infrastructure.
+
+Do not perform irreversible migrations.
+
+Do not merge protected branches or deploy major production changes without the required authorization.
+
+---
+
+# 26. DOCUMENTATION AND AI CONTINUITY
+
+The project must remain understandable across different AI tools and human developers.
+
+Do not rely on chat history.
+
+Create and maintain canonical repository documentation.
+
+Recommended structure:
+
+docs/
+- PRODUCT_OVERVIEW.md
+- REQUIREMENTS_REGISTER.md
+- PRODUCT_ROADMAP.md
+- USER_WORKFLOWS.md
+- ARCHITECTURE.md
+- DOMAIN_MODEL.md
+- TENANCY.md
+- IDENTITY_AND_AUTHENTICATION.md
+- AUTHORIZATION.md
+- SECURITY_MODEL.md
+- THREAT_MODEL.md
+- DATABASE.md
+- API_CONTRACTS.md
+- WORKFLOW_ENGINE.md
+- MODULE_SYSTEM.md
+- PLATFORM_IDENTITY.md
+- DEVELOPER_CONTROL_PLANE.md
+- AUDIT_AND_LOGGING.md
+- DEPLOYMENT.md
+- CI_CD.md
+- TESTING.md
+- OPERATIONS.md
+- BACKUP_AND_RECOVERY.md
+- DECISIONS/
+- reports/
+- ai-logs/
+
+Also maintain appropriate AI instruction files.
+
+Use one canonical source of truth.
+
+Do not create multiple conflicting versions of the same architecture document.
+
+After meaningful changes, update the relevant documentation.
+
+Record:
+
+- What changed.
+- Why it changed.
+- Which requirements it addresses.
+- Files affected.
+- Security implications.
+- Tests performed.
+- Actual results.
+- Remaining limitations.
+
+Never claim documentation was updated unless it was actually changed and checked.
+
+---
+
+# 27. FINAL ACCEPTANCE CRITERIA
+
+DORMEX is not complete because the home page looks finished or the dashboard contains all five role names.
+
+The product must demonstrate complete, working workflows.
+
+At minimum, verify:
+
+### Platform
+- Multiple institutions can exist independently.
+- Each institution can have its own organizational structure.
+- Branding and terminology can be changed without corrupting internal references.
+- Tenant isolation is enforced.
+
+### Identity and authority
+- Custom roles can be defined through authorized configuration.
+- Permissions are enforced server-side.
+- Reporting and delegation relationships work.
+- Revoked authority stops working.
+- Custom login experiences cannot bypass authentication.
+
+### Institutional operations
+- Students can complete actual workflows.
+- Hostel Office can complete operational tasks.
+- Deputies are restricted to delegated authority.
+- Wardens are restricted to assigned buildings.
+- Chief Warden can perform institution-wide operations.
+
+### Allocation
+- The 20/15/5 policy is enforced.
+- Queue behavior is server-authoritative.
+- Concurrent bookings cannot claim the same seat.
+- Expiration and rolling refill work.
+- Real database integrity is preserved.
+
+### User experience
+- Public home page works.
+- PWA installation is verified.
+- Dashboard widgets use real authorized data.
+- Floor plans work.
+- Real-time updates work.
+- Mobile and desktop experiences work.
+
+### Developer Control Plane
+- Developers can inspect platform health.
+- Developers can audit activity.
+- Developers can diagnose failures.
+- Technical access does not automatically grant institutional authority.
+- Sensitive student data is protected.
+
+### Engineering
+- Modules have defined boundaries.
+- Configuration is validated.
+- CI/CD reports actual results.
+- Security checks are meaningful.
+- Documentation remains current.
+- Backups and recovery are verifiable.
+
+For every criterion, provide evidence.
+
+---
+
+# 28. REQUIRED DELIVERABLES
+
+Produce the following in the repository:
+
+1. `docs/reports/FORENSIC_PRODUCT_AUDIT.md`
+2. `docs/REQUIREMENTS_REGISTER.md`
+3. `docs/PRODUCT_ROADMAP.md`
+4. `docs/USER_WORKFLOWS.md`
+5. `docs/ARCHITECTURE.md`
+6. `docs/SECURITY_MODEL.md`
+7. `docs/DEVELOPER_CONTROL_PLANE.md`
+8. `docs/IMPLEMENTATION_STATUS.md`
+9. Updated AI project instructions.
+10. A modular implementation plan with dependencies and acceptance criteria.
+
+The forensic report must include:
+
+- What the previous implementation actually achieved.
+- What it only claimed to achieve.
+- What is missing.
+- What is broken.
+- What should be preserved.
+- What should be redesigned.
+- What should be removed.
+- What is unsafe.
+- What is the highest-priority work.
+
+Do not inflate the completion percentage.
+
+If the application is only 20% complete against the reconstructed requirements, report 20%.
+
+If you cannot establish a percentage reliably, report the requirement-by-requirement statuses instead.
+
+---
+
+# 29. FINAL WORKING PRINCIPLES
+
+You have freedom to make sound technical decisions.
+
+Do not blindly follow outdated implementation choices.
+
+Do not blindly follow your own preferred architecture either.
+
+Use evidence, requirements and actual behavior.
+
+Do not:
+
+- Invent functionality.
+- Invent API routes.
+- Invent database capabilities.
+- Invent test results.
+- Invent successful deployments.
+- Hide incomplete workflows.
+- Replace real functionality with mock data.
+- Introduce demo accounts.
+- Reintroduce previously rejected demo-specific runtime behavior.
+- Reintroduce passkeys/WebAuthn without explicit owner approval.
+- Hardcode one institution's identity into the platform.
+- Hardcode one hierarchy into the authorization system.
+- Let customization bypass security.
+- Rewrite working code without justification.
+- Produce superficial screens instead of complete workflows.
+
+You may:
+
+- Refactor.
+- Redesign.
+- Replace broken components.
+- Improve architecture.
+- Introduce appropriate abstractions.
+- Add new modules.
+- Improve database design.
+- Improve UI/UX.
+- Improve testing.
+- Improve security.
+- Improve deployment.
+- Improve documentation.
+- Propose superior alternatives.
+
+The goal is a working product, not a convincing report.
+
+---
+
+# THE FINAL VISION
+
+Build DORMEX as a genuinely flexible, multi-institution platform.
+
+It should be possible for different institutions to configure:
+
+- Their identity.
+- Their hierarchy.
+- Their roles.
+- Their permissions.
+- Their login experience.
+- Their terminology.
+- Their buildings.
+- Their workflows.
+- Their attachments.
+- Their modules.
+- Their integrations.
+- Their dashboards.
+
+Yet the platform must remain secure, consistent, auditable and maintainable.
+
+Ordinary users should find it extremely easy to use.
+
+Developers should find it easy to extend, inspect, audit, monitor and maintain.
+
+AI agents should be able to enter the repository and understand the project without relying on previous conversations.
+
+The application should work with real institutional data and real backend operations, not fabricated demonstrations.
+
+**Your priority is to turn the actual existing codebase into the product that was requested, not to make the existing implementation sound more complete than it is.**
+
+Start with the forensic audit, establish the real state, create the dependency-aware roadmap, and then execute it systematically.

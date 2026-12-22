@@ -1,0 +1,94 @@
+name: Preview Verification
+
+on:
+  pull_request:
+    branches: [main, staging]
+
+permissions: {}
+
+concurrency:
+  group: preview-${{ github.workflow }}-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  preview-container-smoke:
+    name: Container Build & Ephemeral Preview Smoke Verification
+    # Strictly skip for forked PRs so untrusted code never gains preview deploy environment access
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout PR ref
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: Setup Docker Buildx
+        uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+
+      - name: Build production Docker image for PR validation
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+        with:
+          context: .
+          push: false
+          load: true
+          tags: dormex-preview:${{ github.sha }}
+
+      - name: Boot isolated preview stack (MongoDB 8 rs0 + DORMEX container) and run smoke tests
+        run: |
+          docker network create dormex-preview-net
+          docker run -d --name dormex-preview-mongo --network dormex-preview-net mongo:8 --replSet rs0 --bind_ip_all
+          for i in $(seq 1 30); do
+            if docker exec dormex-preview-mongo mongosh --quiet --eval 'db.adminCommand({ ping: 1 }).ok' | grep -q '^1$'; then
+              break
+            fi
+            sleep 1
+          done
+          docker exec dormex-preview-mongo mongosh --quiet --eval 'rs.initiate({_id:"rs0", members:[{_id:0, host:"dormex-preview-mongo:27017"}]})'
+          for i in $(seq 1 30); do
+            if docker exec dormex-preview-mongo mongosh --quiet --eval 'rs.isMaster().ismaster' | grep -q '^true$'; then
+              break
+            fi
+            sleep 1
+          done
+
+          PREVIEW_URI="mongodb://dormex-preview-mongo:27017/dormex_preview?replicaSet=rs0"
+          docker run --rm --network dormex-preview-net \
+            -e NODE_ENV=production \
+            -e MONGODB_URI="$PREVIEW_URI" \
+            dormex-preview:${{ github.sha }} node dist-server/migrate.mjs up
+
+          docker run -d --name dormex-preview-app --network dormex-preview-net -p 3199:3000 \
+            -e NODE_ENV=production \
+            -e PORT=3000 \
+            -e APP_URL="http://127.0.0.1:3199" \
+            -e FRONTEND_URL="http://127.0.0.1:3199" \
+            -e MONGODB_URI="$PREVIEW_URI" \
+            -e SESSION_SECRET="preview_container_verified_session_secret_minimum_64_chars_0001" \
+            dormex-preview:${{ github.sha }}
+
+          for i in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:3199/readyz >/dev/null 2>&1; then
+              break
+            fi
+            sleep 1
+          done
+
+          curl -fsS http://127.0.0.1:3199/healthz
+          curl -fsS http://127.0.0.1:3199/readyz
+          curl -fsS http://127.0.0.1:3199/api/health
+          curl -fsS http://127.0.0.1:3199/ >/dev/null
+          curl -fsS http://127.0.0.1:3199/manifest.webmanifest | node -e "JSON.parse(require('fs').readFileSync(0,'utf8'))"
+
+          STATUS=$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:3199/api/v1/developer/control-plane/operations)
+          if [ "$STATUS" != "401" ]; then
+            echo "Expected 401 on unauthenticated preview control-plane probe, got $STATUS" >&2
+            exit 1
+          fi
+          echo "Preview container smoke verification succeeded."
+
+      - name: Cleanup preview network & containers
+        if: always()
+        run: |
+          docker rm -f dormex-preview-app dormex-preview-mongo || true
+          docker network rm dormex-preview-net || true

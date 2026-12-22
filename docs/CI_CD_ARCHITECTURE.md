@@ -1,0 +1,88 @@
+# DORMEX — CI/CD Engineering Architecture
+
+## 1. Design Principles & Priority Hierarchy
+
+1. **Zero Bypass Enforcement**: Protected branches (`main`, `staging`) require a single aggregate **`CI Gate`** status check covering all mandatory build, static, test, security, database compatibility, and Playwright E2E jobs. Any failure or unexpected cancellation blocks merge.
+2. **Test Isolation Guarantees**: Automated tests, CI static checks, and PR previews **never** connect to the live production MongoDB Atlas cluster. Integration tests run either against an ephemeral single-node MongoDB 8 replica set (`rs0`) provisioned inside CI or strict ephemeral test files (`os.tmpdir()`).
+3. **Immutable Build Promotion**: Frontend (`dist/`) and backend bundles (`dist-server/{server,worker,cron,migrate}.mjs`) are compiled once during CI, tagged with exact Git commit SHA metadata, uploaded as verified release artifacts, and reused in deployment rather than rebuilt downstream.
+4. **Least-Privilege Supply Chain Security**: Every GitHub Actions workflow pins third-party Actions to full 40-character commit SHAs, restricts default `GITHUB_TOKEN` permissions to minimal per-job scopes, bans `pull_request_target` on untrusted PR code, and enforces dependency & secret hygiene.
+5. **Expanded Production Verification**: Production readiness checks test compiled `dist-server/*.mjs` bundles strictly under `NODE_ENV=production` fail-fast contracts (`APP_URL`, `MONGODB_URI`, `SESSION_SECRET`) plus live HTTP probes (`/healthz`, `/readyz`), worker startup, and Playwright UI verification.
+
+---
+
+## 2. Pipeline Topology & Workflow Matrix
+
+| Workflow File | Trigger Events | Jobs & Responsibilities | Target Guard |
+|---|---|---|---|
+| **`.github/workflows/ci.yml`** | `pull_request` (`main`, `staging`), `push` (`main`, `staging`), `workflow_dispatch` | `repo-validation` -> parallel [`static-quality`, `unit-and-security-tests`, `mongo-integration` (`mongo:8` `rs0`), `playwright-e2e`, `security-audit`, `db-compatibility`, `production-build`] -> mandatory aggregate `ci-gate` | Pull requests & branch pushes (cancels superseded runs per ref) |
+| **`.github/workflows/security.yml`** | `push` (`main`, `staging`), `pull_request` (`main`, `staging`), weekly `schedule` | GitHub CodeQL (`javascript-typescript` `security-extended`), static secret/credential scanning, `npm audit --audit-level=high` policy enforcement | Security & supply-chain analysis |
+| **`.github/workflows/deploy-preview.yml`** | `pull_request` (`main`, `staging` — **same-repo PRs only**, no fork secret access) | Reuses or builds PR artifact, verifies Docker image build & ephemeral preview container health (`/healthz`, `/readyz`, `/api/health`, SPA `/`, `/institutions`) + preview smoke suite | Safe isolated preview smoke verification |
+| **`.github/workflows/deploy-production.yml`** | `workflow_run` (`CI` completed cleanly on `main`) or guarded `workflow_dispatch` (staging/production with verified CI SHA) | Verifies CI status for target SHA -> Stage 1 Pre-deploy Migration (`migrate:prod` with isolated rollback rules) -> Deploy to `staging` or `production` GitHub Environment (protected manual approvers) -> Retry-bounded `/healthz` + `/readyz` checks + automatic failure summary | Protected `staging` & `production` environments |
+| **`.github/workflows/scheduled-maintenance.yml`** | `schedule` (weekly UTC), `workflow_dispatch` | Re-runs lockfile sync, security audit drift, migration integrity verification, and optional staging/production `/readyz` health verification | Drift & advisory detection |
+
+---
+
+## 3. Mandatory CI Stage Architecture (`.github/workflows/ci.yml`)
+
+```
+                    +-----------------------+
+                    |   1. Repo Validation  |
+                    | Lockfile, Env, Docs,  |
+                    | Workflow YAML & SHAs  |
+                    +-----------+-----------+
+                                |
+       +------------+-----------+-----------+-------------+------------+
+       |            |                       |             |            |
+       v            v                       v             v            v
++-------------+ +-------------+     +--------------+ +----------+ +------------+
+| 2. Static   | | 3. Domain,  |     | 4. Isolated  | | 5. DB    | | 6. Sec     |
+| Quality     | | Auth, Nav,  |     | Mongo 8 rs0  | | Migratn  | | Audit &    |
+| tsc + oxlint| | Sec & DB    |     | Integration  | | Compat & | | Secret     |
+| + Prettier  | | Admin Tests |     | + GridFS     | | Up/Down  | | Scan       |
++------+------+ +------+------+     +------+-------+ +----+-----+ +-----+------+
+       |               |                   |              |             |
+       +---------------+-------------------+--------------+-------------+
+                                           |
+                                           v
+                    +---------------------------------------------+
+                    |         7. Production Build & Verify        |
+                    | dist/ + dist-server/*.mjs + Fail-Fast Boot  |
+                    +----------------------+----------------------+
+                                           |
+                                           v
+                    +---------------------------------------------+
+                    |         8. Playwright Browser E2E           |
+                    | Chromium Real UI, Console/5xx & Role Checks |
+                    +----------------------+----------------------+
+                                           |
+                                           v
+                    +---------------------------------------------+
+                    |          9. Mandatory CI Gate               |
+                    | Single Branch-Protection Required Check     |
+                    +---------------------------------------------+
+```
+
+### Why This DAG Works
+- **`Repo Validation` fails fast** (in ~15 seconds) if `package-lock.json` is out of sync with `package.json`, `.env.example` drifts from `AUTHORITATIVE_ENV_REGISTRY`, retired `DATABASE_URL` sneaks back into workflows/hosting manifests, or workflow YAML has unpinned actions.
+- **Parallel Verification**: Static analysis, unit/auth/control-plane/database-admin/SIT tests, isolated MongoDB 8 replica-set integration tests, migration validation, security audit, and production build run concurrently cleanly once validation passes.
+- **Compiled E2E Verification**: Playwright E2E boots against compiled/server runtime in complete isolation (`--test` / `os.tmpdir()`) and asserts UI flows, HTTP codes, role boundaries, zero React runtime exceptions, zero 5xx network errors, and uploads screenshots/traces on failure.
+- **Single Branch Protection Target (`CI Gate`)**: GitHub branch protection checks **only** require `CI Gate` + `CodeQL / Analyze (javascript-typescript)` so matrix or job refactors never silently orphan branch protection rules while strictly enforcing all upstream `needs:` jobs (`if: always()` checking every job result == `'success'`).
+
+---
+
+## 4. Artifact & Release Traceability
+
+- Every CI build emits an `app-bundle-<github.sha>` artifact containing:
+  - `dist/` (static Vite SPA + PWA manifest + service worker)
+  - `dist-server/{server,worker,cron,migrate}.mjs`
+  - `build-manifest.json` (`commitSha`, `ref`, `nodeVersion`, `builtAt`, `migrationHead: "20261207_008_three_tier_identity_and_db_admin"`)
+- Retention policy:
+  - Build release artifacts: **14 days**
+  - JUnit/test logs & audit reports: **14 days**
+  - Playwright failure traces & screenshots: **7 days** (uploaded with `if: failure()` or always summary)
+
+---
+
+## 5. Observability & Diagnostics
+
+Each job writes structured Markdown diagnostics to `$GITHUB_STEP_SUMMARY` showing exact counts (TypeScript errors, linter findings, passed/failed tests across all 7 suites, migration heads validated, vulnerability counts by severity, bundle sizes, Playwright checks). Failure outputs remain unobstructed (`continue-on-error` is never used to hide broken checks).

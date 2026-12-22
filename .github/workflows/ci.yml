@@ -1,0 +1,399 @@
+name: CI
+
+on:
+  pull_request:
+    branches: [main, staging]
+  push:
+    branches: [main, staging]
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  repo-validation:
+    name: Repository Validation
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '22'
+          cache: npm
+
+      - name: Deterministic dependency install
+        run: npm ci --no-audit --no-fund
+
+      - name: Validate lockfile, env registry, metadata, and workflow config
+        run: |
+          npm run check:ci-config | tee ci-repo-validation.json
+          {
+            echo "### Repository Validation"
+            echo '```json'
+            cat ci-repo-validation.json
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  static-quality:
+    name: Static Quality (TypeScript, Oxlint & Prettier)
+    needs: repo-validation
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '22'
+          cache: npm
+
+      - name: Deterministic dependency install
+        run: npm ci --no-audit --no-fund
+
+      - name: Strict TypeScript check
+        run: npm run lint
+
+      - name: Static correctness & security lint
+        run: npm run lint:static
+
+      - name: Formatting verification
+        run: npm run format:check
+
+      - name: Publish static summary
+        if: always()
+        run: |
+          echo "### Static Quality Checks" >> "$GITHUB_STEP_SUMMARY"
+          echo "- TypeScript (\`tsc --noEmit\`), Oxlint, and Prettier checks evaluated." >> "$GITHUB_STEP_SUMMARY"
+
+  unit-and-security-tests:
+    name: Core Domain, Auth, RBAC & Security Tests
+    needs: repo-validation
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '22'
+          cache: npm
+
+      - name: Deterministic dependency install
+        run: npm ci --no-audit --no-fund
+
+      - name: Run all 6 non-external test suites with JUnit output
+        env:
+          NODE_ENV: test
+        run: |
+          mkdir -p test-results
+          npx tsx --test \
+            --test-reporter=spec --test-reporter-destination=stdout \
+            --test-reporter=junit --test-reporter-destination=test-results/core-junit.xml \
+            src/domain/engine.test.ts \
+            src/domain/platformControlPlane.test.ts \
+            src/domain/databaseAdminAndAuthority.test.ts \
+            src/domain/sitTumkurFoundation.test.ts \
+            src/domain/navigationConsistency.test.ts \
+            src/domain/adversarialSecurity.test.ts
+
+      - name: Upload JUnit test report
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: core-test-reports-${{ github.run_id }}
+          path: test-results/core-junit.xml
+          retention-days: 14
+
+  mongo-integration:
+    name: Isolated MongoDB 8 Replica Set Integration & Migration Tests
+    needs: repo-validation
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '22'
+          cache: npm
+
+      - name: Deterministic dependency install
+        run: npm ci --no-audit --no-fund
+
+      - name: Start ephemeral isolated MongoDB 8 single-node replica set (rs0)
+        run: |
+          docker run -d --name dormex-ci-mongo -p 27017:27017 mongo:8 --replSet rs0 --bind_ip_all
+          for i in $(seq 1 30); do
+            if docker exec dormex-ci-mongo mongosh --quiet --eval 'db.adminCommand({ ping: 1 }).ok' | grep -q '^1$'; then
+              break
+            fi
+            sleep 1
+          done
+          docker exec dormex-ci-mongo mongosh --quiet --eval 'rs.initiate({_id:"rs0", members:[{_id:0, host:"127.0.0.1:27017"}]})'
+          for i in $(seq 1 30); do
+            if docker exec dormex-ci-mongo mongosh --quiet --eval 'rs.isMaster().ismaster' | grep -q '^true$'; then
+              echo "MongoDB CI replica set primary ready."
+              exit 0
+            fi
+            sleep 1
+          done
+          echo "MongoDB CI replica set failed to become primary" >&2
+          exit 1
+
+      - name: Verify idempotent MongoDB migrations on isolated container
+        env:
+          NODE_ENV: test
+          MONGODB_URI: mongodb://127.0.0.1:27017/dormex_ci_migrations?replicaSet=rs0
+        run: |
+          npm run migrate
+          npm run migrate
+          npm run migrate:status
+
+      - name: Run isolated MongoDB integration & ACID test suite
+        env:
+          NODE_ENV: test
+          MONGODB_TEST_URI: mongodb://127.0.0.1:27017/dormex_ci_test?replicaSet=rs0
+        run: |
+          mkdir -p test-results
+          npx tsx --test \
+            --test-reporter=spec --test-reporter-destination=stdout \
+            --test-reporter=junit --test-reporter-destination=test-results/mongo-junit.xml \
+            src/domain/mongoIntegration.test.ts
+
+      - name: Upload MongoDB integration test report
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: mongo-test-reports-${{ github.run_id }}
+          path: test-results/mongo-junit.xml
+          retention-days: 14
+
+      - name: Tear down ephemeral CI MongoDB container
+        if: always()
+        run: docker rm -f dormex-ci-mongo || true
+
+  db-compatibility:
+    name: Database Schema & Migration Compatibility
+    needs: repo-validation
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '22'
+          cache: npm
+
+      - name: Deterministic dependency install
+        run: npm ci --no-audit --no-fund
+
+      - name: Validate migration order, uniqueness, rollback safeguards & startup rules
+        run: |
+          npm run check:migrations | tee ci-migration-validation.json
+          {
+            echo "### Database Migration Compatibility"
+            echo '```json'
+            cat ci-migration-validation.json
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  security-audit:
+    name: Secret Scan & Dependency Vulnerability Gate
+    needs: repo-validation
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '22'
+          cache: npm
+
+      - name: Deterministic dependency install
+        run: npm ci --no-audit --no-fund
+
+      - name: Run static secret scan and npm audit vulnerability policy
+        run: |
+          npm run check:security | tee ci-security-report.json
+          {
+            echo "### Security & Dependency Audit"
+            echo '```json'
+            cat ci-security-report.json
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload security audit report
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: security-audit-report-${{ github.run_id }}
+          path: ci-security-report.json
+          retention-days: 14
+
+  production-build:
+    name: Production Build & Compiled Bundle Smoke Verification
+    needs: [repo-validation, static-quality]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '22'
+          cache: npm
+
+      - name: Deterministic dependency install
+        run: npm ci --no-audit --no-fund
+
+      - name: Compile frontend (dist/) and backend (dist-server/*.mjs)
+        run: npm run build
+
+      - name: Record immutable build traceability manifest
+        run: |
+          node -e '
+            const fs = require("fs");
+            const manifest = {
+              commitSha: process.env.GITHUB_SHA,
+              ref: process.env.GITHUB_REF,
+              runId: process.env.GITHUB_RUN_ID,
+              nodeVersion: process.version,
+              builtAt: new Date().toISOString(),
+            };
+            fs.writeFileSync("dist-server/build-manifest.json", JSON.stringify(manifest, null, 2));
+          '
+
+      - name: Start ephemeral isolated MongoDB 8 container for production-mode smoke test
+        run: |
+          docker run -d --name dormex-smoke-mongo -p 27018:27017 mongo:8 --replSet rs0 --bind_ip_all
+          for i in $(seq 1 30); do
+            if docker exec dormex-smoke-mongo mongosh --quiet --eval 'db.adminCommand({ ping: 1 }).ok' | grep -q '^1$'; then
+              break
+            fi
+            sleep 1
+          done
+          docker exec dormex-smoke-mongo mongosh --quiet --eval 'rs.initiate({_id:"rs0", members:[{_id:0, host:"127.0.0.1:27018"}]})'
+          for i in $(seq 1 30); do
+            if docker exec dormex-smoke-mongo mongosh --quiet --eval 'rs.isMaster().ismaster' | grep -q '^true$'; then
+              exit 0
+            fi
+            sleep 1
+          done
+          exit 1
+
+      - name: Run compiled bundle production fail-fast & HTTP/cron/migration smoke test
+        env:
+          MONGODB_TEST_URI: mongodb://127.0.0.1:27018/dormex_ci_smoke?replicaSet=rs0
+        run: npm run smoke:prod
+
+      - name: Tear down smoke MongoDB container
+        if: always()
+        run: docker rm -f dormex-smoke-mongo || true
+
+      - name: Upload verified build release artifacts
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: app-bundle-${{ github.sha }}
+          path: |
+            dist/
+            dist-server/
+          retention-days: 14
+
+  playwright-e2e:
+    name: Browser E2E Verification (Playwright Chromium)
+    needs: [repo-validation, production-build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '22'
+          cache: npm
+
+      - name: Deterministic dependency install
+        run: npm ci --no-audit --no-fund
+
+      - name: Install Playwright Chromium browser
+        run: npx playwright-core install --with-deps chromium
+
+      - name: Execute isolated Playwright E2E test suite
+        env:
+          NODE_ENV: test
+        run: npm run test:e2e
+
+      - name: Upload Playwright failure traces & screenshots
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: playwright-failure-artifacts-${{ github.run_id }}
+          path: test-results/playwright/
+          retention-days: 7
+
+  ci-gate:
+    name: CI Gate
+    if: always()
+    needs:
+      - repo-validation
+      - static-quality
+      - unit-and-security-tests
+      - mongo-integration
+      - db-compatibility
+      - security-audit
+      - production-build
+      - playwright-e2e
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Enforce all mandatory CI jobs passed without skip or cancellation
+        run: |
+          RESULTS='${{ toJSON(needs.*.result) }}'
+          echo "Upstream job results: $RESULTS"
+          echo "### CI Gate Enforcement Summary" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Upstream job states: \`$RESULTS\`" >> "$GITHUB_STEP_SUMMARY"
+          if echo "$RESULTS" | grep -qE '"(failure|cancelled|skipped)"'; then
+            echo "::error::One or more mandatory CI jobs failed, were cancelled, or were skipped."
+            exit 1
+          fi
+          echo "All mandatory CI jobs succeeded."

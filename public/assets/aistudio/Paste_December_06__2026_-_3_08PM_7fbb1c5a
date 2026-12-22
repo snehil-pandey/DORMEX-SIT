@@ -1,0 +1,831 @@
+# DORMEX — BACKEND ARCHITECTURE, ROUTING, MULTI-TENANT ACCESS & DEVELOPER REQUEST MANAGEMENT
+
+## 1. Core architectural principle
+
+DORMEX is a multi-tenant institutional management platform with a centrally governed developer control plane.
+
+The system must separate three concerns:
+
+1. Public platform access.
+2. Institutional operational access.
+3. Developer/platform administration.
+
+Institutions must not be able to directly create privileged platform configurations or modify the platform's underlying architecture.
+
+The public homepage is an introduction and institutional request entry point, not an unrestricted institution-registration or administration interface.
+
+The developer portal is separate from institutional workspaces.
+
+Every institution has its own isolated data, configuration, users, roles, hierarchy, buildings, workflows and operational records.
+
+The backend is the authority for authentication, authorization, tenant resolution, business rules, persistence and auditing.
+
+---
+
+# 2. Expected application URL structure
+
+Use institution-specific URL namespaces.
+
+The following is the intended user-facing route structure.
+
+## A. Public platform
+
+| Route | Purpose |
+|---|---|
+| `/` | Public DORMEX homepage |
+| `/about` | Platform information |
+| `/platform` | Verified platform capabilities |
+| `/security` | Security and governance information |
+| `/contact` | Contact information |
+| `/request-access` | Institutional access request |
+| `/institution-request` | Submit a new institutional request |
+| `/request-status` | Check an institutional request using an authorized reference |
+| `/login` | Authentication entry point |
+| `/privacy` | Privacy policy |
+| `/terms` | Terms of service |
+
+The homepage must not contain direct controls for creating institutions, adding staff, assigning roles, creating buildings or configuring institutional hierarchies.
+
+It may contain clear calls to action such as:
+
+- Request institutional access.
+- Submit an institutional request.
+- Contact the platform team.
+- Sign in to an existing institution.
+
+No fabricated institution listings, fake statistics or demo accounts.
+
+## B. Institution-specific workspaces
+
+Every institution receives a unique, stable URL slug.
+
+Examples:
+
+`/sit/`
+
+`/chinmaya-vidyalaya/`
+
+`/institution-slug/`
+
+The following are the primary workspace entry points:
+
+| Route | Intended user |
+|---|---|
+| `/<institution>/student` | Student |
+| `/<institution>/staff` | Hostel Office, Deputy Warden and Warden |
+| `/<institution>/admin` | Chief Warden / institutional SUPER_ADMIN |
+| `/<institution>/login` | Institution-specific authentication |
+| `/<institution>/profile` | Authorized user profile |
+| `/<institution>/notifications` | Authorized notifications |
+| `/<institution>/settings` | Permitted institutional settings |
+
+These routes are not permission grants.
+
+The server must determine the authenticated user's actual institution membership, assigned roles, resource scope and permissions.
+
+A user who manually enters `/<institution>/admin` must not gain administrative authority.
+
+### Student workspace
+
+`/<institution>/student`
+
+Expected capabilities:
+
+- Student profile and registration.
+- Hostel applications.
+- Document submission.
+- Application and verification status.
+- Eligibility and priority status.
+- Allocation waiting room.
+- Active turn and remaining time.
+- Seat/bed selection and confirmation.
+- Building, floor, room and accommodation information.
+- Floor-plan viewing.
+- Room-change requests.
+- Complaints and service requests.
+- Fee records.
+- Key dispatch and clearance status.
+- Notifications and allocation history.
+
+Students can access only their own private records and information explicitly made available to them.
+
+### Staff workspace
+
+`/<institution>/staff`
+
+The staff workspace serves authorized operational personnel.
+
+It must adapt its navigation and permissions according to the user's actual role.
+
+**Hostel Office**
+
+- Student document verification.
+- Building and infrastructure proposals.
+- Room and floor-plan submissions.
+- Key dispatch.
+- Fee collection records.
+- Clearance certificates.
+- Operational queues.
+- Student administrative requests.
+
+Hostel Office does not automatically receive Warden or Chief Warden authority.
+
+**Deputy Warden**
+
+- Assigned building overview.
+- Student and room operations within delegated scope.
+- Assigned requests and tasks.
+- Operational inspections.
+- Escalation to supervising Warden.
+- Relevant building reports.
+
+Deputies cannot appoint Wardens, change institutional policies or operate outside their authorized scope.
+
+**Warden**
+
+- Assigned building overview.
+- Building occupancy and capacity.
+- Student and room management.
+- Operational requests and approvals.
+- Deputy appointment and revocation within their authority.
+- Deputy activity review.
+- Authorized operational overrides.
+- Building-specific reports.
+
+Wardens cannot access other buildings merely by changing a URL.
+
+### Institutional admin workspace
+
+`/<institution>/admin`
+
+This is the Chief Warden's institutional administration workspace.
+
+It includes:
+
+- Executive Command Centre.
+- Institutional overview.
+- Building approvals and activation.
+- Staff governance.
+- Warden appointment and revocation.
+- Institutional role and permission configuration within developer-defined constraints.
+- Allocation cycle management.
+- Allocation policy and priority configuration.
+- Capacity and reserved-pool management.
+- Organizational hierarchy.
+- Floor-plan governance.
+- Institutional reporting.
+- Audit and security oversight.
+- Institutional settings.
+- Authorized integrations and workflow configuration.
+
+The Chief Warden is the institution's sole `SUPER_ADMIN` under the currently defined institutional model.
+
+This authority is institution-scoped, not platform-developer authority.
+
+---
+
+# 3. Developer portal — `/devographics`
+
+`/devographics` is a restricted developer-facing portal.
+
+It is not an institutional workspace and must not appear as a normal homepage navigation option.
+
+It is intended for the platform owner and explicitly authorized developers.
+
+Its purpose is to manage the platform, inspect institutional requests, review technical health and govern changes.
+
+## Developer portal modules
+
+### A. Developer overview
+
+Display verified platform information:
+
+- Registered institutions.
+- Institution onboarding status.
+- Pending institutional requests.
+- Open GitHub issues associated with institutional requests.
+- Module health.
+- API health.
+- Database connectivity.
+- Deployment status.
+- Background job status.
+- Security events.
+- Recent developer actions.
+
+Every statistic must come from real backend records or verified external integrations.
+
+If a source is unavailable, show that it is unavailable.
+
+Do not manufacture statistics.
+
+### B. Institution registry
+
+Developers can inspect institution records and their lifecycle.
+
+Possible lifecycle:
+
+`REQUESTED → UNDER_REVIEW → APPROVED → PROVISIONING → ACTIVE`
+
+Alternative states:
+
+`REJECTED`, `SUSPENDED`, `ARCHIVED`.
+
+Authorized developer operations:
+
+- Review institutional access requests.
+- Approve or reject onboarding.
+- Provision an institution.
+- Configure its stable identifier and URL slug.
+- Assign permitted modules.
+- Configure initial institutional settings.
+- Configure branding and terminology.
+- Configure authentication requirements.
+- Configure allowed hierarchy types.
+- Configure institution-specific integrations.
+- Suspend or reactivate an institution.
+- Inspect provisioning and configuration history.
+
+Creating an institution must be a controlled developer operation.
+
+No public user or institution administrator can directly provision a new tenant.
+
+### C. Institutional request inbox
+
+This is one of the most important developer portal modules.
+
+Institutions must have a formal way to request changes, capabilities and support.
+
+Examples:
+
+- Request a new module.
+- Request a new workflow.
+- Request custom institutional terminology.
+- Request additional role types.
+- Request a change in organizational hierarchy.
+- Request a new authentication provider.
+- Request an external integration.
+- Request data import or migration.
+- Request infrastructure changes.
+- Report a bug.
+- Report a security issue.
+- Request a platform-level configuration change.
+
+Institutions submit requests through authorized institutional accounts.
+
+The backend validates and records the request.
+
+It then creates a corresponding GitHub issue in the configured DORMEX repository using the authorized GitHub App integration.
+
+The institution does not directly access the repository or receive repository credentials.
+
+### D. GitHub issue creation workflow
+
+The expected workflow:
+
+`Institution → Request Form → Backend Validation → Persistent Request Record → GitHub Issue Creation → Developer Review`
+
+When an institution submits a request:
+
+1. Authenticate the submitting user.
+2. Resolve the institution from the authenticated session.
+3. Verify permission to submit that request category.
+4. Validate and sanitize the submitted information.
+5. Store the request in the DORMEX database.
+6. Generate a unique request reference.
+7. Construct a structured GitHub issue.
+8. Create the issue through the server-side GitHub App integration.
+9. Store the returned repository, issue number and issue URL.
+10. Display the request reference and current status to the institution.
+
+The database record must be created before attempting external GitHub issue creation.
+
+If GitHub is unavailable, do not discard the request.
+
+Keep it persistently recorded with an issue-creation status such as `PENDING_SYNC`, and retry safely through a background job.
+
+Do not create duplicate issues during retries.
+
+### E. GitHub issue format
+
+Every institutional request should create a consistent issue containing:
+
+**Issue title**
+
+`[Institution Request] [Category] Short description`
+
+**Issue body**
+
+- Request reference.
+- Institution name and stable institution ID.
+- Request category.
+- Submitted by authorized user's display identity or internal reference, subject to privacy policy.
+- Submission timestamp.
+- Current institution configuration version.
+- Request summary.
+- Problem being experienced.
+- Desired outcome.
+- Business justification.
+- Affected workflows.
+- Affected user roles.
+- Expected behavior.
+- Relevant constraints.
+- Priority requested by the institution.
+- Impact and urgency.
+- Reproduction steps, if applicable.
+- Relevant sanitized error information.
+- Attachments or supporting documentation references, where appropriate.
+- Acceptance criteria.
+- Current request status.
+
+Never include passwords, session tokens, API secrets, private credentials or unnecessary student personal information in GitHub issues.
+
+Sensitive security reports must follow a restricted disclosure workflow rather than being published as ordinary public issues.
+
+The GitHub App must have minimum necessary permissions and access only to the configured repositories.
+
+The repository name and issue destination must come from trusted server-side configuration, never from client-supplied input.
+
+### F. Request lifecycle and synchronization
+
+Use a controlled lifecycle:
+
+`SUBMITTED → ISSUE_CREATED → UNDER_REVIEW → ACCEPTED / NEEDS_INFORMATION / REJECTED → IN_PROGRESS → RESOLVED → CLOSED`
+
+The institution should be able to see its own requests and their status.
+
+Developers should be able to:
+
+- Review requests.
+- Add internal notes.
+- Request clarification.
+- Accept or reject requests.
+- Assign priorities.
+- Link implementation PRs.
+- Update implementation progress.
+- Mark requests resolved.
+- Close requests.
+
+GitHub issue changes may synchronize with DORMEX request status through verified webhooks.
+
+Validate webhook signatures, handle duplicate delivery and maintain a reliable event history.
+
+Do not blindly trust arbitrary GitHub webhook payloads.
+
+The request record in DORMEX must remain traceable even if the GitHub issue is closed or unavailable.
+
+---
+
+# 4. Institutional request interface
+
+Inside every institution, provide an appropriately authorized section:
+
+`/<institution>/support/requests`
+
+or an equivalent location in institutional navigation.
+
+This is where the institution submits requests to the platform developers.
+
+The interface must support:
+
+- Request category.
+- Short title.
+- Detailed description.
+- Problem statement.
+- Desired outcome.
+- Business justification.
+- Affected modules.
+- Affected roles.
+- Impact and urgency.
+- Supporting files.
+- Submission confirmation.
+- Request history.
+- Developer responses.
+- Status tracking.
+- Reference number.
+- Linked GitHub issue status where available.
+
+Users must not be able to view another institution's private requests.
+
+Do not expose internal developer notes or confidential issue content to institutional users.
+
+A public GitHub issue URL may be displayed only if the issue is intentionally public and contains no confidential information.
+
+Otherwise, show the DORMEX request reference and an authorized status view.
+
+---
+
+# 5. Backend API architecture
+
+Frontend routes and backend API endpoints must be separate.
+
+Use a versioned API namespace:
+
+`/api/v1`
+
+All APIs must have documented request schemas, response schemas, authorization requirements and error behavior.
+
+The following is the expected API contract to implement or map against existing endpoints.
+
+These are proposed endpoint conventions, not claims that the endpoints already exist.
+
+## A. Authentication
+
+| Method | Endpoint | Purpose |
+|---|---|---|
+| POST | `/api/v1/auth/login` | Authenticate user |
+| POST | `/api/v1/auth/logout` | End session |
+| GET | `/api/v1/auth/session` | Retrieve current authenticated session |
+| POST | `/api/v1/auth/refresh` | Renew session where supported |
+| POST | `/api/v1/auth/revoke` | Revoke a session or authorized session set |
+| POST | `/api/v1/auth/password/forgot` | Initiate password recovery |
+| POST | `/api/v1/auth/password/reset` | Complete password recovery |
+
+Use secure server-managed sessions.
+
+Never trust client-provided roles or institution IDs as authorization evidence.
+
+## B. Institution APIs
+
+| Method | Endpoint | Purpose |
+|---|---|---|
+| GET | `/api/v1/institutions/current` | Resolve current institution |
+| GET | `/api/v1/institutions/:institutionId` | Retrieve authorized institution details |
+| GET | `/api/v1/institutions/:institutionId/configuration` | Retrieve permitted configuration |
+| PATCH | `/api/v1/institutions/:institutionId/configuration` | Update authorized settings |
+| GET | `/api/v1/institutions/:institutionId/modules` | List enabled modules |
+| GET | `/api/v1/institutions/:institutionId/branding` | Retrieve institutional branding |
+
+Institution IDs must be resolved and validated against the authenticated session.
+
+## C. Student APIs
+
+| Method | Endpoint | Purpose |
+|---|---|---|
+| GET | `/api/v1/institutions/:institutionId/students/me` | Current student's profile |
+| PATCH | `/api/v1/institutions/:institutionId/students/me` | Update permitted profile fields |
+| GET | `/api/v1/institutions/:institutionId/students/me/application` | Application details |
+| POST | `/api/v1/institutions/:institutionId/applications` | Submit application |
+| GET | `/api/v1/institutions/:institutionId/students/me/allocation` | Allocation status |
+| GET | `/api/v1/institutions/:institutionId/students/me/accommodation` | Assigned accommodation |
+| POST | `/api/v1/institutions/:institutionId/room-change-requests` | Submit room-change request |
+| GET | `/api/v1/institutions/:institutionId/students/me/notifications` | Student notifications |
+
+## D. Staff and operational APIs
+
+| Method | Endpoint | Purpose |
+|---|---|---|
+| GET | `/api/v1/institutions/:institutionId/staff/me/workspace` | Resolve authorized staff workspace |
+| GET | `/api/v1/institutions/:institutionId/buildings/:buildingId/overview` | Scoped building overview |
+| GET | `/api/v1/institutions/:institutionId/students` | Authorized student listing |
+| GET | `/api/v1/institutions/:institutionId/requests` | Operational requests |
+| PATCH | `/api/v1/institutions/:institutionId/requests/:requestId` | Authorized request update |
+| POST | `/api/v1/institutions/:institutionId/documents/:documentId/verification` | Verify permitted document |
+| POST | `/api/v1/institutions/:institutionId/staff/:staffId/delegations` | Create authorized delegation |
+| DELETE | `/api/v1/institutions/:institutionId/staff/:staffId/delegations/:delegationId` | Revoke delegation |
+
+All staff APIs must enforce resource-level scope.
+
+A Deputy Warden must not gain access to another building by modifying `buildingId`.
+
+## E. Building and floor-plan APIs
+
+| Method | Endpoint | Purpose |
+|---|---|---|
+| GET | `/api/v1/institutions/:institutionId/buildings` | List authorized buildings |
+| POST | `/api/v1/institutions/:institutionId/buildings/proposals` | Submit building proposal |
+| GET | `/api/v1/institutions/:institutionId/buildings/:buildingId` | Retrieve building |
+| GET | `/api/v1/institutions/:institutionId/buildings/:buildingId/floors` | List floors |
+| GET | `/api/v1/institutions/:institutionId/floors/:floorId/floor-plan` | Retrieve active floor plan |
+| POST | `/api/v1/institutions/:institutionId/floors/:floorId/floor-plan/revisions` | Create draft revision |
+| PATCH | `/api/v1/institutions/:institutionId/floor-plan-revisions/:revisionId` | Update draft |
+| POST | `/api/v1/institutions/:institutionId/floor-plan-revisions/:revisionId/validate` | Validate revision |
+| POST | `/api/v1/institutions/:institutionId/floor-plan-revisions/:revisionId/submit` | Submit for review |
+| POST | `/api/v1/institutions/:institutionId/floor-plan-revisions/:revisionId/approve` | Approve revision |
+| POST | `/api/v1/institutions/:institutionId/floor-plan-revisions/:revisionId/publish` | Publish approved revision |
+| GET | `/api/v1/institutions/:institutionId/floor-plan-revisions/:revisionId/history` | Retrieve revision history |
+
+Publishing must be transactional and must not silently invalidate existing accommodation assignments.
+
+## F. Organizational hierarchy and roles
+
+| Method | Endpoint | Purpose |
+|---|---|---|
+| GET | `/api/v1/institutions/:institutionId/hierarchy` | Retrieve institutional hierarchy |
+| GET | `/api/v1/institutions/:institutionId/hierarchy/schema` | Retrieve permitted hierarchy schema |
+| POST | `/api/v1/institutions/:institutionId/hierarchy/nodes` | Create authorized node |
+| PATCH | `/api/v1/institutions/:institutionId/hierarchy/nodes/:nodeId` | Update node |
+| POST | `/api/v1/institutions/:institutionId/hierarchy/changes` | Propose structural change |
+| POST | `/api/v1/institutions/:institutionId/hierarchy/changes/:changeId/approve` | Approve structural change |
+| GET | `/api/v1/institutions/:institutionId/roles` | List roles |
+| POST | `/api/v1/institutions/:institutionId/roles` | Create permitted custom role |
+| PATCH | `/api/v1/institutions/:institutionId/roles/:roleId` | Modify permitted role |
+| POST | `/api/v1/institutions/:institutionId/role-assignments` | Assign authorized role |
+| DELETE | `/api/v1/institutions/:institutionId/role-assignments/:assignmentId` | Revoke assignment |
+
+Custom role creation cannot override developer-enforced security boundaries.
+
+Hierarchy changes must not automatically grant privileges.
+
+## G. Allocation APIs
+
+| Method | Endpoint | Purpose |
+|---|---|---|
+| GET | `/api/v1/institutions/:institutionId/allocation/cycles` | List cycles |
+| POST | `/api/v1/institutions/:institutionId/allocation/cycles` | Create cycle |
+| GET | `/api/v1/institutions/:institutionId/allocation/cycles/:cycleId` | Retrieve cycle |
+| POST | `/api/v1/institutions/:institutionId/allocation/cycles/:cycleId/open` | Open cycle |
+| POST | `/api/v1/institutions/:institutionId/allocation/cycles/:cycleId/close` | Close cycle |
+| GET | `/api/v1/institutions/:institutionId/allocation/cycles/:cycleId/queue` | Retrieve authorized queue |
+| POST | `/api/v1/institutions/:institutionId/allocation/entries` | Enter allocation waiting room |
+| POST | `/api/v1/institutions/:institutionId/allocation/sessions/:sessionId/confirm` | Confirm selection |
+| POST | `/api/v1/institutions/:institutionId/allocation/sessions/:sessionId/cancel` | Cancel session |
+
+Preserve the defined allocation invariants:
+
+- Total capacity: 20.
+- Standard pool: 15.
+- Protected priority pool: 5.
+- Release unused priority capacity according to the configured priority-window rules.
+- Prevent duplicate allocations.
+- Enforce eligibility and pool isolation.
+- Use atomic confirmation and idempotency.
+- Enforce seat uniqueness and capacity integrity.
+
+Do not claim these rules are working until the actual database-backed workflows have been verified.
+
+## H. Institutional request APIs
+
+| Method | Endpoint | Purpose |
+|---|---|---|
+| POST | `/api/v1/institution-requests` | Submit public institutional access request |
+| GET | `/api/v1/institution-requests/:requestId` | Retrieve request through authorized reference |
+| POST | `/api/v1/institutions/:institutionId/platform-requests` | Submit institutional platform request |
+| GET | `/api/v1/institutions/:institutionId/platform-requests` | List own institution's requests |
+| GET | `/api/v1/institutions/:institutionId/platform-requests/:requestId` | Retrieve request status |
+| POST | `/api/v1/institutions/:institutionId/platform-requests/:requestId/comments` | Submit authorized clarification |
+
+Public onboarding requests and authenticated institutional requests must be distinguishable.
+
+Protect public submission endpoints with rate limiting, abuse prevention, validation and appropriate verification.
+
+## I. Developer APIs
+
+These endpoints are restricted to authorized platform developers.
+
+| Method | Endpoint | Purpose |
+|---|---|---|
+| GET | `/api/v1/developer/overview` | Platform overview |
+| GET | `/api/v1/developer/institutions` | Institution registry |
+| POST | `/api/v1/developer/institutions` | Provision institution |
+| GET | `/api/v1/developer/institutions/:institutionId` | Inspect institution |
+| PATCH | `/api/v1/developer/institutions/:institutionId` | Modify authorized platform configuration |
+| POST | `/api/v1/developer/institutions/:institutionId/suspend` | Suspend institution |
+| POST | `/api/v1/developer/institutions/:institutionId/activate` | Activate institution |
+| GET | `/api/v1/developer/requests` | Institutional request inbox |
+| GET | `/api/v1/developer/requests/:requestId` | Inspect request |
+| POST | `/api/v1/developer/requests/:requestId/review` | Review request |
+| PATCH | `/api/v1/developer/requests/:requestId/status` | Update request status |
+| POST | `/api/v1/developer/requests/:requestId/sync-github` | Retry or reconcile issue synchronization |
+| GET | `/api/v1/developer/github/issues` | List linked issues |
+| GET | `/api/v1/developer/modules` | Inspect modules |
+| GET | `/api/v1/developer/health` | Platform health |
+| GET | `/api/v1/developer/audit` | Authorized developer audit records |
+
+Never expose these endpoints to institutional administrators merely because they hold an institutional SUPER_ADMIN role.
+
+Platform developer authority is a separate trust boundary.
+
+---
+
+# 6. Data model and tenant isolation
+
+Use stable internal identifiers and explicit institution ownership.
+
+Expected major entities include:
+
+- `institutions`
+- `institution_configurations`
+- `institution_domains`
+- `institution_memberships`
+- `users`
+- `sessions`
+- `roles`
+- `permissions`
+- `role_assignments`
+- `delegations`
+- `organizational_nodes`
+- `organizational_relationships`
+- `buildings`
+- `floors`
+- `rooms`
+- `seats`
+- `floor_plan_revisions`
+- `floor_plan_objects`
+- `students`
+- `applications`
+- `documents`
+- `allocation_cycles`
+- `allocation_pools`
+- `waiting_room_entries`
+- `booking_sessions`
+- `accommodation_assignments`
+- `operational_requests`
+- `platform_requests`
+- `github_issue_links`
+- `audit_events`
+- `notifications`
+- `integration_configurations`
+
+This is a logical model, not an instruction to create duplicate tables without inspecting the existing database.
+
+Use the existing schema where appropriate and document required migrations.
+
+Every tenant-owned record must have enforceable institution ownership.
+
+Tenant isolation must cover:
+
+- API queries.
+- Database operations.
+- WebSocket subscriptions.
+- Background jobs.
+- File storage.
+- Search.
+- Reports.
+- Exports.
+- Notifications.
+- Caches.
+- Integrations.
+
+Never rely only on frontend filtering to isolate institutions.
+
+---
+
+# 7. GitHub integration and repository governance
+
+The GitHub integration must use a GitHub App or equivalent server-side authorized integration.
+
+The private credential must never be exposed to the frontend.
+
+The integration must:
+
+- Access only explicitly configured repositories.
+- Create issues from validated institutional requests.
+- Store issue references and synchronization status.
+- Process signed webhooks.
+- Handle duplicate events safely.
+- Track linked pull requests and implementation status where appropriate.
+- Avoid automatic merging.
+- Avoid automatic production deployments.
+- Avoid exposing secrets or student information.
+- Maintain a complete audit trail.
+
+An institutional request must never directly trigger code execution, repository commits, deployment or database modification.
+
+The issue is a request for developer review, not authorization to implement a change automatically.
+
+Developers decide whether the request should be implemented, configured, rejected or deferred.
+
+---
+
+# 8. Security and authorization
+
+Implement:
+
+- Secure server-managed authentication sessions.
+- Institution membership validation.
+- RBAC, ABAC and relationship-based authorization.
+- Resource-level authorization.
+- Platform developer authorization separate from institutional roles.
+- CSRF protection where applicable.
+- Rate limiting.
+- Input validation and safe database queries.
+- Secure file uploads.
+- Strict tenant isolation.
+- Session revocation.
+- Append-only audit events.
+- Secure GitHub webhook verification.
+- Secret management.
+- Protection against IDOR/BOLA, privilege escalation and cross-tenant access.
+
+A URL is never proof of authority.
+
+A hidden route is never proof of security.
+
+A frontend role switcher is never authentication.
+
+---
+
+# 9. Frontend/backend responsibilities
+
+The frontend should:
+
+- Resolve the institution context.
+- Display the appropriate workspace.
+- Render real API responses.
+- Handle loading, empty, error and permission-denied states.
+- Submit validated user actions.
+- Display request status.
+- Subscribe to authorized real-time events.
+
+The backend should:
+
+- Authenticate users.
+- Resolve institution membership.
+- Authorize every operation.
+- Enforce business rules.
+- Validate state transitions.
+- Persist authoritative records.
+- Publish trusted events.
+- Maintain audit history.
+- Coordinate external integrations.
+- Enforce tenant isolation.
+
+Never duplicate critical authorization or allocation rules only in frontend code.
+
+---
+
+# 10. Required backend behavior and error responses
+
+Use a consistent response contract.
+
+Successful responses should include the requested data and appropriate metadata.
+
+Errors should use meaningful HTTP status codes, including:
+
+- `400` — Invalid request.
+- `401` — Unauthenticated.
+- `403` — Authenticated but unauthorized.
+- `404` — Resource not found or intentionally concealed.
+- `409` — State or concurrency conflict.
+- `422` — Validation or business-rule failure.
+- `429` — Rate limit exceeded.
+- `500` — Unexpected server failure.
+- `503` — Service unavailable.
+
+Do not return stack traces, secrets or sensitive internal details to users.
+
+Use correlation IDs to connect frontend errors, backend logs and relevant audit events.
+
+---
+
+# 11. Implementation and verification instructions
+
+Before implementing this architecture:
+
+1. Inspect the existing frontend routes.
+2. Inspect all existing backend routes and controllers.
+3. Inspect authentication and session handling.
+4. Inspect the current database schema and migrations.
+5. Inspect tenant isolation and authorization logic.
+6. Inspect existing GitHub integrations and repository configuration.
+7. Identify existing functionality, incomplete functionality, duplicated functionality and missing functionality.
+8. Produce an endpoint inventory mapping existing routes to the expected contract above.
+9. Identify migrations and compatibility risks.
+10. Implement incrementally without replacing working functionality unnecessarily.
+
+Do not invent endpoint existence.
+
+Do not claim an API is functional because a route file exists.
+
+Test actual database persistence and end-to-end workflows.
+
+## Required deliverables
+
+Create or update:
+
+- `docs/architecture/BACKEND_ARCHITECTURE.md`
+- `docs/architecture/ROUTE_AND_ENDPOINT_CATALOG.md`
+- `docs/architecture/MULTI_TENANT_MODEL.md`
+- `docs/architecture/DEVELOPER_PORTAL.md`
+- `docs/architecture/INSTITUTION_REQUEST_WORKFLOW.md`
+- `docs/architecture/GITHUB_INTEGRATION.md`
+- `docs/architecture/AUTHORIZATION_MODEL.md`
+- `docs/architecture/DATA_MODEL.md`
+- `docs/reports/BACKEND_IMPLEMENTATION_AUDIT.md`
+
+The endpoint catalog must clearly distinguish:
+
+- Implemented and verified.
+- Implemented but not verified.
+- Partially implemented.
+- Missing.
+- Deprecated.
+- Blocked by external configuration.
+
+Do not mark a feature complete merely because its frontend screen exists.
+
+## Final product rule
+
+DORMEX is not a public self-service institution builder.
+
+Institutions request access and platform changes. The platform owner and authorized developers govern provisioning and platform-level modifications. Once an institution is provisioned, its authorized administrators manage their own institution within developer-defined security boundaries.
+
+The public homepage introduces the product.
+
+Institution routes provide operational workspaces.
+
+`/devographics` provides the restricted developer control plane.
+
+The backend enforces the boundaries between all three.
+
+This separation is fundamental to the architecture and must remain intact.

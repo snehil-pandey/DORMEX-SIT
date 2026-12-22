@@ -1,0 +1,12 @@
+node_modules/
+build/
+dist/
+dist-server/
+.data/
+coverage/
+test-results/
+artifacts/
+.DS_Store
+*.log
+.env*
+!.env.example

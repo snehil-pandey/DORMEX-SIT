@@ -1,0 +1,968 @@
+# DORMEX — Platform Control Plane, Database Administration and Configurable Authority System
+
+## 0. Fundamental Product Direction
+
+Transform DORMEX into a fully operable institutional platform.
+
+The Developer Portal must be the central place from which authorized DORMEX Platform Staff can operate, configure, maintain and govern the entire platform.
+
+The platform must support the creation and management of institutions, organizations, users, office personnel, custom roles, permissions, organizational hierarchies, database records, application configuration, provisioning, operational workflows and recovery.
+
+Routine operational work must not require repeatedly opening the source code.
+
+This is a real database-backed application, not a mock administrative interface.
+
+### Important product correction
+
+DORMEX currently has no billing system.
+
+Do not introduce:
+- Subscription management.
+- SaaS billing.
+- Invoice generation.
+- Payment collection for platform subscriptions.
+- Billing dashboards.
+- Subscription tiers.
+- Billing permissions.
+- Placeholder billing interfaces.
+
+Do not confuse institutional accounts or allocation-related financial records with platform billing.
+
+Only implement capabilities that belong to the actual current product.
+
+---
+
+# 1. Three Fundamental Account Categories
+
+Maintain three distinct account categories with separate identity boundaries.
+
+## 1.1 Platform Staff
+
+Platform Staff are DORMEX's internal operational and technical personnel.
+
+They operate the platform itself.
+
+They need comprehensive capabilities to manage:
+
+- Institutions.
+- Organizations.
+- Platform users and staff.
+- Institutional office personnel.
+- Custom roles and permission systems.
+- Database records and data operations.
+- Platform configuration.
+- Institutional provisioning.
+- Application features.
+- Background jobs.
+- Database maintenance.
+- Backups and recovery.
+- Security and audit.
+- Support and troubleshooting.
+- Platform-wide operational workflows.
+
+Platform Staff are not ordinary institutional administrators.
+
+Their permissions are defined by platform-level authority assignments.
+
+The Platform Owner has the highest protected governance authority.
+
+Other Platform Staff can receive extensive but individually configurable privileges.
+
+## 1.2 Office Personnel
+
+Office Personnel belong to an institution.
+
+They operate institutional workflows and help ordinary users use DORMEX.
+
+They can be assigned configurable institutional responsibilities such as:
+
+- Institution Administrator.
+- Chief Warden.
+- Warden.
+- Allocation Officer.
+- Accounts Officer.
+- Admission Officer.
+- Hostel Office.
+- Auditor.
+- Custom institutional positions.
+
+They can manage only the institutional resources and operations permitted by their assigned permissions and scopes.
+
+They cannot administer the DORMEX platform or access another institution's database records.
+
+## 1.3 Ordinary Users
+
+Ordinary Users are institution-controlled accounts.
+
+Examples include students and other institution-defined user categories.
+
+They use services enabled by their institution, including:
+
+- Profile access.
+- Allocation applications.
+- Application tracking.
+- Permitted document submission.
+- Notifications.
+- Relevant institutional information.
+- Other authorized services.
+
+Ordinary accounts must follow institutional pre-registration and account activation policies.
+
+Unrestricted public account creation must not be introduced.
+
+---
+
+# 2. Platform Staff: Complete Operational Control
+
+The Platform Staff experience must be substantially more powerful than the current Developer Portal.
+
+Create a proper Platform Control Center with the following modules.
+
+## 2.1 Institution Management
+
+Platform Staff must be able to:
+
+- Create institutions.
+- Edit institution details.
+- Review applications.
+- Approve or reject applications.
+- Request additional information.
+- Provision institutions.
+- Configure institutional identity.
+- Configure campuses and organizational structures.
+- Manage institution activation and suspension.
+- Inspect institution-specific health.
+- Review institution audit history.
+- Manage institutional administrators.
+- Recover eligible failed provisioning operations.
+- Archive institutions through controlled procedures.
+
+Every operation must affect the actual backend and MongoDB records.
+
+Support an explicit institution lifecycle:
+
+DRAFT → SUBMITTED → UNDER_REVIEW → APPROVED → PROVISIONING → ACTIVE
+
+Also support:
+- REJECTED.
+- CHANGES_REQUIRED.
+- SUSPENDED.
+- ARCHIVED.
+
+Approval and activation must be distinct operations.
+
+## 2.2 Organization Builder
+
+Provide a configurable organization and hierarchy builder.
+
+Platform Staff should be able to create and manage:
+
+- Campuses.
+- Faculties.
+- Schools.
+- Departments.
+- Administrative divisions.
+- Hostels.
+- Buildings.
+- Floors.
+- Rooms.
+- Seats.
+- Custom organizational units.
+- Parent-child relationships.
+- Reporting relationships.
+- Authority assignments.
+
+Do not hardcode SIT Tumkur or assume all institutions have the same hierarchy.
+
+Support institutional templates that can be duplicated and customized.
+
+Prevent:
+- Circular parent-child relationships.
+- Invalid references.
+- Cross-tenant assignments.
+- Duplicate identifiers.
+- Unauthorized hierarchy modifications.
+
+Provide both a structured editor and hierarchy visualization.
+
+---
+
+# 3. Database Administration Center — A First-Class Product Module
+
+This is a major missing capability and must be implemented properly.
+
+Platform Staff need comprehensive database administration through the application.
+
+Do not limit database administration to a health indicator or a read-only diagnostics endpoint.
+
+Create a dedicated Database Administration Center.
+
+## 3.1 Database Overview
+
+Display actual runtime information:
+
+- Database connection status.
+- Database provider.
+- Active database.
+- Collection inventory.
+- Document counts where safely available.
+- Index inventory.
+- Schema validator status.
+- Migration version.
+- Migration history.
+- Storage usage where supported.
+- GridFS status.
+- Connection pool health.
+- Failed database operations.
+- Slow query information where available.
+- Backup readiness.
+- Recovery readiness.
+
+All information must come from real backend diagnostics.
+
+Never invent metrics or show hardcoded counts.
+
+Never expose connection strings, credentials, tokens or private infrastructure information.
+
+## 3.2 Collection Explorer
+
+Authorized Platform Staff must be able to inspect the actual application database structure.
+
+Provide:
+
+- Collection listing.
+- Collection details.
+- Schema information.
+- Index information.
+- Validator information.
+- Document browsing.
+- Search and filtering.
+- Pagination.
+- Sorting.
+- Document detail inspection.
+- Relationship/reference inspection where supported.
+
+Display collections in a human-readable form.
+
+Provide useful field descriptions and type information.
+
+Do not require staff to understand MongoDB query syntax for routine inspection.
+
+Respect tenant boundaries when displaying tenant-owned records unless the operator has the appropriate platform-level data access permission.
+
+## 3.3 Document Management
+
+Authorized staff must be able to perform supported data operations through the interface:
+
+- Read records.
+- Create records where creation is a supported operation.
+- Edit records.
+- Correct invalid or inconsistent records.
+- Deactivate records.
+- Archive records.
+- Delete records only where deletion is permitted and safe.
+- Inspect record history.
+- View related records.
+- Export authorized data.
+- Import validated data.
+
+Use schema-aware editors instead of unrestricted JSON textareas for normal operations.
+
+Provide an advanced JSON view for appropriately authorized technical operators.
+
+Validate changes against the actual collection schema and domain rules.
+
+A database edit must not bypass application invariants.
+
+For example:
+- Do not allow an occupancy edge to be inserted if it violates seat uniqueness.
+- Do not allow a student record to be moved across tenants.
+- Do not allow a role assignment to introduce privilege escalation.
+- Do not allow a user account to become a platform owner through document editing.
+
+Route sensitive modifications through domain services rather than writing directly to collections.
+
+## 3.4 Advanced Database Operations
+
+Provide a separate advanced operations workspace for explicitly authorized database administrators.
+
+Capabilities may include:
+
+- Safe query execution using a restricted query builder.
+- Read-only aggregation pipelines with validated stages.
+- Index inspection.
+- Index creation and removal where supported.
+- Schema validator inspection and controlled updates.
+- Database diagnostics.
+- Orphan record detection.
+- Referential integrity checks.
+- Duplicate detection.
+- Data consistency checks.
+- Controlled data repair operations.
+
+Do not expose an unrestricted MongoDB shell to ordinary Platform Staff.
+
+If raw database access is ever added, it must be a separately protected break-glass capability, disabled by default and independently audited.
+
+Never expose MongoDB credentials or provide direct connection strings through the application.
+
+## 3.5 Database Import and Export
+
+Implement a proper data management workflow.
+
+Support:
+
+- Collection-level export.
+- Institution-scoped export.
+- Selected-record export.
+- Validated CSV import.
+- Validated JSON import.
+- Import preview.
+- Field mapping.
+- Duplicate detection.
+- Validation reports.
+- Import execution.
+- Import history.
+- Reversal where technically safe.
+
+Imports must not bypass tenant isolation, uniqueness, validation or authorization.
+
+Large imports must use background jobs with durable progress and recoverable execution.
+
+## 3.6 Database Maintenance
+
+Provide operational controls for:
+
+- Index verification.
+- Schema validation.
+- Migration inspection.
+- Data consistency checks.
+- Orphan cleanup.
+- Storage maintenance.
+- Connection recovery diagnostics.
+- Database health checks.
+
+Do not run expensive maintenance automatically on every request.
+
+Provide explicit execution controls, estimated impact where possible and progress tracking.
+
+## 3.7 Database Backup and Recovery
+
+Provide a clear backup and recovery management interface.
+
+Distinguish between:
+
+1. Backups managed by MongoDB Atlas.
+2. Application-level exports and snapshots.
+3. Recovery procedures supported by the deployment environment.
+
+Show verified backup status only when the relevant Atlas or backup provider actually confirms it.
+
+Do not pretend that a database export is a complete point-in-time backup.
+
+Provide:
+
+- Backup inventory where connected.
+- Backup verification.
+- Restore eligibility.
+- Restore preview.
+- Restore approval.
+- Recovery logs.
+- Post-restore validation.
+
+Never expose backup credentials.
+
+Destructive restoration must require explicit confirmation and an appropriate approval policy.
+
+Preserve a recoverable pre-restore state wherever supported.
+
+---
+
+# 4. Fully Configurable Role and Permission Studio
+
+This must be a complete working subsystem, not a fixed list of predefined roles.
+
+## 4.1 Role Creation
+
+Authorized Platform Staff must be able to:
+
+- Create a role.
+- Name and describe it.
+- Choose its account category and authority boundary.
+- Define its permissions.
+- Configure resource scopes.
+- Configure restrictions.
+- Configure approval requirements.
+- Duplicate an existing role.
+- Edit a role.
+- Deactivate a role.
+- Archive a role.
+- Inspect role assignments.
+- View role change history.
+
+Provide a proper role editor with searchable permissions and categorized controls.
+
+## 4.2 Three Role Namespaces
+
+Separate role definitions into:
+
+### Platform Roles
+
+Assigned to Platform Staff.
+
+Examples:
+- Platform Owner.
+- Platform Administrator.
+- Platform Database Administrator.
+- Institution Onboarding Officer.
+- Platform Operations Officer.
+- Platform Security Officer.
+- Platform Support Officer.
+- Platform Auditor.
+
+### Institutional Roles
+
+Assigned to Office Personnel.
+
+Examples:
+- Institution Administrator.
+- Chief Warden.
+- Warden.
+- Allocation Officer.
+- Accounts Officer.
+- Admission Officer.
+- Hostel Manager.
+- Institutional Auditor.
+
+### User Categories
+
+Assigned to ordinary institutional users.
+
+Examples:
+- Student.
+- Resident.
+- Applicant.
+- Other institution-defined categories.
+
+User categories must not automatically grant administrative permissions.
+
+## 4.3 Granular Permission Registry
+
+Maintain a centrally defined permission registry in backend code.
+
+Examples:
+
+Platform:
+- `platform.institutions.read`
+- `platform.institutions.create`
+- `platform.institutions.approve`
+- `platform.institutions.suspend`
+- `platform.staff.read`
+- `platform.staff.manage`
+- `platform.roles.manage`
+- `platform.configuration.manage`
+- `platform.database.read`
+- `platform.database.documents.create`
+- `platform.database.documents.update`
+- `platform.database.documents.delete`
+- `platform.database.schema.manage`
+- `platform.database.indexes.manage`
+- `platform.database.import`
+- `platform.database.export`
+- `platform.database.backup.read`
+- `platform.database.restore`
+- `platform.operations.read`
+- `platform.operations.manage`
+- `platform.audit.read`
+- `platform.support.manage`
+
+Institutional:
+- `institution.users.read`
+- `institution.users.create`
+- `institution.users.import`
+- `institution.users.update`
+- `institution.users.suspend`
+- `institution.office.manage`
+- `institution.roles.manage`
+- `institution.allocation.read`
+- `institution.allocation.simulate`
+- `institution.allocation.execute`
+- `institution.allocation.rollback`
+- `institution.hostels.manage`
+- `institution.reports.read`
+- `institution.reports.export`
+- `institution.audit.read`
+
+Only register permissions for actual supported operations.
+
+Staff must be able to configure assignments to these permissions without modifying code.
+
+Do not allow administrators to invent arbitrary permission strings that have no corresponding backend implementation.
+
+## 4.4 Permission Scopes
+
+Support:
+
+- Platform-wide.
+- Institution-wide.
+- Campus-specific.
+- Department-specific.
+- Hostel-specific.
+- Building-specific.
+- Floor-specific.
+- Room-specific.
+- Resource-specific.
+- Operation-specific.
+
+Allow multiple assignments and scopes.
+
+Example:
+
+An office employee can be:
+- Allocation Officer for LBS Hostel.
+- Accounts Officer institution-wide.
+- Attendance Manager for a selected operation.
+
+The authorization engine must evaluate each assignment against the actual resource being accessed.
+
+## 4.5 Permission Policies
+
+Support configurable policies such as:
+
+- Require approval for sensitive actions.
+- Require a reason for destructive operations.
+- Restrict actions to specified organizational units.
+- Set delegation expiry.
+- Restrict bulk operations.
+- Require a second reviewer.
+- Disable self-approval.
+- Require separation of duties.
+
+A role must never bypass immutable security boundaries.
+
+---
+
+# 5. Platform Staff Account and Access Management
+
+Create a complete staff management workspace.
+
+Platform Staff with the relevant permission must be able to:
+
+- Invite staff.
+- Create staff accounts through approved provisioning.
+- Assign platform roles.
+- Assign multiple roles.
+- Edit authorized responsibilities.
+- Suspend accounts.
+- Reactivate eligible accounts.
+- Revoke sessions.
+- Revoke delegations.
+- Manage temporary access.
+- Inspect activity.
+- Review access history.
+
+Support invitations with:
+- Single-use tokens.
+- Expiration.
+- Verified email.
+- Invitation status.
+- Resend and revoke operations.
+
+Never expose initial credentials in logs or frontend responses.
+
+Protect the last active Platform Owner.
+
+Ownership transfer must be a separate, high-security governance workflow.
+
+---
+
+# 6. Institutional Office and User Administration
+
+Platform Staff must be able to inspect and manage institutional accounts within their explicit platform permissions.
+
+Institutional Office Personnel must be able to manage their own institution's users.
+
+Support:
+
+- Individual account creation.
+- Bulk user imports.
+- Pre-registration.
+- Duplicate detection.
+- User category management.
+- Identifier validation.
+- Account activation.
+- Account suspension.
+- Password recovery.
+- Role assignment.
+- Office invitations.
+- Session revocation.
+- User history.
+
+Maintain the distinction between:
+- Platform Staff.
+- Institutional Office Personnel.
+- Ordinary Users.
+
+Do not convert account categories implicitly through a role assignment.
+
+---
+
+# 7. Platform Configuration Studio
+
+Routine product configuration must be manageable through the application.
+
+Provide modular configuration for:
+
+- Institution templates.
+- Organizational hierarchy templates.
+- Academic sessions.
+- Academic years.
+- Student categories.
+- Identifier profiles.
+- Custom fields.
+- Validation rules.
+- Role templates.
+- Permission assignments.
+- Allocation policies.
+- Priority rules.
+- Capacity constraints.
+- Feature availability.
+- Notification preferences.
+- Approval workflows.
+- Data retention policies where supported.
+
+All configurations must be persisted and consumed by the actual application.
+
+Use versioned configurations with:
+- Draft.
+- Validation.
+- Preview.
+- Approval where required.
+- Activation.
+- Rollback to a previous version.
+
+Do not create decorative settings that have no backend effect.
+
+---
+
+# 8. Approval and Workflow Engine
+
+Provide a configurable approval system.
+
+Platform Staff should be able to create and manage supported approval workflows for:
+
+- Institution onboarding.
+- Institution activation.
+- Institutional configuration changes.
+- Platform staff invitations.
+- Sensitive role assignments.
+- Database restoration.
+- Destructive database operations.
+- Support access.
+- Other sensitive operations.
+
+Workflows should support:
+
+- Sequential approvals.
+- Multiple reviewers.
+- Role-based reviewers.
+- Resource-scoped reviewers.
+- Rejection.
+- Request for changes.
+- Escalation.
+- Expiration.
+- Reassignment.
+- Complete history.
+
+Never allow the requester to approve their own request where separation of duties is required.
+
+---
+
+# 9. Platform Operations Center
+
+Provide a central operational dashboard connected to real system state.
+
+Include:
+
+- Institution inventory.
+- Provisioning status.
+- Pending approvals.
+- Platform Staff activity.
+- Database health.
+- Migration status.
+- Background job health.
+- Failed job inspection and safe retry.
+- Storage status.
+- Security alerts.
+- Audit activity.
+- Application health.
+- Backup readiness.
+- Recovery readiness.
+
+All displayed values must come from real services.
+
+Provide actionable controls only when the relevant backend operations exist.
+
+---
+
+# 10. Database Architecture and Data Integrity
+
+The existing MongoDB Atlas architecture is authoritative.
+
+Before implementing the above:
+
+1. Inspect the existing database adapter.
+2. Inspect repository abstractions.
+3. Inspect all current collections.
+4. Inspect schema validators.
+5. Inspect indexes.
+6. Inspect migrations.
+7. Inspect transaction support.
+8. Inspect tenant-scoped data access.
+9. Inspect authorization and audit integrations.
+
+Extend existing abstractions.
+
+Do not create competing database clients or a second data persistence architecture.
+
+All database operations must use the existing runtime connection and repository infrastructure.
+
+### Mandatory safeguards
+
+- Tenant isolation.
+- Schema validation.
+- Referential integrity.
+- Unique constraints.
+- Atomic updates where needed.
+- Optimistic concurrency control.
+- Idempotent operations.
+- Audit logging.
+- Safe migrations.
+- Recoverable background jobs.
+
+Direct database operations must not silently bypass domain rules.
+
+For example, a database editor must not be able to create conflicting occupancy records or grant unauthorized roles.
+
+---
+
+# 11. Security and Governance
+
+Implement backend authorization for every administrative operation.
+
+Do not rely on UI visibility.
+
+Validate:
+
+- Identity.
+- Account category.
+- Active status.
+- Permission.
+- Resource scope.
+- Tenant.
+- Delegation.
+- Approval requirements.
+- Operation sensitivity.
+
+Protect against:
+
+- Cross-tenant access.
+- Privilege escalation.
+- Self-promotion.
+- Circular delegation.
+- Concurrent conflicting changes.
+- Replayed invitations.
+- Session reuse after revocation.
+- Unauthorized data exports.
+- Unauthorized database modifications.
+- Destructive action abuse.
+
+Use immutable or tamper-evident audit history for sensitive actions.
+
+Database access must be restricted by dedicated service permissions, not shared application credentials exposed to users.
+
+---
+
+# 12. User Interface Structure
+
+Organize the Platform Staff Portal around operational work.
+
+Suggested navigation:
+
+**Platform**
+- Overview.
+- Institutions.
+- Applications & Approvals.
+- Organizations.
+
+**People & Authority**
+- Platform Staff.
+- Institutional Personnel.
+- Users.
+- Role Studio.
+- Permission Registry.
+- Delegations.
+
+**Database**
+- Database Overview.
+- Collections.
+- Document Explorer.
+- Imports & Exports.
+- Schema & Indexes.
+- Data Integrity.
+- Backups & Recovery.
+- Maintenance.
+
+**Configuration**
+- Institution Templates.
+- Organization Templates.
+- Academic Configuration.
+- Allocation Policies.
+- Custom Fields.
+- Feature Configuration.
+- Approval Workflows.
+
+**Operations**
+- Jobs.
+- Storage.
+- Diagnostics.
+- Security.
+- Audit History.
+- Support Access.
+
+Do not show unavailable or unimplemented sections.
+
+Keep the interface understandable to operators who are not database engineers.
+
+Use guided operations and schema-aware controls.
+
+Provide advanced technical tools only to authorized users.
+
+---
+
+# 13. Migration and Existing Data Preservation
+
+This is a critical requirement.
+
+Preserve:
+
+- Existing MongoDB Atlas data.
+- Existing Platform Owner.
+- Existing institution records.
+- Existing users.
+- Existing authority assignments.
+- Existing sessions.
+- Existing audit history.
+- Existing migrations.
+
+Use additive and idempotent migrations.
+
+Investigate the previously reported discrepancy between six persisted canonical role documents and ten expected role templates.
+
+If it still exists, create the appropriate additive migration to synchronize the missing templates without duplicating existing records or changing existing account privileges.
+
+Never grant all Platform Staff or institutional administrators unrestricted privileges merely because the new role model supports them.
+
+Migrate existing assignments deliberately and verify effective permissions before and after migration.
+
+---
+
+# 14. Required Verification
+
+Do not consider implementation complete based on a successful build or static interface.
+
+Run real workflows against the development server and MongoDB Atlas.
+
+### Platform operations
+1. Create an institution.
+2. Submit and approve its application.
+3. Provision it.
+4. Create organizational units.
+5. Configure its academic structure.
+6. Invite an institutional administrator.
+7. Verify the administrator's access.
+
+### Role system
+8. Create a custom Platform Staff role.
+9. Assign granular database permissions.
+10. Create a custom institutional role.
+11. Assign resource scopes.
+12. Assign multiple roles to one person.
+13. Verify effective permission calculations.
+14. Revoke a role and verify immediate access removal.
+
+### Database administration
+15. Inspect real collections.
+16. Read and filter persisted documents.
+17. Create a permitted test record.
+18. Edit the record.
+19. Verify schema validation.
+20. Verify unauthorized modifications are rejected.
+21. Execute a validated import.
+22. Export authorized data.
+23. Run integrity checks.
+24. Verify audit history.
+25. Verify server restart persistence.
+
+### Security
+26. Attempt cross-tenant access.
+27. Attempt direct API calls without permission.
+28. Attempt self-promotion.
+29. Attempt unauthorized destructive operations.
+30. Attempt concurrent conflicting updates.
+31. Verify session revocation.
+32. Verify approval and separation-of-duties policies.
+
+### Recovery
+33. Simulate interrupted provisioning.
+34. Verify safe recovery.
+35. Verify migration idempotency.
+36. Verify backup and restore readiness without performing an unauthorized destructive restore.
+
+Capture screenshots of actual working workflows and persisted data.
+
+---
+
+# 15. Documentation and Delivery
+
+Update all relevant project documentation:
+
+- AGENTS.md.
+- Architecture documentation.
+- Data model documentation.
+- API documentation.
+- Authorization documentation.
+- Database operations runbook.
+- Migration documentation.
+- ADRs.
+- Maintenance changelog.
+
+The final report must identify:
+
+- Modules implemented.
+- Collections added or modified.
+- Migrations executed.
+- New API endpoints.
+- Permission registry changes.
+- Database operations supported.
+- Security boundaries.
+- Tests executed.
+- Live MongoDB verification.
+- Browser-level verification.
+- Outstanding limitations.
+
+Do not deploy to production without explicit authorization.
+
+---
+
+# Final Product Requirement
+
+DORMEX Platform Staff must be able to operate and administer the platform from the Developer Portal without routinely modifying source code.
+
+They must be able to create institutions, manage their structures, manage people, define custom roles, configure permissions, inspect and manage database records, operate platform services, troubleshoot problems and perform controlled maintenance and recovery.
+
+The interface must expose real backend capabilities, backed by the existing MongoDB architecture.
+
+The system must remain secure, auditable, tenant-isolated and recoverable.
+
+Do not implement billing because it is not currently part of DORMEX.

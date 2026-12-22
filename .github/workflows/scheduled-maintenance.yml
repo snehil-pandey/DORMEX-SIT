@@ -1,0 +1,40 @@
+name: Scheduled Maintenance & Drift Check
+
+on:
+  schedule:
+    - cron: '0 6 * * 1'
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  drift-and-security-audit:
+    name: Weekly Lockfile, Migration & Vulnerability Audit
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '22'
+          cache: npm
+
+      - name: Deterministic dependency install
+        run: npm ci --no-audit --no-fund
+
+      - name: Run config, migration, and security drift checks
+        run: |
+          npm run check:ci-config
+          npm run check:migrations
+          npm run check:security
+
+      - name: Probe Production Readiness (if configured)
+        if: ${{ vars.PROD_APP_URL != '' }}
+        run: |
+          curl -fsS "${{ vars.PROD_APP_URL }}/healthz"
+          curl -fsS "${{ vars.PROD_APP_URL }}/readyz"

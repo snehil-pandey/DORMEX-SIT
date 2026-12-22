@@ -1,0 +1,889 @@
+Got it. You want the **actual DORMEX product blueprint** — what we're building, why we're building it, how the hostel should function through the platform, every role, every workflow, and the small details and edge cases we've considered.
+
+Not GitHub, code, databases, tests, deployment, or development history.
+
+Think of this as the product's master specification: if someone unfamiliar with DORMEX reads it, they should understand what the platform is supposed to be and how it should operate.
+
+# **DORMEX — Product Blueprint**
+
+## **1. What exactly is DORMEX?**
+
+**DORMEX is a comprehensive digital hostel-management and accommodation administration platform for an educational institution.**
+
+Its purpose is to bring the entire hostel ecosystem into one centralized system.
+
+A hostel isn't just a collection of rooms and students. It involves:
+
+- Students applying for accommodation.
+- Eligibility and admission policies.
+- Limited hostel capacity.
+- Room and bed allocation.
+- Priority-based admissions.
+- Wardens supervising buildings.
+- Deputy Wardens assisting with supervision.
+- Hostel Office handling operational responsibilities.
+- Fee collection and financial clearance.
+- Student documentation and verification.
+- Key distribution and accommodation handover.
+- Complaints, maintenance and student requests.
+- Hostel rules and institutional governance.
+- Student departures, room changes and clearances.
+
+DORMEX is intended to connect these activities into one coordinated environment.
+
+The fundamental idea is:
+
+**Every hostel operation should have a defined workflow, a responsible authority, a verifiable status, and a clear record of what happened.**
+
+It should not depend on scattered spreadsheets, informal messages, manually maintained queues, or one administrator remembering what needs to happen next.
+
+## **2. The overall product structure**
+
+I see DORMEX as having five major functional dimensions.
+
+## **1. Student Experience**
+
+Applications, accommodation, allocation, fees, documents, requests and hostel information.
+
+## **2. Accommodation Management**
+
+Buildings, floors, rooms, beds, occupancy, availability, allocation cycles and waiting rooms.
+
+## **3. Hostel Operations**
+
+Document verification, fee collection, key dispatch, clearance, complaints and maintenance.
+
+## **4. Institutional Governance**
+
+Chief Warden, Wardens, Deputy Wardens, Hostel Office, permissions and accountability.
+
+## **5. Allocation Intelligence**
+
+Eligibility, priority, waiting queues, turn management, seat selection, automatic refill and capacity enforcement.
+
+These dimensions are interconnected. For example, a student's allocation should influence room occupancy, building statistics, student information, and subsequent administrative operations.
+
+# **3. People, roles and institutional hierarchy**
+
+We deliberately established a hierarchy rather than giving every administrator the same unrestricted dashboard.
+
+## **Chief Warden**
+
+[Olay Inspires Indian Youth to 'Glow Up' in Campaign from Publicis Singapore | LBBOnline](https://images.openai.com/static-rsc-4/AMFiqBT-oV5E8aJq5M2iFhWkvnF4TCqyWFZIdLGeqmpqXrEFqjMi67WVMbq9aQgvxLX5c3MfrisyKicu2-ErYz5VDiCtX4VuWBjM6Wg_fQMhVsjAFoFLJLnxHK8I17am1xY2eMt1Y8mXbiexEnGT235CMUpp4sZctcvhzexk49s?purpose=inline)
+
+**The highest institutional authority**
+
+The Chief Warden oversees the entire hostel system and has institution-wide administrative authority.
+
+Responsibilities include:
+
+- Overseeing all hostel buildings.
+- Appointing and revoking Wardens.
+- Institutional staff and authority management.
+- Supervising hostel admission and allocation policies.
+- Monitoring occupancy and capacity across the institution.
+- Overseeing hostel operations.
+- Accessing the Executive Command Centre.
+- Handling institution-wide administrative decisions.
+- Managing governance and accountability.
+
+The Chief Warden is the only `SUPER_ADMIN`.
+
+This distinction matters: there should not be multiple users with unrestricted institutional authority simply because they have an administrative designation.
+
+## **Wardens**
+
+[National Institute of Technology](https://images.openai.com/static-rsc-4/KFMgC-z_lq6Vu6v2r4nUYLunSagWrTaWEP2okannqOqu1-mqvrn7oY9B0VvKRv_SDJShch5wGbPeefCJ34kcDGORWCpmfdAHS_b5GOv6wfvOUpBygy2cSy5DAbx0PRPretCaaVlMQf7gB_8T1cqB9N0Nx9VKOK3Gnw8DURZI_vA?purpose=inline)
+
+**Building-level authorities**
+
+Each Warden is responsible for a particular assigned building.
+
+Responsibilities:
+
+- Supervising their building.
+- Monitoring building occupancy.
+- Managing relevant student and room operations.
+- Handling building-level administrative matters.
+- Supervising their Deputy Warden.
+- Appointing and revoking their own Deputy Warden.
+
+Restrictions:
+
+- A Warden cannot access another building's administrative authority.
+- A Warden cannot appoint another Warden.
+- A Warden cannot exercise Chief Warden privileges.
+
+## **Deputy Wardens**
+
+Deputy Wardens assist their supervising Warden.
+
+They operate within the same building-level authority boundary.
+
+Important considerations:
+
+- A Deputy must have a supervising Warden.
+- Their permissions should be limited to delegated responsibilities.
+- They cannot independently appoint Wardens.
+- They cannot exercise institution-wide authority.
+- Revoking the supervising Warden must also revoke the Deputy's subordinate authority.
+
+## **Hostel Office**
+
+[Ratnaningsih Bulaksumur – UGM Residence](https://images.openai.com/static-rsc-4/ARXp0sn_jXmmRo-NL8-D-sm3ZPFwNmFwpMQgURFUxVq-rkBW0MKpCGypZX-VBUiqIeVKicjiPTkEd7JVaukxy51tLbM8y0KOmDVsCWXkPUUsQpvcMjylWpgQ_JPYl8yqmgOdocupx4VkorvYL5pUWhQS5HNSO3hxPQrRowRb2zA?purpose=inline)
+
+**Operational administration**
+
+The Hostel Office handles the administrative work involved in students entering, staying at, and leaving the hostel.
+
+Its responsibilities include:
+
+- Student document verification.
+- Fee collection.
+- Key dispatch.
+- Clearance certificates.
+- Operational student records.
+- Relevant hostel admission procedures.
+
+A crucial decision we made: **Hostel Office is not automatically a Warden or executive role.**
+
+Operational responsibility and institutional authority are separate things.
+
+## **Students**
+
+Students are the primary users of the accommodation and hostel-service side.
+
+They should have access to their own:
+
+- Application.
+- Eligibility and allocation status.
+- Waiting-room participation.
+- Accommodation details.
+- Room and bed information.
+- Fee information.
+- Document status.
+- Hostel requests and complaints.
+- Relevant notices and hostel information.
+- Allocation and accommodation history.
+
+A student must not be able to see another student's private information simply by changing an identifier or URL.
+
+# **4. Student accommodation journey**
+
+This is one of the most important parts of DORMEX.
+
+The experience should cover the complete lifecycle of a student in the hostel, not just the initial room assignment.
+
+[Sustainable Design Experience | Handel Architects](https://images.openai.com/static-rsc-4/ekQPmsQLOczTJqARnES3xC2WMhdLvTYuw5bgU92FHbmjQfbH3l3nJRyvCYotot-F_aRoGRjA_wQQ0wqGhw2DKD_oIOL13NkU5E4Si5yq7qrbs8avXG-QhtdgxxLv2eijlJag8jT2DtIFRQHydSXpOLR6yluI5dfHu6z7RI_IunA?purpose=inline)
+
+[宿舍 (sùshè) - ký túc xá, nhà trọ tập thể (dành cho sinh viên hoặc công nhân). | HiHSK.com](https://images.openai.com/static-rsc-4/FWTOdHIFWAvTXXG_mJJ8m9KYFeIguQVx7NKESo6vGYir4iTPt2lTmyRTSVmsK7uOi-0WsrR6Q9O27k9rySdKEbiOgKPLVFbwC7tRQeF1y_dsEeqHSOdh-ZcAzl-ASwV0K_O-KrfNyO1HseKtyG37PQjBYaPGIYX3KNlJeb1UJ28?purpose=inline)
+
+[Extra aanbod: residenties — Studentenportaal — Universiteit Gent](https://images.openai.com/static-rsc-4/zLDHYwodqcPoOSopfitsek7MA3AXiDr-w2orP7CKHDS-Mb27eJizlY4vQBe2BZuBz4wOlCtre7iM1NXzCBskB2fbhvshl00JyjKMLoHhLGL8Dm8d8ZJpr7xO8SnO3btHPh8uya9E5cRQHwyVba0xxK2sSxMJz5hh6Ju3TP5m9vg?purpose=inline)
+
+10
+
+## **Stage 1 — Application**
+
+The student expresses their intention to obtain hostel accommodation.
+
+The application process should account for:
+
+- Student identity.
+- College or institutional identification.
+- Academic year.
+- Personal details required for accommodation.
+- Relevant eligibility information.
+- Hostel preferences, where applicable.
+- Required supporting documents.
+- Applicable priority or quota category.
+
+The application should have a meaningful lifecycle.
+
+For example:
+
+`Draft → Submitted → Under Verification → Eligible / Ineligible`
+
+The exact states and review requirements should be governed by institutional policy.
+
+## **Stage 2 — Eligibility and verification**
+
+An application being submitted does not automatically mean the student qualifies for allocation.
+
+The system must distinguish:
+
+- Application completeness.
+- Document verification.
+- Admission eligibility.
+- Priority eligibility.
+- Actual seat availability.
+
+These are different things.
+
+For example, a student may be eligible for hostel accommodation but still need to wait for a seat.
+
+Likewise, a student might have a priority category but still need the required documents verified.
+
+## **Stage 3 — Allocation participation**
+
+Eligible students participate in the allocation process.
+
+Depending on the configured admission policy, this can involve:
+
+- Allocation cycles.
+- Allocation pools.
+- Priority categories.
+- Waiting-room queues.
+- Time-limited turns.
+- Seat selection.
+
+This is where DORMEX's allocation engine becomes especially important.
+
+## **Stage 4 — Accommodation confirmation**
+
+Once a student successfully selects a seat:
+
+- Their allocation must become official.
+- The selected seat becomes unavailable to others.
+- The student's accommodation information is updated.
+- The relevant room and building occupancy is updated.
+- The allocation is recorded.
+- The student can retrieve the details later.
+
+The student should not have to wonder whether the seat selection actually succeeded.
+
+## **Stage 5 — Hostel check-in**
+
+The allocation is not necessarily the end of the admission process.
+
+The hostel may still need to complete:
+
+- Fee-related formalities.
+- Document verification.
+- Key dispatch.
+- Accommodation handover.
+- Relevant office clearance.
+
+The platform should distinguish between being allocated a seat and completing the physical hostel admission process.
+
+## **Stage 6 — Staying in the hostel**
+
+Once admitted, the student continues using DORMEX for relevant hostel services.
+
+This includes:
+
+- Viewing accommodation.
+- Fee tracking.
+- Submitting complaints.
+- Requesting maintenance.
+- Viewing notices.
+- Accessing relevant documents.
+- Tracking requests.
+- Room-change-related operations, subject to approval.
+
+## **Stage 7 — Leaving the hostel**
+
+The student lifecycle should also account for leaving.
+
+Potential operations include:
+
+- Hostel withdrawal.
+- Vacating a room.
+- Returning keys.
+- Fee settlement.
+- Clearance.
+- Accommodation release.
+- Updating room availability.
+- Maintaining historical records.
+
+A student leaving the hostel should not simply disappear from the system.
+
+The system must preserve the relevant history while releasing the accommodation correctly.
+
+# **5. The allocation system — detailed business logic**
+
+This is the subsystem where we have established the most specific rules.
+
+DORMEX is not intended to use a basic first-come-first-served queue for every admission.
+
+It needs to support institutional priority and controlled capacity.
+
+## **Allocation cycles**
+
+An allocation cycle represents a defined admission period.
+
+A cycle controls the context in which students compete for accommodation.
+
+It should account for:
+
+- Cycle identity.
+- Admission period.
+- Activation status.
+- Eligible student population.
+- Allocation policies.
+- Associated pools.
+- Admission capacity.
+- Priority window.
+- Lifecycle and closure.
+
+A cycle should have a well-defined lifecycle rather than being an indefinitely active collection of records.
+
+## **Allocation pools**
+
+An allocation pool represents a candidate group participating in a particular allocation process.
+
+Examples we have discussed include:
+
+- GENERAL.
+- MERIT.
+
+The important distinction is that separate pools can operate within the same cycle.
+
+Their queues and active turns must remain isolated.
+
+For example, a student requesting the active turn of the GENERAL pool must never accidentally receive the active session from the MERIT pool.
+
+## **Capacity rules**
+
+Our established capacity policy is:
+
+# **20 total admissions**
+
+**15 standard places**
+
+75%
+
+**5 reserved priority places**
+
+25%
+
+Before the priority window closes:
+
+- Standard admissions are capped at 15.
+- Five places are protected for priority candidates.
+- Priority candidates receive their reserved admission opportunity according to their ranking.
+
+After the priority window closes:
+
+- Unused reserved capacity is released to the general pool.
+- The total admission limit remains 20.
+
+This distinction is important because reserved capacity is not additional capacity.
+
+It is a temporary restriction on how the available capacity can be consumed.
+
+## **Priority determination**
+
+We discussed priority qualification through:
+
+- A non-GENERAL quota category.
+- Institutional assigned priority.
+- Year-wise assigned priority.
+
+The system must distinguish a student's priority eligibility from their actual queue position.
+
+For example:
+
+- Eligibility determines whether the candidate qualifies for a priority opportunity.
+- Priority ranking determines their position relative to other candidates.
+- Queue ordering determines who receives the next turn.
+
+These should not be conflated.
+
+## **Waiting room**
+
+The waiting room is the controlled queue for students participating in allocation.
+
+It should handle:
+
+- Student entry.
+- Eligibility checks.
+- Duplicate entries.
+- Queue ordering.
+- Priority.
+- Active turn assignment.
+- Turn expiration.
+- Voluntary exit.
+- Cancellation.
+- Automatic advancement.
+- Rolling refill.
+
+The waiting room should always represent authoritative backend state.
+
+A frontend countdown reaching zero must not be the authority for deciding whether a student has lost their turn. The server/database must determine that.
+
+## **Time-limited turns**
+
+A student receives a limited opportunity to select an available seat.
+
+The system should account for:
+
+- When the turn begins.
+- When it expires.
+- Whether it is still active.
+- Whether the student has already confirmed a seat.
+- What happens if the student leaves.
+- What happens if the student does not act.
+- Whether the next candidate should advance.
+
+A stale or expired turn must not remain usable.
+
+## **Seat selection**
+
+Seat selection must respect real accommodation constraints.
+
+A seat is not just an ID.
+
+Its availability and eligibility depend on its location and attributes.
+
+The system should account for:
+
+- Building.
+- Floor.
+- Room.
+- Seat or bed number.
+- Occupancy.
+- Room capacity.
+- Gender restrictions where applicable.
+- Student eligibility.
+- Allocation policy.
+- Existing allocations.
+- Any room-specific restrictions.
+
+The system must never offer a seat to a student who is not eligible to occupy it.
+
+## **Rolling refill**
+
+One of the important concepts we discussed is automatic queue refill.
+
+Suppose a candidate's turn expires or an admission is cancelled.
+
+The system should not require an administrator to manually restart the entire queue.
+
+Instead, the allocation engine should:
+
+1. Detect that the relevant opportunity has become available.
+2. Determine the next eligible candidate.
+3. Respect priority and capacity rules.
+4. Assign the next turn.
+5. Update the relevant waiting-room state.
+6. Keep the other pools isolated.
+
+This is especially important when multiple students are participating concurrently.
+
+# **6. Hostel infrastructure and accommodation management**
+
+DORMEX should model the physical structure of the hostel.
+
+[Student Housing & Hostel Facilities | Safe Campus Living | Presidency University](https://images.openai.com/static-rsc-4/-cMF-L24ENw60nEJLQMtRdpGv_NmIvy4BmG_0TyIotji4veZm3YaXDBvhmERFqT7jRxE3ie_4XD70xPF63VliK3UOx1x1v44gcP1XBwhVgHN0qlU6RbSkeclZFMKgGyZS0CkHfjwxFdswRkezunDMxxgssTGemObKHbzhJjpSRM?purpose=inline)
+
+[2025年智慧招生大数据服务平台(学生端) 选床位说明 - 高考志愿填报](https://images.openai.com/static-rsc-4/xL5wwLgPgxXd3zKhem07O-FZsAvBkDpTEU2bTZ87rf1DTWzIYPzZJmrf0NA7Q9wARDvSA5qMaq1p_O4vKaJ9cY9mAXbZJYDZ1m2SRp6JmKN10EUehnexqh82QcueFCozGyUFmlk8fOg5ITSeTdGXcB2_5Yu-FDPfBWPjxAs-nm8?purpose=inline)
+
+[国際交流会館の概要 -  国際交流 国際交流会館入居案内 | 兵庫教育大学｜Hyogo University of Teacher Education](https://images.openai.com/static-rsc-4/ZUb-bTpV2TN89O4pC8M_IGJjynzHlX0ZPbKOC-xdrrt9LBqt60suYjiEdmxRgQx42oYNtecC-R8YP_OckB9MCr8XOX0L_apOTPyMawHtHEXajs9gqKilxcoPiDkN6WWZYId1wyh3neHtmQCEcabJlm3wS_Dd3qiNt2pI00akUVM?purpose=inline)
+
+12
+
+The conceptual hierarchy is:
+
+**Institution**
+
+**Hostel Building**
+
+**Floor**
+
+**Room**
+
+**Seat / Bed**
+
+Each level should have meaningful information.
+
+### **Building**
+
+- Building identity.
+- Assigned Warden.
+- Deputy Warden.
+- Floors.
+- Total capacity.
+- Occupied capacity.
+- Available capacity.
+- Operational status.
+
+### **Floor**
+
+- Floor identity.
+- Associated building.
+- Rooms.
+- Occupancy.
+- Relevant facilities or restrictions.
+
+### **Room**
+
+- Room number.
+- Floor.
+- Building.
+- Maximum occupancy.
+- Current occupancy.
+- Associated seats.
+- Room status.
+- Any restrictions.
+
+### **Seat**
+
+- Seat or bed identity.
+- Room association.
+- Availability.
+- Allocation status.
+- Student association when allocated.
+
+### **Occupancy consistency**
+
+A particularly important consideration:
+
+The total number of available seats must not be treated as equivalent to the number of admissions remaining in a particular allocation cycle.
+
+For example, a hostel might physically have 100 vacant seats, while a specific admission cycle is authorized to admit only 20 students.
+
+These are separate limits.
+
+DORMEX should not confuse physical accommodation capacity with policy-authorized admission capacity.
+
+# **7. Hostel Office workflows**
+
+The Hostel Office handles practical student-administration operations.
+
+## **Document verification**
+
+Students submit relevant documents.
+
+The Office should be able to:
+
+- View submitted documents.
+- Identify missing documents.
+- Verify information.
+- Approve or reject verification.
+- Record reasons for rejection.
+- Track verification status.
+
+A document being uploaded is not the same as being verified.
+
+## **Fee collection**
+
+The system should support the hostel fee lifecycle.
+
+Conceptually:
+
+- Fee obligations.
+- Amount due.
+- Payment status.
+- Collection.
+- Outstanding balance.
+- Relevant payment records.
+- Fee clearance.
+
+The distinction between a payment being recorded and a student's complete fee clearance is important.
+
+## **Key dispatch**
+
+The hostel admission process may involve issuing physical room keys.
+
+The Office should be able to track:
+
+- Whether keys are ready.
+- Whether they have been dispatched.
+- Whether the student has received them.
+- Which accommodation they correspond to.
+
+## **Clearance certificates**
+
+Clearance is important when a student leaves or completes a hostel process.
+
+The system should account for relevant obligations before issuing a clearance certificate.
+
+These operations should not be treated as arbitrary buttons that simply change a status. They should represent real administrative actions.
+
+# **8. Student requests, complaints and maintenance**
+
+The hostel is an ongoing living environment, so DORMEX should support more than admission.
+
+A student may encounter problems such as:
+
+- Broken furniture.
+- Electrical faults.
+- Plumbing problems.
+- Water availability.
+- Cleaning issues.
+- Room-related problems.
+- Other hostel service requests.
+
+A request-management workflow should ideally have:
+
+`Submitted → Assigned → In Progress → Resolved`
+
+Additional considerations:
+
+- Request category.
+- Description.
+- Relevant room or location.
+- Submission time.
+- Assigned authority.
+- Status.
+- Resolution details.
+- Student visibility.
+- Request history.
+
+A request should not silently disappear after an administrator marks it complete.
+
+The student should be able to understand what happened to it.
+
+This is a product capability I consider important to the overall DORMEX vision; the exact final feature scope has not been fully established in our earlier decisions.
+
+# **9. Room changes and accommodation transfers**
+
+A student may need to move from one room to another.
+
+This must be handled as an actual accommodation transition.
+
+A room change should consider:
+
+- Current accommodation.
+- Requested destination.
+- Availability.
+- Eligibility.
+- Reason for the request.
+- Approval authority.
+- Existing occupancy.
+- Effective date.
+- Updated allocation records.
+
+For example, if a student moves from Room 101 to Room 204:
+
+- The old seat must be released appropriately.
+- The new seat must be assigned.
+- The student's accommodation details must change.
+- Occupancy statistics must update.
+- The historical record must preserve the transfer.
+
+The old allocation should not simply be overwritten with no trace of the previous accommodation.
+
+# **10. Administrative visibility and command centres**
+
+The administrative experience should be based on the authority and responsibility of each role.
+
+### **Chief Warden's institutional overview**
+
+The Chief Warden should have a comprehensive view of the institution.
+
+Relevant information includes:
+
+- Overall hostel occupancy.
+- Building-wise occupancy.
+- Total accommodation capacity.
+- Available seats.
+- Allocation cycle status.
+- Waiting-room activity.
+- Admission progress.
+- Priority admission status.
+- Student verification progress.
+- Fee and clearance operations.
+- Warden and staff oversight.
+- Outstanding hostel issues.
+
+### **Warden's building overview**
+
+A Warden should see the relevant operational picture of their assigned building.
+
+For example:
+
+- Building occupancy.
+- Floor-wise occupancy.
+- Room-wise availability.
+- Students in the building.
+- Pending building requests.
+- Deputy Warden information.
+- Relevant hostel operations.
+
+### **Hostel Office overview**
+
+The Office should focus on its responsibilities:
+
+- Pending document verification.
+- Fee-related work.
+- Key dispatch.
+- Clearance processing.
+- Relevant student admission operations.
+
+The dashboards should not expose information or actions outside the user's authority.
+
+# **11. Notifications, updates and communication**
+
+A hostel-management system needs to communicate changes in a timely way.
+
+Consider these events:
+
+- Application submitted.
+- Application verified.
+- Application rejected.
+- Allocation cycle opened.
+- Waiting-room entry accepted.
+- Turn assigned.
+- Turn about to expire.
+- Seat successfully confirmed.
+- Allocation changed.
+- Fee due.
+- Document required.
+- Complaint updated.
+- Room change approved or rejected.
+- Clearance completed.
+
+The important distinction is between notifications and authoritative records.
+
+A notification should tell the user that something happened. The underlying application state must still be retrievable independently.
+
+For time-sensitive events, especially allocation turns, updates should not rely on aggressive repeated polling.
+
+Live updates should reflect actual server-side state.
+
+# **12. Important edge cases we must account for**
+
+This is where a robust product differs from a basic demonstration.
+
+Here are the less-obvious situations that DORMEX needs to handle.
+
+## **Admission and allocation**
+
+- A student submits the same application twice.
+- A student attempts to enter the same queue twice.
+- A student is eligible but no seat is available.
+- A student becomes ineligible after joining.
+- A priority candidate arrives after the priority window closes.
+- The priority window closes while candidates are waiting.
+- A reserved seat is unused.
+- A turn expires while the student is selecting a seat.
+- Two students attempt to confirm the same seat.
+- A student refreshes after confirming a seat.
+- A confirmation request is retried after a network timeout.
+- A student withdraws after receiving a turn.
+- A student cancels after an allocation is created.
+- A pool is deactivated while students are waiting.
+- Multiple pools operate in the same cycle.
+- An administrator changes allocation configuration while allocation is active.
+
+## **Accommodation**
+
+- A room reaches maximum occupancy.
+- A seat is marked unavailable while someone is selecting it.
+- A student is assigned to the wrong building.
+- A room is taken out of service.
+- A student changes rooms.
+- A student leaves without completing every clearance step.
+- A physical seat is available, but the admission policy does not permit another allocation.
+
+## **Governance**
+
+- A Warden is revoked.
+- A Deputy's supervising Warden is revoked.
+- A Warden attempts to access another building.
+- A Hostel Office user attempts to access executive functions.
+- A student attempts to access another student's information.
+- A staff member's role changes during an active session.
+- A user attempts an action after their authority has been revoked.
+
+## **Operations**
+
+- A document is uploaded but not verified.
+- A payment is recorded but the balance is still outstanding.
+- A key is dispatched but not received.
+- A clearance request is incomplete.
+- A maintenance request remains unresolved.
+- A student disputes a request's resolution.
+
+These cases should influence the design of the workflows from the beginning, rather than being patched in only after problems occur.
+
+# **13. Principles we have established for DORMEX**
+
+I would summarize the product's design philosophy using these principles.
+
+| Principle                | What it means                                                                 |
+| ------------------------ | ----------------------------------------------------------------------------- |
+| Centralization           | Hostel operations belong in one coordinated system                            |
+| Clear authority          | Every role has defined responsibilities                                       |
+| Least privilege          | Users receive only the access they need                                       |
+| Policy-driven allocation | Admission follows institutional rules                                         |
+| Fairness                 | Priority and queue ordering are deterministic                                 |
+| Capacity integrity       | The system cannot over-admit                                                  |
+| Accountability           | Important operations have traceable outcomes                                  |
+| Persistence              | Successful actions remain recorded                                            |
+| Transparency             | Students can understand their own status                                      |
+| Automation               | Routine queue and operational transitions should not need manual intervention |
+| Isolation                | One building, pool or student's information must not interfere with another   |
+| Lifecycle awareness      | Admission, stay, transfer and departure are all meaningful processes          |
+
+# **14. What DORMEX should ultimately feel like**
+
+I don't think DORMEX should feel like a collection of unrelated administrative forms.
+
+It should feel like one connected institutional system.
+
+A student should be able to understand:
+
+- What is happening with their hostel application?
+- Am I eligible?
+- Am I waiting for a seat?
+- When is my turn?
+- Which seats can I choose?
+- Have I successfully received accommodation?
+- What do I need to do before moving in?
+- Who is handling my request?
+- What is pending before I can leave?
+
+A Warden should understand:
+
+- What is happening in my building?
+- How occupied is it?
+- Which rooms need attention?
+- Which students need assistance?
+- What operational tasks are pending?
+
+The Hostel Office should understand:
+
+- Which students need verification?
+- Which payments require attention?
+- Which keys need dispatch?
+- Which clearances are pending?
+
+And the Chief Warden should understand the entire institution without having to manually assemble information from different people.
+
+[Exploring Respublica: Student Accommodation Options Near Your Campus](https://images.openai.com/static-rsc-4/UwCtPkdLYv6meyHTcSEVoEIEzFG9O0wEsVGD5DLJZKt2m4F-gJLcZmU6S7IS6RTa6MiHhOwG2U1Qz_rHptKPhzFsg54o3NDbUoqSjc2BchdDaUtn2yKTWUlnc4--QbAe2NkFxq-YQiJb8QDv_qqwpanqKZGRpeCU_CD-QAG7DGQ?purpose=inline)
+
+[関東学院大学 公式Webサイト｜インターナショナル・レジデンス](https://images.openai.com/static-rsc-4/m2Wxbe8JoNKNpyt9DpSzvw9bYe9j7NWZDNbdNfR9UdTLo3Nxnde4tJ4WbMF9oVc4GCYcE-y9grHMFuhQRoSQGWDNc-_3LeGKpP2iE7NIqbIKHGbZbmeiTaZBd7K8HxJla2gjKMJddIM0zHmPH2gnXl8-yrms2dwt77myU5iwGTY?purpose=inline)
+
+[Offices, Classrooms & Labs — Perry Dean Rogers Partners Architects](https://images.openai.com/static-rsc-4/A733IaNavg1UT70szvzXjAjq9saQ7-ZJgo9fcLvuRCkXX-akV3-YTQ8-hh99mQC-wqdrcA0x1lxB8oA013obDOIkrZl94LLtBVsf8x9CipuM8l7UCHZpQmkxIaVl4h87qJrwxIq-ZZBuMNz_z1Abw-OK_RGhsGM7Yhif7Haoxmc?purpose=inline)
+
+12
+
+## **15. The complete product map**
+
+Here is the consolidated feature inventory, separating established concepts from additional capabilities that would need explicit product decisions.
+
+| Product area         | Capabilities                                              |
+| -------------------- | --------------------------------------------------------- |
+| Student management   | Profiles, applications, eligibility, student records      |
+| Admission            | Application submission, verification, admission status    |
+| Allocation           | Cycles, pools, priority, queue, turns, seat confirmation  |
+| Accommodation        | Buildings, floors, rooms, seats, occupancy                |
+| Waiting room         | Queue management, countdown, advancement, refill          |
+| Governance           | Chief Warden, Wardens, Deputies, role revocation          |
+| Hostel Office        | Verification, fee collection, key dispatch, clearance     |
+| Student services     | Requests, complaints, maintenance                         |
+| Room management      | Room changes, transfers, occupancy                        |
+| Financial operations | Fee obligations, payment status, outstanding balance      |
+| Communication        | Notices, notifications, operational updates               |
+| Executive oversight  | Institution-wide statistics and administrative visibility |
+| Records              | Allocation history, operational records, accountability   |
+
+Core product direction
+
+**DORMEX is a complete hostel lifecycle and institutional operations platform, with intelligent, policy-governed accommodation allocation at its centre.**
+
+One distinction I want to preserve: the hierarchy, allocation rules, capacity policy, waiting-room behavior and Hostel Office responsibilities above come from our established discussions. Some additional ideas — particularly the detailed maintenance, notification and financial workflows — are product-level considerations, not features I can claim we've already finalized or implemented.
+
+This is the product-level understanding I would use as the foundation for future DORMEX planning.&#x20;

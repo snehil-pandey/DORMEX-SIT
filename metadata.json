@@ -1,0 +1,6 @@
+{
+  "name": "DORMEX — Configurable Institutional Accommodation & Operations Platform",
+  "description": "Multi-tenant, policy-governed hostel management, priority-aware seat allocation, institutional governance, and portable developer operations platform.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,1944 @@
+Yes. This needs to become a **complete DORMEX product, user-journey, and platform-operations map**, not just a list of dashboards.
+
+I'm connecting three things that must work together:
+
+1. **The hostel's real-world workflow:** how students, Hostel Office, Wardens, Deputies and the Chief Warden operate.
+2. **The application workflow:** every user's entry point, pages, actions, approvals, status transitions and responsibilities.
+3. **The platform's operating model:** database portability, hosting portability, GitHub integration, developer tools, logs, backups, deployment and maintenance.
+
+One important architectural distinction: PostgreSQL and MongoDB are database engines; JSON is a data interchange and storage format. DORMEX can support all three, but should not pretend they provide identical transaction, locking or concurrency guarantees. The allocation engine must preserve the same business rules regardless of which supported storage adapter is used.
+
+I'll make this a product specification with explicit distinctions between established DORMEX decisions and proposed capabilities, so future development doesn't accidentally treat an idea as an already-approved feature.
+
+# **DORMEX — Master Product & Platform Architecture Map**
+
+Product specification · User journeys · Application surfaces · Data portability · Infrastructure integrations · Developer operations
+
+# DORMEX — Master Product & Platform Architecture Map
+
+## 0. Product definition
+
+DORMEX is a comprehensive, modular hostel-management platform that manages the complete institutional hostel lifecycle: student registration, hostel applications, accommodation allocation, building administration, hostel operations, financial and document workflows, student services, governance, and institutional oversight.
+
+It must serve two connected purposes:
+
+1. Be a complete operational application for everyone involved in hostel administration.
+2. Be a portable, maintainable platform that can operate with different databases, hosting providers, deployment environments, and development workflows.
+
+DORMEX must not be designed around one particular hosting company, database engine, developer machine, or Git branch.
+
+The product's business rules must remain independent of infrastructure choices.
+
+### Core principles
+
+- One centralized institutional system.
+- Different interfaces and permissions for different users.
+- Explicit institutional authority and delegation.
+- Policy-driven, priority-aware accommodation allocation.
+- Complete student lifecycle management.
+- Physical hostel infrastructure represented digitally.
+- Traceable administrative decisions.
+- Persistent and consistent data.
+- Configurable institutional policies.
+- Provider-independent deployment architecture.
+- Safe developer and maintenance workflows.
+- Extensible integration capabilities.
+
+---
+
+# PART I — PEOPLE AND APPLICATION ENTRY POINTS
+
+## 1. Application access architecture
+
+DORMEX should have a unified application with role-specific experiences.
+
+The application should not become several unrelated products or separate databases for each user type.
+
+A user signs in and receives an experience determined by their identity, role, permissions, institutional scope, and current responsibilities.
+
+### Main application entry points
+
+These are proposed logical application routes, not claims about the exact URLs already implemented.
+
+| Entry point    | Purpose                                         |
+| -------------- | ----------------------------------------------- |
+| `/`            | Public landing and institutional information    |
+| `/login`       | Authentication                                  |
+| `/register`    | Student registration, where enabled             |
+| `/student/*`   | Student workspace                               |
+| `/office/*`    | Hostel Office workspace                         |
+| `/warden/*`    | Warden workspace                                |
+| `/deputy/*`    | Deputy Warden workspace                         |
+| `/executive/*` | Chief Warden workspace                          |
+| `/help/*`      | Help, support and guidance                      |
+| `/developer/*` | Restricted technical administration, if enabled |
+
+A user must never gain authority simply by navigating to a different route.
+
+The backend must independently validate the user's permissions and scope for every sensitive operation.
+
+## 2. Institutional hierarchy
+
+The established hierarchy is:
+
+1. Chief Warden — sole `SUPER_ADMIN`.
+2. Wardens — building-level authorities.
+3. Deputy Wardens — delegated authorities under a Warden.
+4. Hostel Office — operational administration.
+5. Students — self-scoped users.
+
+The Chief Warden can perform lower-level administrative operations. Lower roles cannot exercise authority above their position.
+
+The Hostel Office is a separate operational authority, not automatically a Warden or executive role.
+
+### Authority rules
+
+- The Chief Warden appoints and revokes Wardens.
+- The Chief Warden controls institutional governance.
+- Wardens control their assigned buildings.
+- Wardens appoint and revoke their own Deputies.
+- Deputies operate under their supervising Warden.
+- Revoking a supervising Warden also revokes subordinate Deputy authority.
+- Hostel Office performs its assigned operational functions.
+- Students access their own information and permitted self-service operations.
+- No lower-level role can interfere with an authority above it.
+
+---
+
+# PART II — USER WORKSPACES AND COMPLETE WORKFLOWS
+
+## 3. Student workspace
+
+The Student workspace should represent the complete student-hostel relationship, from registration to departure.
+
+### 3.1 Student navigation
+
+Proposed navigation:
+
+- Overview
+- My Profile
+- Hostel Application
+- Eligibility and Verification
+- Accommodation Allocation
+- Waiting Room
+- My Accommodation
+- Floor Plan
+- Room Change
+- Wishlist and Invitations
+- Fees and Payments
+- Documents
+- Complaints and Requests
+- Notices
+- Hostel Information
+- Allocation History
+- Help and Support
+
+These are logical modules. They may be combined into fewer pages where the existing application design benefits from that.
+
+### 3.2 Registration and profile
+
+Student onboarding should support:
+
+- Institutional identity.
+- Student identification.
+- Name and contact details.
+- Academic information.
+- Year and department.
+- Required accommodation information.
+- Relevant quota and priority information.
+- Supporting documents.
+- Profile completion.
+
+Registration should not automatically grant admission or administrative permissions.
+
+A registered student and an eligible hostel applicant are different states.
+
+### 3.3 Hostel application
+
+The student should be able to:
+
+1. Start an application.
+2. Complete the required information.
+3. Attach relevant documents.
+4. Review the application.
+5. Submit it.
+6. Track its verification status.
+7. See missing information or rejection reasons.
+8. Respond to requests for corrections where permitted.
+
+Suggested lifecycle:
+
+`DRAFT → SUBMITTED → UNDER_VERIFICATION → APPROVED / REJECTED`
+
+Additional states may be required for incomplete, withdrawn, or resubmitted applications.
+
+### 3.4 Eligibility
+
+The student should be able to understand whether they are eligible for the relevant allocation process.
+
+The platform must distinguish:
+
+- Registration.
+- Application completion.
+- Document verification.
+- Admission eligibility.
+- Priority qualification.
+- Allocation participation.
+- Final accommodation confirmation.
+
+A student can be eligible without having a seat.
+
+A priority-qualified student is not necessarily already allocated.
+
+### 3.5 Allocation and waiting room
+
+The student should have access to:
+
+- Active allocation cycle information.
+- Relevant pool information.
+- Eligibility status.
+- Waiting-room entry.
+- Queue status.
+- Priority information where appropriate.
+- Active-turn status.
+- Remaining turn time.
+- Eligible available seats.
+- Seat details.
+- Confirmation status.
+- Allocation history.
+
+The allocation experience must reflect authoritative backend state.
+
+A countdown reaching zero in the browser cannot independently decide the outcome of a turn.
+
+### 3.6 Accommodation
+
+After allocation, the student should see:
+
+- Building.
+- Floor.
+- Room number.
+- Seat or bed label.
+- Accommodation status.
+- Allocation date.
+- Relevant hostel information.
+- Roommate information where institutional privacy rules permit.
+- Relevant accommodation instructions.
+
+Refreshing the page must not erase a confirmed allocation.
+
+### 3.7 Floor plan and navigation
+
+Students should be able to understand where their accommodation is located.
+
+The floor-plan experience should use approved building and floor information.
+
+Potential capabilities:
+
+- Building selection where applicable.
+- Floor selection.
+- Room visualization.
+- Seat identification.
+- Occupancy visualization where privacy permits.
+- Current accommodation highlighting.
+- Relevant facilities and locations.
+
+Students should not receive administrative editing privileges over floor plans.
+
+### 3.8 Wishlist and invitations
+
+Preserve the previously discussed accommodation wishlist/invitation concept.
+
+The system should be capable of representing student accommodation preferences or invitations where the applicable allocation policy allows them.
+
+This functionality must not bypass:
+
+- Eligibility.
+- Capacity.
+- Priority.
+- Seat uniqueness.
+- Institutional approval requirements.
+
+Its exact rules should be configurable and explicitly defined before implementation.
+
+### 3.9 Room-change requests
+
+Students can request a change from their current accommodation.
+
+A request should capture:
+
+- Current room and seat.
+- Requested destination or preference.
+- Reason.
+- Submission date.
+- Review status.
+- Decision.
+- Relevant authority.
+- Effective date.
+
+A request is not an allocation.
+
+Approval must trigger the actual accommodation transition and update occupancy consistently.
+
+### 3.10 Fees and documents
+
+Students should be able to:
+
+- View fee obligations.
+- See paid and outstanding amounts.
+- View payment status.
+- Access permitted payment records.
+- Submit required documents.
+- View verification outcomes.
+- Identify pending requirements.
+- Access available receipts and clearance information.
+
+### 3.11 Complaints and requests
+
+Students should be able to submit hostel-related requests.
+
+Examples:
+
+- Electrical problems.
+- Plumbing.
+- Furniture damage.
+- Cleaning.
+- Water issues.
+- Room-related concerns.
+- General hostel assistance.
+
+Suggested lifecycle:
+
+`SUBMITTED → ACKNOWLEDGED → ASSIGNED → IN_PROGRESS → RESOLVED`
+
+Reopening or disputing a resolution should be considered where policy permits.
+
+### 3.12 Student notifications
+
+Relevant notifications include:
+
+- Application submitted.
+- Verification completed.
+- Missing document.
+- Application approved or rejected.
+- Allocation cycle opened.
+- Waiting-room entry accepted.
+- Turn assigned.
+- Turn nearing expiration.
+- Seat confirmed.
+- Room change decided.
+- Fee due.
+- Request updated.
+- Clearance completed.
+
+Notifications must be linked to actual records and state transitions.
+
+---
+
+## 4. Hostel Office workspace
+
+The Hostel Office is responsible for operational hostel administration.
+
+It must not become an unrestricted executive dashboard.
+
+### 4.1 Navigation
+
+Proposed modules:
+
+- Office Overview
+- Student Applications
+- Document Verification
+- Building Management
+- Floor Plans
+- Room and Seat Inventory
+- Admission Operations
+- Fee Collection
+- Key Dispatch
+- Clearance Management
+- Student Records
+- Operational Requests
+- Reports
+- Help
+
+### 4.2 Building proposals
+
+One of the previously discussed workflows is that the Hostel Office proposes hostel buildings and their physical configuration.
+
+A proposal should support:
+
+- Building name and identity.
+- Building description.
+- Relevant hostel type.
+- Floors.
+- Room definitions.
+- Room capacities.
+- Individual seats or cots.
+- Relevant accommodation restrictions.
+- Floor plans.
+- CAD/SVG-derived or other supported floor-plan representations.
+- Supporting information.
+
+The Office can create and submit a proposal, but cannot independently approve its own proposal and activate a building.
+
+### 4.3 Building lifecycle
+
+The established building lifecycle is:
+
+`PROPOSED → SUBMITTED → APPROVED → ACTIVE`
+
+Alternative outcomes include:
+
+- `REJECTED`
+- `INACTIVE`
+
+Meaning:
+
+- PROPOSED: Office is preparing the building.
+- SUBMITTED: The proposal is awaiting institutional review.
+- APPROVED: The Chief Warden has approved the proposal.
+- ACTIVE: The building is operationally available under the applicable policy.
+- REJECTED: The proposal was not accepted.
+- INACTIVE: The building is no longer operationally active.
+
+Only APPROVED/ACTIVE buildings may participate in the relevant allocation process, with the exact operational gate enforced by the backend.
+
+### 4.4 Building inventory
+
+The Office should be able to maintain the physical inventory of:
+
+- Buildings.
+- Floors.
+- Rooms.
+- Beds and cots.
+- Capacity.
+- Room status.
+- Availability.
+- Relevant restrictions.
+
+Changing physical inventory must not silently destroy existing student allocations.
+
+### 4.5 Document verification
+
+Office users should be able to:
+
+- Open submitted documents.
+- Review required information.
+- Mark verification outcomes.
+- Request corrections.
+- Record rejection reasons.
+- Track outstanding verification.
+
+Document verification and hostel admission approval are separate operations.
+
+### 4.6 Fee collection
+
+The Office should manage:
+
+- Fee obligations.
+- Collections.
+- Outstanding amounts.
+- Payment records.
+- Payment reconciliation where supported.
+- Fee clearance.
+- Relevant receipts.
+
+The exact payment gateway and online payment integrations remain configurable product decisions.
+
+### 4.7 Key dispatch
+
+Track:
+
+- Key availability.
+- Key assignment.
+- Dispatch.
+- Student receipt.
+- Relevant accommodation.
+- Outstanding key returns.
+
+### 4.8 Clearance
+
+Clearance should coordinate relevant hostel obligations before final departure.
+
+It may include:
+
+- Accommodation release.
+- Key return.
+- Fee settlement.
+- Pending operational matters.
+- Certificate issuance.
+
+The Office should be able to process its assigned responsibilities without overriding unrelated executive decisions.
+
+---
+
+## 5. Warden workspace
+
+The Warden workspace is building-centric.
+
+A Warden should have a complete operational view of their assigned building and no authority over unrelated buildings.
+
+### 5.1 Navigation
+
+Proposed modules:
+
+- Building Overview
+- Building Information
+- Floors and Rooms
+- Occupancy
+- Students
+- Accommodation
+- Deputy Management
+- Deputy Activity Review
+- Complaints and Requests
+- Room Change Reviews
+- Building Operations
+- Notices
+- Reports
+- Activity History
+
+### 5.2 Building overview
+
+Display:
+
+- Total building capacity.
+- Occupied capacity.
+- Available accommodation.
+- Floor-wise occupancy.
+- Room-wise status.
+- Student counts.
+- Pending requests.
+- Operational issues.
+- Deputy activity.
+
+### 5.3 Building administration
+
+Wardens should be able to perform permitted building-level operations.
+
+These may include:
+
+- Reviewing room information.
+- Monitoring occupancy.
+- Handling building-related requests.
+- Reviewing accommodation changes.
+- Supervising relevant student operations.
+- Coordinating operational work.
+
+They must not alter another building's data.
+
+### 5.4 Deputy management
+
+A Warden can:
+
+- Appoint a Deputy for their own building.
+- Revoke their own Deputy.
+- Review delegated activities.
+- Inspect Deputy actions.
+- Override eligible Deputy actions.
+- Monitor pending work.
+
+The Deputy's authority must be linked to the supervising Warden and building.
+
+### 5.5 Deputy review and override
+
+This is an important previously discussed workflow.
+
+A Deputy may perform an authorized building-scoped action.
+
+The Warden should be able to inspect the action and, where the policy permits, override it.
+
+The platform must preserve:
+
+- Original action.
+- Acting Deputy.
+- Supervising Warden.
+- Review status.
+- Override decision.
+- Reason.
+- Timestamp.
+- Resulting state.
+
+An override must not erase the original action.
+
+The audit history must remain traceable.
+
+---
+
+## 6. Deputy Warden workspace
+
+The Deputy Warden workspace is designed for delegated operational work.
+
+### Navigation
+
+- Overview
+- Assigned Building
+- Students
+- Rooms and Occupancy
+- Assigned Tasks
+- Complaints and Requests
+- Room-Change Operations
+- Activity History
+- Help
+
+### Responsibilities
+
+Depending on delegated permissions:
+
+- Handle assigned student requests.
+- Inspect relevant accommodation information.
+- Perform authorized building-scoped actions.
+- Assist with operational work.
+- Submit actions for Warden review where required.
+
+### Restrictions
+
+- No institution-wide authority.
+- No authority over another building.
+- No Warden appointment or revocation.
+- No independent control over their supervising Warden.
+- No executive governance functions.
+
+Revocation of the supervising Warden must invalidate the Deputy's authority as well.
+
+---
+
+## 7. Chief Warden / Executive workspace
+
+The Chief Warden needs the broadest institutional view.
+
+This is the Executive Command Centre.
+
+### Navigation
+
+- Executive Overview
+- Institutional Buildings
+- Building Approvals
+- Warden Management
+- Deputy Governance
+- Student Overview
+- Allocation Management
+- Allocation Cycles
+- Allocation Pools
+- Admission Policies
+- Capacity Management
+- Priority Management
+- Hostel Operations
+- Institutional Reports
+- Audit and Governance
+- System Configuration
+- Administrative Activity
+
+### 7.1 Institutional overview
+
+Display:
+
+- Total buildings.
+- Active buildings.
+- Pending building proposals.
+- Total hostel capacity.
+- Occupancy.
+- Available seats.
+- Students admitted.
+- Allocation progress.
+- Priority admission status.
+- Building-wise statistics.
+- Pending institutional approvals.
+- Hostel Office workload.
+- Relevant operational issues.
+
+### 7.2 Building approval
+
+The Chief Warden should:
+
+1. View submitted building proposals.
+2. Inspect building details.
+3. Inspect floor plans.
+4. Review rooms and cots.
+5. Review proposed capacity.
+6. Approve or reject.
+7. Record a decision reason.
+8. Activate an approved building when appropriate.
+9. Manage the building's institutional assignment.
+
+### 7.3 Warden appointment
+
+The Chief Warden appoints Wardens.
+
+Appointment should establish:
+
+- Identity.
+- Assigned building.
+- Active status.
+- Relevant role.
+- Appointment history.
+- Scope of authority.
+
+The system must prevent conflicting or invalid active building assignments under the applicable governance policy.
+
+### 7.4 Deputy governance
+
+The Chief Warden can oversee institutional Deputy assignments and perform higher-level governance operations.
+
+A Warden remains responsible for their own Deputy's ordinary supervision.
+
+### 7.5 Allocation policy management
+
+The Chief Warden should control institutionally authorized allocation configuration.
+
+This includes:
+
+- Allocation cycles.
+- Pool configuration.
+- Capacity.
+- Priority policies.
+- Admission windows.
+- Eligibility policies.
+- Allocation activation and closure.
+- Relevant exceptional administrative decisions.
+
+Configuration changes during active allocation must be controlled and auditable.
+
+### 7.6 Institutional reports
+
+Possible reporting dimensions:
+
+- Building occupancy.
+- Admission progress.
+- Allocation outcomes.
+- Priority admissions.
+- Available capacity.
+- Student status.
+- Fee collection.
+- Document verification.
+- Hostel clearances.
+- Operational requests.
+
+Reports must respect the user's authority and data access policy.
+
+---
+
+# PART III — COMPLETE HOSTEL LIFECYCLE
+
+## 8. Institutional setup to student departure
+
+DORMEX should connect the following real-world workflows.
+
+### Phase A: Institutional setup
+
+1. Hostel Office proposes a building.
+2. Office defines floors.
+3. Office defines rooms and capacities.
+4. Office creates seat/cot inventory.
+5. Office supplies floor-plan information.
+6. Proposal is submitted.
+7. Chief Warden reviews the proposal.
+8. Chief Warden approves or rejects.
+9. Approved building becomes active when operationally ready.
+10. Chief Warden assigns a Warden.
+11. Warden may appoint a Deputy.
+
+### Phase B: Student onboarding
+
+1. Student registers.
+2. Student completes their profile.
+3. Student submits a hostel application.
+4. Documents are submitted.
+5. Hostel Office verifies documents.
+6. Eligibility is evaluated.
+7. The student receives the relevant status.
+8. Eligible students can participate in the applicable admission process.
+
+### Phase C: Allocation
+
+1. Chief Warden configures an allocation cycle.
+2. Allocation pools are configured.
+3. Capacity and priority policy are applied.
+4. Cycle and pools are activated.
+5. Eligible students join the waiting room.
+6. The system determines queue order.
+7. A candidate receives a turn.
+8. Eligible seats are presented.
+9. Candidate selects a seat.
+10. Backend validates and confirms the allocation.
+11. Seat occupancy is updated.
+12. Student receives their accommodation details.
+13. The next eligible candidate is advanced or refilled.
+
+### Phase D: Hostel admission
+
+1. Student completes remaining formalities.
+2. Required fees are processed.
+3. Required documents are verified.
+4. Key dispatch is recorded.
+5. Student receives accommodation.
+6. Admission/check-in is completed.
+
+### Phase E: Hostel stay
+
+1. Student views accommodation.
+2. Student receives notices.
+3. Student manages relevant fee and document matters.
+4. Student submits complaints and requests.
+5. Deputy/Warden handles authorized operations.
+6. Room-change requests are reviewed.
+7. Relevant occupancy and accommodation records remain updated.
+
+### Phase F: Departure
+
+1. Student initiates departure or withdrawal.
+2. Accommodation vacation is recorded.
+3. Key return is processed.
+4. Fee obligations are settled.
+5. Other clearance requirements are checked.
+6. Clearance is completed.
+7. Seat becomes available according to policy.
+8. Student's historical record remains preserved.
+
+---
+
+# PART IV — ALLOCATION POLICY AND EDGE CASES
+
+## 9. Allocation capacity
+
+The established policy is:
+
+- Maximum admitted capacity: 20.
+- Standard capacity: 15.
+- Protected priority capacity: 5.
+
+Before the priority window closes:
+
+- Standard admission cannot consume the protected five places.
+- Eligible priority candidates receive their reserved opportunity.
+- Priority ranking remains authoritative.
+
+After the priority window closes:
+
+- Unused reserved capacity is released to the general pool.
+- Total admission capacity remains 20.
+
+Physical hostel capacity and cycle-authorized capacity are separate constraints.
+
+A building can have vacant rooms while a particular allocation cycle is already full.
+
+### Priority rules
+
+Priority qualification and priority ordering must remain separate concepts.
+
+Eligibility determines whether a student qualifies for priority treatment.
+
+Priority ranking determines the candidate's relative position.
+
+Queue ordering determines who receives the next turn.
+
+Previously discussed fields include quota category and institutional assigned-priority/year-wise priority.
+
+### Waiting-room rules
+
+The waiting room must support:
+
+- Duplicate-entry prevention.
+- Eligibility validation.
+- Pool isolation.
+- Deterministic priority ordering.
+- Turn assignment.
+- Expiration.
+- Withdrawal.
+- Cancellation.
+- Rolling refill.
+- Persistent queue state.
+
+### Concurrency rules
+
+- One seat cannot be assigned twice.
+- Capacity cannot be exceeded.
+- Confirmation must be atomic.
+- Retried requests must not duplicate allocations.
+- Expired turns must not remain valid.
+- Multiple pools must remain isolated.
+- Allocation changes must preserve the institutional lock and transaction policy.
+
+### Exceptional situations
+
+The system must consider:
+
+- Priority window closing while students are waiting.
+- Student losing eligibility.
+- Student withdrawing during a turn.
+- Student confirming while another request claims the same seat.
+- Request retry after a network timeout.
+- Building becoming inactive.
+- Room becoming unavailable.
+- Pool deactivation.
+- Cycle closure.
+- Warden or Deputy revocation during an active session.
+- Administrative correction to an allocation.
+
+Every exceptional operation must have a defined state transition and accountable authority.
+
+---
+
+# PART V — SHARED PLATFORM CAPABILITIES
+
+## 10. Notifications and event communication
+
+DORMEX should support a centralized notification system.
+
+Notifications may be generated from meaningful domain events:
+
+- APPLICATION_SUBMITTED
+- DOCUMENT_VERIFIED
+- APPLICATION_APPROVED
+- BUILDING_SUBMITTED
+- BUILDING_APPROVED
+- WARDEN_ASSIGNED
+- DEPUTY_APPOINTED
+- ALLOCATION_CYCLE_ACTIVATED
+- WAITING_ROOM_JOINED
+- TURN_ASSIGNED
+- TURN_EXPIRED
+- ALLOCATION_CONFIRMED
+- ROOM_CHANGE_REQUESTED
+- ROOM_CHANGE_DECIDED
+- FEE_RECORDED
+- KEY_DISPATCHED
+- CLEARANCE_COMPLETED
+
+The notification mechanism should be replaceable.
+
+For example, the same event may eventually be delivered through an in-app notification, email, or another configured provider.
+
+Notifications must not become the source of truth for business records.
+
+## 11. Search and discovery
+
+A shared search system should support role-scoped discovery.
+
+Examples:
+
+- Students search their own accommodation information.
+- Hostel Office searches permitted student and application records.
+- Wardens search students and rooms within their building.
+- Chief Warden searches institutional records within executive authority.
+
+Search results must obey the same authorization rules as direct record access.
+
+## 12. Reports and exports
+
+The platform should support authorized reporting and data export.
+
+Possible formats:
+
+- CSV.
+- JSON.
+- PDF.
+- Excel/XLSX.
+
+Examples:
+
+- Student lists.
+- Room inventories.
+- Occupancy reports.
+- Allocation reports.
+- Fee reports.
+- Document-verification reports.
+- Building reports.
+- Audit exports.
+
+Export operations must respect privacy and role-based scope.
+
+## 13. Audit history
+
+Important operations should generate traceable records.
+
+The audit history should capture:
+
+- Actor.
+- Role.
+- Action.
+- Resource.
+- Previous state where appropriate.
+- New state.
+- Timestamp.
+- Reason where applicable.
+- Request or correlation identifier.
+- Relevant administrative context.
+
+The audit ledger should be append-only.
+
+Mutable workflow state and audit history must remain separate.
+
+A Deputy's action being overridden must not erase the original action.
+
+Sensitive information such as passwords, authentication tokens, secrets, or full payment credentials must never be written into audit logs.
+
+---
+
+# PART VI — DATA AND STORAGE PORTABILITY
+
+## 14. Storage strategy
+
+DORMEX must support different storage backends without embedding database-specific logic throughout the application.
+
+Supported storage targets:
+
+1. PostgreSQL.
+2. MongoDB.
+3. JSON-based storage and interchange.
+
+These are not identical database systems, so support must be implemented through clearly defined adapters and capability requirements.
+
+### 14.1 PostgreSQL adapter
+
+PostgreSQL should support:
+
+- Relational records.
+- Foreign-key relationships.
+- Unique constraints.
+- Transactions.
+- Row locking.
+- Database indexes.
+- Migration management.
+- Atomic allocation operations.
+
+It is a suitable primary production database for the existing relational allocation model.
+
+Neon is one supported PostgreSQL hosting option.
+
+### 14.2 MongoDB adapter
+
+MongoDB support should provide equivalent domain operations through a separate persistence adapter.
+
+It should support:
+
+- Document persistence.
+- Indexed queries.
+- Unique indexes.
+- Transactions where supported.
+- Atomic updates.
+- Required consistency guarantees.
+- Schema validation where appropriate.
+- Versioned data transformations.
+
+Important: MongoDB transaction requirements must be considered. Multi-document transactional allocation operations require a suitable MongoDB deployment, such as a replica set or supported sharded deployment.
+
+The adapter must not claim to support safe allocation concurrency if the deployment cannot provide the necessary guarantees.
+
+### 14.3 JSON support
+
+JSON should support several purposes:
+
+**Portable data format**
+
+- Export records.
+- Import records.
+- Backup and restore.
+- Seed data.
+- Configuration.
+- Integration with external applications.
+
+**Local development mode**
+
+- Lightweight local datasets.
+- Offline development.
+- Sample institutional environments.
+- Reproducible fixtures.
+
+**Optional file-backed mode**
+
+- Small, controlled, single-process environments where explicitly supported.
+
+JSON file storage must not be presented as equivalent to PostgreSQL or MongoDB for multi-user production allocation.
+
+It does not inherently provide the required transactional and concurrent seat-claim guarantees.
+
+### 14.4 Canonical domain model
+
+All adapters must implement the same logical domain entities.
+
+Examples:
+
+- Institution.
+- User.
+- Student.
+- Role.
+- Permission.
+- Building.
+- Floor.
+- Room.
+- Seat.
+- Application.
+- Document.
+- AllocationCycle.
+- AllocationPool.
+- WaitingRoomEntry.
+- BookingSession.
+- Allocation.
+- FeeRecord.
+- HostelRequest.
+- RoomChangeRequest.
+- Clearance.
+- AuditEvent.
+- Notification.
+
+The application should not need to know whether a student record came from PostgreSQL or MongoDB.
+
+### 14.5 Adapter architecture
+
+Use a structure conceptually similar to:
+
+`Application Services → Domain Interfaces → Storage Adapter → Database`
+
+The application should interact with domain repositories and service interfaces, not directly with PostgreSQL or MongoDB drivers.
+
+For example:
+
+- StudentRepository
+- BuildingRepository
+- RoomRepository
+- AllocationRepository
+- WaitingRoomRepository
+- GovernanceRepository
+- FeeRepository
+- AuditRepository
+
+Database-specific query construction belongs inside the corresponding adapter.
+
+### 14.6 Capability contracts
+
+Not all storage engines provide identical capabilities.
+
+Define explicit capabilities such as:
+
+- Transactions.
+- Atomic compare-and-set.
+- Unique constraints.
+- Row or document locking.
+- Consistent pagination.
+- Migration/version management.
+- Backup/restore.
+- Change notifications.
+
+Before enabling a feature, the active adapter must satisfy the capabilities required by that feature.
+
+For example, the allocation engine must reject an unsafe configuration rather than silently running without concurrency protection.
+
+### 14.7 Database configuration
+
+Database selection should be controlled through deployment configuration.
+
+Conceptual configuration:
+
+- `DATABASE_PROVIDER=postgres`
+- `DATABASE_PROVIDER=mongodb`
+- `DATABASE_PROVIDER=json`
+
+Connection information must be supplied through secure environment configuration or a secret manager.
+
+Do not store credentials in source code, frontend bundles, GitHub commits, or exported JSON.
+
+### 14.8 Data portability
+
+DORMEX should support controlled migration between supported storage formats.
+
+A portable export should include:
+
+- Schema/data format version.
+- Institution identity.
+- Export timestamp.
+- Entity records.
+- Stable identifiers.
+- Relationships.
+- Relevant configuration.
+- Integrity metadata.
+
+Import must support:
+
+- Schema-version validation.
+- Referential-integrity checks.
+- Duplicate detection.
+- Validation-only or dry-run mode.
+- Conflict reporting.
+- Controlled application.
+- Import history.
+
+Never silently overwrite existing institutional records.
+
+A PostgreSQL-to-MongoDB migration must preserve allocation history, stable IDs, relationships, authorization assignments, and audit history.
+
+---
+
+# PART VII — HOSTING AND DEPLOYMENT PORTABILITY
+
+## 15. Hosting architecture
+
+DORMEX should support multiple hosting providers.
+
+The application must not be tightly coupled to Render or Vercel.
+
+### Supported deployment targets
+
+**Frontend hosting examples**
+
+- Vercel.
+- Render static sites.
+- Other compatible static hosting providers.
+
+**Backend hosting examples**
+
+- Render web services.
+- Other Node.js-compatible application hosts.
+- Container-based hosting.
+
+**Database hosting examples**
+
+- Neon PostgreSQL.
+- Other PostgreSQL providers.
+- MongoDB Atlas or compatible MongoDB deployments.
+- Controlled JSON storage for development and limited use.
+
+These are portability targets, not claims that every provider integration has already been implemented.
+
+### 15.1 Deployment profiles
+
+Define reusable deployment profiles.
+
+Example:
+
+**Profile A — Existing-style deployment**
+
+- Frontend: Vercel.
+- Backend: Render.
+- Database: Neon PostgreSQL.
+
+**Profile B — Consolidated deployment**
+
+- Frontend and backend hosted together on a compatible application platform.
+- PostgreSQL hosted independently.
+
+**Profile C — MongoDB deployment**
+
+- Frontend hosted on Vercel or another static host.
+- Backend hosted on Render or another Node.js host.
+- MongoDB hosted through a supported managed or self-managed deployment.
+
+**Profile D — Local development**
+
+- Local frontend.
+- Local backend.
+- Local PostgreSQL, MongoDB, or supported JSON adapter.
+- Isolated development data.
+
+### 15.2 Configuration separation
+
+Separate:
+
+- Application configuration.
+- Database configuration.
+- Hosting configuration.
+- Authentication configuration.
+- External integrations.
+- Environment-specific secrets.
+
+The same application build should be deployable to different environments using the correct configuration.
+
+### 15.3 Environments
+
+Maintain distinct environments:
+
+- Local development.
+- Development integration.
+- Preview/staging.
+- Production.
+
+Production must never be used as a casual test environment.
+
+A preview deployment should not automatically connect to production data.
+
+### 15.4 Health and readiness
+
+Expose meaningful operational health checks.
+
+Conceptually:
+
+- Liveness: Is the application process alive?
+- Readiness: Can it serve requests with its required dependencies?
+- Database status: Is the configured database reachable?
+- Migration status: Is the expected schema version available?
+
+Health endpoints must not reveal secrets or internal sensitive configuration.
+
+### 15.5 Migration safety
+
+Database migrations should be:
+
+- Versioned.
+- Ordered.
+- Reproducible.
+- Reviewed.
+- Reversible where practical.
+- Compatible with the current application during deployment.
+
+For PostgreSQL, use migration scripts.
+
+For MongoDB, use versioned migration transformations and index management.
+
+For JSON, use versioned document transformations.
+
+A deployment must not silently destroy existing data or recreate the production database.
+
+---
+
+# PART VIII — GITHUB APP AND DEVELOPER OPERATIONS
+
+## 16. Developer workspace
+
+DORMEX should eventually provide a controlled developer/maintainer integration layer.
+
+This is not another institutional user role.
+
+It is a technical operations surface with its own authentication, permissions, audit records, and integration boundaries.
+
+It must never grant developers automatic access to private student records.
+
+### 16.1 Developer capabilities
+
+Potential capabilities:
+
+- Connect GitHub repositories.
+- Inspect repository metadata.
+- Select allowed branches.
+- View commits.
+- View pull requests.
+- Inspect CI status.
+- View deployment status.
+- Read application logs.
+- Read operational health information.
+- Review migration status.
+- Manage permitted configuration.
+- Trigger approved maintenance workflows.
+- Generate deployment summaries.
+- Open issues for identified problems.
+
+### 16.2 GitHub App integration
+
+Prefer a dedicated GitHub App over storing a developer's personal GitHub access token.
+
+The GitHub App should be installed only on explicitly selected repositories.
+
+Use narrowly scoped permissions.
+
+Potential permissions, depending on the features enabled:
+
+- Repository metadata: read.
+- Contents: read, with write only when commit operations are authorized.
+- Pull requests: read/write if PR creation is required.
+- Checks: read.
+- Commit statuses: read.
+- Issues: read/write if issue management is required.
+- Actions: read for workflow inspection.
+- Deployments: read if deployment tracking is required.
+
+Do not request organization administration, account administration, or unrelated repository permissions.
+
+Webhook subscriptions should be limited to relevant events.
+
+### 16.3 Branch-based operations
+
+The developer integration must use an explicit branch policy.
+
+Example:
+
+- `main`: protected production integration branch.
+- `develop`: shared development integration branch, if adopted.
+- `feature/*`: individual features.
+- `fix/*`: bug fixes.
+- `docs/*`: documentation.
+- `release/*`: controlled release preparation.
+- `hotfix/*`: urgent production corrections.
+
+The exact branching model must be configurable.
+
+The application should not assume every repository uses the same branch names.
+
+### 16.4 Safe GitHub workflow
+
+A controlled automated workflow should look like this:
+
+1. Developer selects a connected repository.
+2. DORMEX identifies the repository and allowed branches.
+3. Developer chooses a permitted task.
+4. The integration inspects relevant files.
+5. Changes are generated or prepared.
+6. A diff is shown.
+7. Permissions and protected-file restrictions are checked.
+8. The user authorizes the write operation.
+9. Changes are committed to an allowed branch.
+10. CI checks run.
+11. Results and logs are collected.
+12. A pull request may be created.
+13. Human review occurs.
+14. Merge and deployment remain separately controlled.
+
+The default must be branch-based development, not direct modification of production code.
+
+### 16.5 Commit controls
+
+Every automated commit should include:
+
+- Repository.
+- Branch.
+- Commit message.
+- Author/application identity.
+- Changed files.
+- Diff summary.
+- Related issue or task, where available.
+- Timestamp.
+- Workflow identity.
+
+Never blindly stage every file.
+
+Do not commit:
+
+- Environment files.
+- Secrets.
+- Local databases.
+- Private student data.
+- Generated temporary files.
+- Unrelated user modifications.
+
+### 16.6 Pull requests
+
+PR generation should include:
+
+- Purpose.
+- Summary of changes.
+- Affected modules.
+- Migration implications.
+- Security implications.
+- Test and build status.
+- Known limitations.
+- Rollback considerations.
+
+Protected branches should require the configured checks and human approvals.
+
+### 16.7 Logs and workflow visibility
+
+The developer workspace should display:
+
+- Commit history.
+- PR activity.
+- CI workflow status.
+- Failed checks.
+- Deployment events.
+- Application health.
+- Migration events.
+- Relevant application errors.
+- Integration failures.
+
+Logs should be searchable and filterable by:
+
+- Time.
+- Environment.
+- Service.
+- Severity.
+- Request ID.
+- Deployment.
+- Workflow run.
+- Branch or commit.
+
+Secrets, tokens, passwords, personal documents and sensitive student information must be redacted.
+
+### 16.8 Automation safety
+
+GitHub automation must not be able to:
+
+- Bypass branch protection.
+- Push directly to protected branches without authorization.
+- Deploy production automatically without an approved deployment policy.
+- Exfiltrate repository secrets.
+- Execute arbitrary user-supplied commands without a controlled execution environment.
+- Modify production data.
+- Change institutional authorization rules without review.
+
+A code-writing agent, GitHub App and deployment system should be separate trust boundaries.
+
+---
+
+# PART IX — LOGGING, MONITORING AND MAINTENANCE
+
+## 17. Operational observability
+
+DORMEX should have a unified operational visibility model.
+
+The application should distinguish several types of records.
+
+### Application logs
+
+For diagnosing runtime behavior:
+
+- Request received.
+- Request completed.
+- Error occurred.
+- Dependency unavailable.
+- External service failed.
+
+### Audit records
+
+For institutional accountability:
+
+- Warden appointed.
+- Deputy revoked.
+- Building approved.
+- Allocation confirmed.
+- Fee recorded.
+- Clearance issued.
+
+### Security events
+
+For security monitoring:
+
+- Failed authentication.
+- Unauthorized action.
+- Permission denied.
+- Suspicious access pattern.
+- Role revocation.
+- Session invalidation.
+
+### Developer workflow logs
+
+For technical operations:
+
+- GitHub repository connected.
+- Branch selected.
+- Commit created.
+- PR opened.
+- CI failed.
+- Deployment completed.
+- Migration executed.
+
+These records should have separate retention and access policies.
+
+### Request correlation
+
+Each request should have a correlation identifier.
+
+This allows an administrator or developer to trace:
+
+Frontend request → Backend request → Database operation → Result.
+
+The identifier must not expose sensitive data.
+
+## 18. Backup and recovery
+
+Support:
+
+- Scheduled database backups.
+- Backup verification.
+- Exportable institutional data.
+- Restore procedures.
+- Migration recovery.
+- Disaster-recovery documentation.
+
+Backups must be protected and tested.
+
+An exported JSON file is not automatically a verified backup.
+
+Restoration should include integrity checks and relationship validation.
+
+## 19. Maintenance operations
+
+Controlled maintenance capabilities may include:
+
+- Database migration execution.
+- Index management.
+- Health diagnostics.
+- Cache invalidation where applicable.
+- Background-job inspection.
+- Failed-job recovery.
+- Backup verification.
+- Configuration validation.
+- Deployment rollback.
+
+Destructive operations must require explicit authorization and appropriate safeguards.
+
+---
+
+# PART X — SYSTEM ARCHITECTURE AND BOUNDARIES
+
+## 20. Proposed logical architecture
+
+DORMEX should be divided into independent logical layers.
+
+### Presentation layer
+
+- Student interface.
+- Hostel Office interface.
+- Warden interface.
+- Deputy interface.
+- Executive interface.
+- Restricted developer interface.
+
+### API and access layer
+
+- Authentication.
+- Authorization.
+- Input validation.
+- API versioning.
+- Rate limiting.
+- Request correlation.
+- Response normalization.
+
+### Domain services
+
+- Student management.
+- Applications.
+- Eligibility.
+- Building management.
+- Accommodation inventory.
+- Allocation.
+- Waiting room.
+- Governance.
+- Fees.
+- Documents.
+- Requests.
+- Notifications.
+- Audit.
+
+### Persistence layer
+
+- PostgreSQL adapter.
+- MongoDB adapter.
+- JSON adapter.
+- Data import/export.
+- Migration/version management.
+
+### Integration layer
+
+- GitHub App.
+- Hosting provider integrations.
+- Notification providers.
+- Payment providers, where enabled.
+- File/object storage.
+- Monitoring and logging.
+
+### Operations layer
+
+- Environment configuration.
+- Deployment.
+- Health checks.
+- Backups.
+- Recovery.
+- Developer workflows.
+
+The domain layer must not depend directly on Vercel, Render, Neon, MongoDB drivers, GitHub credentials, or frontend components.
+
+---
+
+# PART XI — SECURITY AND PRIVACY
+
+## 21. Security requirements
+
+Security must be applied consistently across all interfaces and integrations.
+
+### Institutional authorization
+
+- Chief Warden: institution-wide authority.
+- Warden: assigned building.
+- Deputy: delegated building scope.
+- Hostel Office: operational scope.
+- Student: self-scoped access.
+- Developer: technical operations only, with no automatic institutional authority.
+
+### Data privacy
+
+Student records, documents, fee information, and accommodation details are sensitive.
+
+The platform must enforce:
+
+- Minimum necessary access.
+- Secure file access.
+- Role-scoped search.
+- Protected exports.
+- Sensitive-log redaction.
+- Secure session handling.
+- Revocation and invalidation.
+- Controlled backups.
+
+### Authentication
+
+Authentication must use the project's approved authentication model.
+
+Do not reintroduce removed demo-specific runtime functionality or WebAuthn/passkey functionality without explicit approval.
+
+### Integration security
+
+- GitHub App credentials remain server-side.
+- Database credentials remain server-side.
+- Deployment credentials remain secret.
+- Webhook signatures must be verified.
+- External integration permissions must be minimal.
+- Production operations must require explicit authorization.
+
+---
+
+# PART XII — CONFIGURATION AND EXTENSIBILITY
+
+## 22. Institutional configuration
+
+DORMEX should distinguish institutional policy from hard-coded application behavior.
+
+Potential configurable settings:
+
+- Institution identity.
+- Hostel buildings.
+- Academic years.
+- Admission cycles.
+- Allocation pools.
+- Capacity.
+- Priority windows.
+- Eligibility criteria.
+- Turn duration.
+- Applicable hostel rules.
+- Document requirements.
+- Fee categories.
+- Clearance requirements.
+- Notification channels.
+
+However, configuration must not allow an administrator to disable essential security, capacity integrity, auditability, or authorization invariants.
+
+## 23. Feature modularity
+
+The application should be organized so modules can be enabled, configured, or expanded without breaking unrelated functionality.
+
+Examples:
+
+- Allocation module.
+- Hostel Office module.
+- Building management.
+- Fee module.
+- Document module.
+- Student services.
+- Developer integration.
+
+A module being unavailable must not cause unrelated core services to fail.
+
+---
+
+# PART XIII — END-TO-END PLATFORM WORKFLOWS
+
+## 24. Example: New building becomes operational
+
+1. Hostel Office creates a building proposal.
+2. Office defines floors, rooms, cots and capacities.
+3. Office attaches the floor plan.
+4. Office submits the proposal.
+5. Chief Warden reviews it.
+6. Chief Warden approves or rejects it.
+7. Approved building becomes active when ready.
+8. Chief Warden appoints its Warden.
+9. Warden appoints a Deputy if required.
+10. Building inventory becomes available to the applicable hostel operations.
+11. Allocation can use the building only when its lifecycle state permits it.
+
+## 25. Example: Student receives accommodation
+
+1. Student registers.
+2. Student completes an application.
+3. Documents are submitted.
+4. Hostel Office verifies the documents.
+5. Eligibility is determined.
+6. Student enters the applicable allocation process.
+7. Student joins the correct waiting room.
+8. Backend determines the queue position.
+9. Student receives a turn.
+10. Student views eligible seats.
+11. Student confirms a seat.
+12. Allocation is persisted.
+13. Seat becomes unavailable to other candidates.
+14. Student sees accommodation information.
+15. Hostel Office completes applicable admission formalities.
+16. Key dispatch and check-in are recorded.
+
+## 26. Example: Deputy action is reviewed
+
+1. Deputy performs an authorized building-level operation.
+2. The operation is recorded.
+3. Warden receives the relevant activity.
+4. Warden inspects the action.
+5. Warden accepts it or uses an authorized override.
+6. The original action remains in the history.
+7. The review or override is recorded separately.
+8. The final operational state is updated.
+
+## 27. Example: Developer fixes an application problem
+
+1. Authorized maintainer opens the DORMEX developer workspace.
+2. Selects a connected GitHub repository.
+3. Selects an allowed feature or fix branch.
+4. Inspects relevant application code and logs.
+5. Prepares a change.
+6. Reviews the diff.
+7. Authorizes the commit.
+8. GitHub App creates the commit on the selected branch.
+9. CI checks run.
+10. Results are displayed.
+11. A PR is opened if required.
+12. Human review and approval occur.
+13. Deployment is separately authorized.
+14. Deployment logs and health are monitored.
+
+---
+
+# PART XIV — PRODUCT ACCEPTANCE PRINCIPLES
+
+## 28. What makes DORMEX complete?
+
+A module should not be considered complete merely because its page exists.
+
+It should have:
+
+- A defined user.
+- A defined purpose.
+- A defined permission boundary.
+- A defined workflow.
+- Valid state transitions.
+- Backend enforcement.
+- Persistent records.
+- Error handling.
+- Auditability where appropriate.
+- Integration with related modules.
+- Clear status visibility.
+
+Examples:
+
+A building-management page is incomplete if a building can be marked active without the required institutional approval.
+
+An allocation page is incomplete if a student can select a seat but the allocation does not persist.
+
+A fee page is incomplete if it displays a payment as successful without a reliable payment record.
+
+A Deputy dashboard is incomplete if its user can access another building by changing an identifier.
+
+A developer workspace is incomplete if it can display commits but cannot distinguish failed CI from successful deployment.
+
+---
+
+# PART XV — IMPORTANT IMPLEMENTATION DISTINCTIONS
+
+## 29. Established DORMEX decisions
+
+The following come from our previously established product discussions:
+
+- One Chief Warden/SUPER_ADMIN.
+- Building-scoped Wardens.
+- Deputies controlled by their supervising Wardens.
+- Hostel Office as a separate operational authority.
+- Student self-scoped access.
+- Hostel Office building and floor-plan proposals.
+- Chief Warden building approval and staff assignments.
+- Warden review and override of Deputy actions.
+- Building lifecycle: PROPOSED → SUBMITTED → APPROVED → ACTIVE, with REJECTED/INACTIVE alternatives.
+- Allocation only against buildings in the permitted approved/active lifecycle.
+- Student registration and priority-aware allocation.
+- Room allocation and waiting-room turns.
+- Student complaints and room-change requests.
+- Wishlist/invitation concepts.
+- Append-only audit history separate from mutable workflow state.
+- The 20 / 15 / 5 allocation capacity policy.
+- Priority-window release.
+- Pool isolation and concurrency safety.
+- Removal of demo-specific runtime functionality.
+- No reintroduction of WebAuthn/passkeys without approval.
+
+## 30. Proposed platform extensions requiring implementation decisions
+
+The following are part of the desired versatility and platform map, but must not be represented as already implemented:
+
+- PostgreSQL/MongoDB/JSON storage adapters.
+- Portable institutional data import/export.
+- Provider-independent hosting configuration.
+- Multiple deployment profiles.
+- GitHub App integration.
+- Branch-based automated commits.
+- Pull-request generation.
+- CI and deployment visibility.
+- Unified developer workspace.
+- Centralized log exploration.
+- Configurable monitoring integrations.
+- Extended backup and restore automation.
+- Expanded notification providers.
+- Payment-provider integrations.
+- Automated maintenance workflows.
+
+These should be introduced in controlled phases.
+
+---
+
+# FINAL PRODUCT VISION
+
+DORMEX should become a complete, modular, institution-oriented hostel-management platform.
+
+For students, it provides a transparent and connected hostel experience.
+
+For Hostel Office, it provides a structured operational workspace.
+
+For Wardens and Deputies, it provides building-level management and delegated operations.
+
+For the Chief Warden, it provides institutional governance and oversight.
+
+For authorized developers and maintainers, it provides safe, auditable technical operations and integrations.
+
+For institutions, it provides the freedom to choose supported databases, hosting providers, deployment configurations and development workflows without changing the underlying hostel business rules.
+
+**The most important architectural rule: DORMEX's institutional logic must remain independent of the technology provider running it.**
+
+Changing PostgreSQL to MongoDB, Render to another backend host, or Vercel to another frontend host must not change how a student receives a seat, how a Warden controls a building, or how the Chief Warden governs the institution.
+
+## **How I would organize the actual product**
+
+There is one architectural decision I'd strongly preserve: **don't make the Developer workspace another tab inside the Chief Warden dashboard.**
+
+It should be a separate, restricted control plane.
+
+## **DORMEX platform structure**
+
+**Institutional application**
+
+Student · Hostel Office · Deputy · Warden · Chief Warden
+
+Hostel operations, accommodation, governance and student services.
+
+**Shared domain platform**
+
+Identity · Permissions · Allocation · Buildings · Students · Audit · Notifications
+
+Common business rules and data contracts.
+
+**Data layer**
+
+PostgreSQL · MongoDB · JSON
+
+**Hosting layer**
+
+Render · Vercel · Other providers
+
+**Restricted developer control plane**
+
+GitHub App · Branches · Commits · PRs · CI · Deployment · Logs · Backups
+
+Technical operations, isolated from institutional authority.
+
+## **The recommended order of building this vision**
+
+I would not try to implement all these integrations simultaneously. The sensible sequence is:
+
+1. **Complete institutional product:** student, Hostel Office, Deputy, Warden and Chief Warden workflows must connect end to end.
+2. **Domain and data abstraction:** define common entities, service interfaces, and storage capabilities while retaining reliable PostgreSQL operation.
+3. **Portability:** implement JSON export/import, then MongoDB support with equivalent integrity guarantees.
+4. **Deployment portability:** introduce provider-neutral environment configuration and deployment profiles.
+5. **Developer control plane:** GitHub App, branch-based commits, PRs, CI status and controlled deployment operations.
+6. **Operational maturity:** structured logs, monitoring, backup verification, recovery and maintenance tools.
+
+**One particularly important rule:** portability must never weaken allocation correctness. If a selected storage provider cannot guarantee safe concurrent seat allocation, DORMEX must refuse to enable that production allocation mode rather than silently accepting inconsistent data.
+
+This gives us a much clearer target: not merely a hostel-management website, but a **portable institutional software platform with a complete hostel domain and a controlled developer operations ecosystem**.&#x20;
