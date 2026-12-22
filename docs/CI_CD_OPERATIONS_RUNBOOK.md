@@ -71,4 +71,4 @@ Enforced automatically by `scripts/ci/scan-secrets-and-audit.ts`:
 ## 4. Debugging Failures & Artifacts
 1. **Playwright E2E Failure**: Download `playwright-failure-artifacts-<run_id>` (retained 7 days) and inspect `e2e-failure.png` + `npx playwright show-trace e2e-failure-trace.zip`.
 2. **Test Failures**: Download `core-test-reports-<run_id>` (`core-junit.xml`) or `mongo-test-reports-<run_id>`.
-3. **Lockfile Sync Failure**: Run `npm install --package-lock-only --no-audit --no-fund` whenever `package.json` changes and commit `package-lock.json`.
+3. **Lockfile Sync & Cross-Platform Optional Dependency Failure**: Never regenerate `package-lock.json` on top of a single-OS `node_modules/` directory. Generate cleanly from `package.json` alone (e.g., inside a temp dir with `cp package.json /tmp/lockgen && cd /tmp/lockgen && npm install --package-lock-only --no-audit --no-fund`), copy the regenerated `package-lock.json` back, and verify with `npm run check:ci-config && npm ci`.

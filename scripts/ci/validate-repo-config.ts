@@ -62,6 +62,38 @@ if (pkgRaw && lockRaw) {
       }
     }
   }
+  // Ensure package-lock.json includes cross-platform optional native binaries (Linux x64, Windows x64, macOS arm64)
+  const lockPkgKeys = new Set(Object.keys(lock.packages || {}));
+  const requiredCrossPlatformNativePackages = [
+    'node_modules/@tailwindcss/oxide-linux-x64-gnu',
+    'node_modules/@tailwindcss/oxide-win32-x64-msvc',
+    'node_modules/@tailwindcss/oxide-darwin-arm64',
+    'node_modules/@esbuild/linux-x64',
+    'node_modules/@esbuild/win32-x64',
+    'node_modules/@esbuild/darwin-arm64',
+    'node_modules/lightningcss-linux-x64-gnu',
+    'node_modules/lightningcss-win32-x64-msvc',
+    'node_modules/lightningcss-darwin-arm64',
+    'node_modules/@oxlint/binding-linux-x64-gnu',
+    'node_modules/@oxlint/binding-win32-x64-msvc',
+    'node_modules/@oxlint/binding-darwin-arm64',
+    'node_modules/@rolldown/binding-linux-x64-gnu',
+    'node_modules/@rolldown/binding-win32-x64-msvc',
+    'node_modules/@rolldown/binding-darwin-arm64',
+    'node_modules/@rollup/rollup-linux-x64-gnu',
+    'node_modules/@rollup/rollup-win32-x64-msvc',
+    'node_modules/@rollup/rollup-darwin-arm64',
+    'node_modules/@typescript/typescript-linux-x64',
+    'node_modules/@typescript/typescript-win32-x64',
+    'node_modules/@typescript/typescript-darwin-arm64',
+  ];
+  for (const nativePkg of requiredCrossPlatformNativePackages) {
+    if (!lockPkgKeys.has(nativePkg)) {
+      fail(
+        `package-lock.json is missing cross-platform optional dependency "${nativePkg}". Regenerate lockfile cleanly without an existing single-OS node_modules directory.`
+      );
+    }
+  }
   for (const requiredScript of [
     'build',
     'build:frontend',
