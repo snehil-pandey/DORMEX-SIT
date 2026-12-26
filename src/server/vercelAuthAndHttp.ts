@@ -219,7 +219,8 @@ export function applyCorsAndCheckOrigin(
   res: VercelLikeResponse,
   options?: { allowServerToServerNoOrigin?: boolean }
 ): boolean {
-  const originHeader = String(req.headers.origin || '').trim();
+  const headers = req.headers || {};
+  const originHeader = String(headers.origin || '').trim();
   const allowed = buildAllowedOrigins();
 
   res.setHeader('Vary', 'Origin');
@@ -240,7 +241,7 @@ export function applyCorsAndCheckOrigin(
     return false;
   }
 
-  const requestHost = String(req.headers['x-forwarded-host'] || req.headers.host || '').trim();
+  const requestHost = String(headers['x-forwarded-host'] || headers.host || '').trim();
   const isSameHost =
     Boolean(requestHost) &&
     (normalized === `https://${requestHost.toLowerCase()}` ||
@@ -256,7 +257,7 @@ export function applyCorsAndCheckOrigin(
 }
 
 export function extractBearerToken(req: VercelLikeRequest): string | null {
-  const header = String(req.headers.authorization || '').trim();
+  const header = String(req.headers?.authorization || '').trim();
   if (!header.toLowerCase().startsWith('bearer ')) return null;
   const token = header.slice(7).trim();
   return token.length > 0 ? token : null;

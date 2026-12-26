@@ -16,7 +16,8 @@
   "include": [
     "./**/*.ts",
     "../src/server/vercelAuthAndHttp.ts",
-    "../src/server/firebaseAdminAllocation.ts"
+    "../src/server/firebaseAdminAllocation.ts",
+    "../src/server/vercelHandlers/**/*.ts"
   ],
   "exclude": ["../dist", "../dist-server", "../node_modules"]
 }

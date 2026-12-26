@@ -2,8 +2,7 @@
  * @license
  * SPDX-License-Identifier: Apache-2.0
  *
- * Vercel Serverless Function: GET /api/health
- * Reports Firebase Admin & Spark/Vercel runtime capabilities without exposing secrets.
+ * Handler: GET /api/health
  */
 
 import {
@@ -12,18 +11,14 @@ import {
   sendJson,
   type VercelLikeRequest,
   type VercelLikeResponse,
-} from '../src/server/vercelAuthAndHttp.js';
+} from '../vercelAuthAndHttp.js';
+import { handlePreflight } from './routeUtils.js';
 
-export default async function handler(
+export async function handleHealth(
   req: VercelLikeRequest,
   res: VercelLikeResponse
 ): Promise<void> {
-  if (req.method === 'OPTIONS') {
-    applyCorsAndCheckOrigin(req, res);
-    res.statusCode = 204;
-    res.end();
-    return;
-  }
+  if (handlePreflight(req, res)) return;
   if (req.method !== 'GET' && req.method !== 'HEAD') {
     sendJson(res, 405, { ok: false, error: { code: 'METHOD_NOT_ALLOWED', message: 'Use GET.' } });
     return;

@@ -24,9 +24,10 @@ import {
   previewBulkOrdinaryUsersImport,
 } from './threeTierIdentityEngine';
 import { createInitialPlatformState } from './seed';
-import slugHandler from '../../api/v1/public/institutions/[slug]';
-import institutionRequestsHandler from '../../api/v1/institution-requests';
-import institutionRequestStatusHandler from '../../api/v1/institution-requests/[requestId]';
+import publicRouter from '../../api/public';
+import authRouter from '../../api/auth';
+import allocationRouter from '../../api/allocation';
+import adminRouter from '../../api/admin';
 import type { VercelLikeRequest, VercelLikeResponse } from '../server/vercelAuthAndHttp';
 
 function makeMockReqRes(method: string, url: string, query: Record<string, string> = {}) {
@@ -69,27 +70,83 @@ test('Vercel dynamic /api/v1/public/institutions/[slug] enforces method, slug fo
 
   try {
     // Unsupported method -> 405
-    const badMethod = makeMockReqRes('POST', '/api/v1/public/institutions/demo-clg', { slug: 'demo-clg' });
-    await slugHandler(badMethod.req, badMethod.res);
+    const badMethod = makeMockReqRes('POST', '/api/v1/public/institutions/demo-clg', {
+      __route: '/api/v1/public/institutions/demo-clg',
+    });
+    await publicRouter(badMethod.req, badMethod.res);
     assert.equal(badMethod.res.statusCode, 405);
     assert.equal(badMethod.getJson()?.error?.code, 'METHOD_NOT_ALLOWED');
 
     // Invalid slug -> 400
-    const badSlug = makeMockReqRes('GET', '/api/v1/public/institutions/../../etc', { slug: '../etc' });
-    await slugHandler(badSlug.req, badSlug.res);
+    const badSlug = makeMockReqRes('GET', '/api/v1/public/institutions/invalid_slug!', {
+      __route: '/api/v1/public/institutions/invalid_slug!',
+    });
+    await publicRouter(badSlug.req, badSlug.res);
     assert.equal(badSlug.res.statusCode, 400);
     assert.equal(badSlug.getJson()?.error?.code, 'INVALID_INSTITUTION_SLUG');
 
     // Valid slug without Firebase Admin env -> honest 503
-    const unconf = makeMockReqRes('GET', '/api/v1/public/institutions/my-college', { slug: 'my-college' });
-    await slugHandler(unconf.req, unconf.res);
+    const unconf = makeMockReqRes('GET', '/api/v1/public/institutions/my-college', {
+      __route: '/api/v1/public/institutions/my-college',
+    });
+    await publicRouter(unconf.req, unconf.res);
     assert.equal(unconf.res.statusCode, 503);
     assert.equal(unconf.getJson()?.error?.code, 'FIREBASE_ADMIN_UNCONFIGURED');
+
+    // Cross-boundary protection: public router strictly rejects admin/allocation/cron paths
+    const blockedAdmin = makeMockReqRes('POST', '/api/admin/claims', { __route: '/api/admin/claims' });
+    await publicRouter(blockedAdmin.req, blockedAdmin.res);
+    assert.equal(blockedAdmin.res.statusCode, 404);
+    assert.equal(blockedAdmin.getJson()?.error?.code, 'API_ENDPOINT_NOT_FOUND');
+
+    const blockedAlloc = makeMockReqRes('POST', '/api/allocation/confirm', { __route: '/api/allocation/confirm' });
+    await authRouter(blockedAlloc.req, blockedAlloc.res);
+    assert.equal(blockedAlloc.res.statusCode, 404);
+
+    // Public health, firebase-config, public-context, and auth/session return 200 JSON without Admin creds
+    const health = makeMockReqRes('GET', '/api/health', { __route: '/api/health' });
+    await publicRouter(health.req, health.res);
+    assert.equal(health.res.statusCode, 200);
+    assert.equal(health.getJson()?.ok, true);
+
+    const pubCtx = makeMockReqRes('GET', '/api/auth/public-context', { __route: '/api/auth/public-context' });
+    await publicRouter(pubCtx.req, pubCtx.res);
+    assert.equal(pubCtx.res.statusCode, 200);
+    assert.equal(pubCtx.getJson()?.ok, true);
+
+    const session = makeMockReqRes('GET', '/api/v1/auth/session', { __route: '/api/v1/auth/session' });
+    await authRouter(session.req, session.res);
+    assert.equal(session.res.statusCode, 200);
+    assert.equal(session.getJson()?.authenticated, false);
+
+    // Verify allocation & admin routers reject public routes
+    const badAlloc = makeMockReqRes('GET', '/api/health', { __route: '/api/health' });
+    await allocationRouter(badAlloc.req, badAlloc.res);
+    assert.equal(badAlloc.res.statusCode, 404);
+
+    const badAdmin = makeMockReqRes('GET', '/api/health', { __route: '/api/health' });
+    await adminRouter(badAdmin.req, badAdmin.res);
+    assert.equal(badAdmin.res.statusCode, 404);
   } finally {
     if (saved.proj !== undefined) process.env.FIREBASE_ADMIN_PROJECT_ID = saved.proj;
     if (saved.email !== undefined) process.env.FIREBASE_ADMIN_CLIENT_EMAIL = saved.email;
     if (saved.key !== undefined) process.env.FIREBASE_ADMIN_PRIVATE_KEY = saved.key;
   }
+});
+
+test('Vercel api/ entry points stay strictly under Hobby 12-function limit', () => {
+  const apiDir = path.resolve(process.cwd(), 'api');
+  const found: string[] = [];
+  const walk = (dir: string) => {
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) walk(full);
+      else if (entry.name.endsWith('.ts') && !entry.name.startsWith('_')) found.push(full);
+    }
+  };
+  walk(apiDir);
+  assert.ok(found.length > 0 && found.length <= 12, `Expected 1..12 Vercel functions, found ${found.length}`);
+  assert.equal(found.length, 5);
 });
 
 test('Vercel /api/v1/institution-requests and [requestId] validate inputs and return structured JSON 503 when Firebase Admin is unconfigured', async () => {
@@ -104,54 +161,60 @@ test('Vercel /api/v1/institution-requests and [requestId] validate inputs and re
 
   try {
     // POST with invalid email -> 400 JSON
-    const badEmail = makeMockReqRes('POST', '/api/v1/institution-requests');
+    const badEmail = makeMockReqRes('POST', '/api/v1/institution-requests', {
+      __route: '/api/v1/institution-requests',
+    });
     (badEmail.req as any).body = {
       institutionName: 'Sample College',
       officialEmail: 'not-an-email',
       contactFullName: 'Admin User',
     };
-    await institutionRequestsHandler(badEmail.req, badEmail.res);
+    await publicRouter(badEmail.req, badEmail.res);
     assert.equal(badEmail.res.statusCode, 400);
     assert.equal(badEmail.getJson()?.error?.code, 'VALIDATION_ERROR');
 
     // POST with reserved slug -> 422 JSON
-    const reserved = makeMockReqRes('POST', '/api/v1/institution-requests');
+    const reserved = makeMockReqRes('POST', '/api/v1/institution-requests', {
+      __route: '/api/v1/institution-requests',
+    });
     (reserved.req as any).body = {
       institutionName: 'Admin Portal',
       requestedSlug: 'admin',
       officialEmail: 'admin@college.edu',
       contactFullName: 'Admin User',
     };
-    await institutionRequestsHandler(reserved.req, reserved.res);
+    await publicRouter(reserved.req, reserved.res);
     assert.equal(reserved.res.statusCode, 422);
     assert.equal(reserved.getJson()?.error?.code, 'INVALID_SLUG');
 
     // POST valid body without Firebase Admin env -> honest 503 JSON (not plain-text 404)
-    const unconfPost = makeMockReqRes('POST', '/api/v1/institution-requests');
+    const unconfPost = makeMockReqRes('POST', '/api/v1/institution-requests', {
+      __route: '/api/v1/institution-requests',
+    });
     (unconfPost.req as any).body = {
       institutionName: 'Sample Engineering College',
       requestedSlug: 'sample-eng',
       officialEmail: 'registrar@sample-eng.edu',
       contactFullName: 'Registrar Name',
     };
-    await institutionRequestsHandler(unconfPost.req, unconfPost.res);
+    await publicRouter(unconfPost.req, unconfPost.res);
     assert.equal(unconfPost.res.statusCode, 503);
     assert.equal(unconfPost.getJson()?.error?.code, 'FIREBASE_ADMIN_UNCONFIGURED');
 
     // GET status missing accessCode -> 400 JSON
     const missingCode = makeMockReqRes('GET', '/api/v1/institution-requests/DORMEX-REQ-2026-AB12', {
-      requestId: 'DORMEX-REQ-2026-AB12',
+      __route: '/api/v1/institution-requests/DORMEX-REQ-2026-AB12',
     });
-    await institutionRequestStatusHandler(missingCode.req, missingCode.res);
+    await publicRouter(missingCode.req, missingCode.res);
     assert.equal(missingCode.res.statusCode, 400);
     assert.equal(missingCode.getJson()?.error?.code, 'VERIFICATION_CODE_REQUIRED');
 
     // GET status without Firebase Admin env -> 503 JSON
     const unconfGet = makeMockReqRes('GET', '/api/v1/institution-requests/DORMEX-REQ-2026-AB12', {
-      requestId: 'DORMEX-REQ-2026-AB12',
+      __route: '/api/v1/institution-requests/DORMEX-REQ-2026-AB12',
       accessCode: 'DXR-12345678',
     });
-    await institutionRequestStatusHandler(unconfGet.req, unconfGet.res);
+    await publicRouter(unconfGet.req, unconfGet.res);
     assert.equal(unconfGet.res.statusCode, 503);
     assert.equal(unconfGet.getJson()?.error?.code, 'FIREBASE_ADMIN_UNCONFIGURED');
   } finally {

@@ -2,11 +2,8 @@
  * @license
  * SPDX-License-Identifier: Apache-2.0
  *
- * Vercel Serverless Function: GET /api/firebase-config
- *
- * Serves ONLY public Firebase Web SDK identifiers at runtime from non-VITE_*
- * server environment variables so Vercel requires zero VITE_* variables.
- * NEVER exposes FIREBASE_ADMIN_PRIVATE_KEY, FIREBASE_ADMIN_CLIENT_EMAIL, or CRON_SECRET.
+ * Handler: GET /api/firebase-config
+ * Serves ONLY public Firebase Web SDK identifiers from server env vars.
  */
 
 import {
@@ -15,18 +12,14 @@ import {
   sendJson,
   type VercelLikeRequest,
   type VercelLikeResponse,
-} from '../src/server/vercelAuthAndHttp.js';
+} from '../vercelAuthAndHttp.js';
+import { handlePreflight } from './routeUtils.js';
 
-export default async function handler(
+export async function handleFirebaseConfig(
   req: VercelLikeRequest,
   res: VercelLikeResponse
 ): Promise<void> {
-  if (req.method === 'OPTIONS') {
-    applyCorsAndCheckOrigin(req, res);
-    res.statusCode = 204;
-    res.end();
-    return;
-  }
+  if (handlePreflight(req, res)) return;
   if (req.method !== 'GET' && req.method !== 'HEAD') {
     sendJson(res, 405, { ok: false, error: { code: 'METHOD_NOT_ALLOWED', message: 'Use GET.' } });
     return;

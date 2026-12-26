@@ -33,6 +33,54 @@
   ],
   "rewrites": [
     {
+      "source": "/api/health",
+      "destination": "/api/public?__route=/api/health"
+    },
+    {
+      "source": "/api/firebase-config",
+      "destination": "/api/public?__route=/api/firebase-config"
+    },
+    {
+      "source": "/api/auth/public-context",
+      "destination": "/api/public?__route=/api/auth/public-context"
+    },
+    {
+      "source": "/api/v1/public/institutions",
+      "destination": "/api/public?__route=/api/v1/public/institutions"
+    },
+    {
+      "source": "/api/v1/public/institutions/:slug",
+      "destination": "/api/public?__route=/api/v1/public/institutions/:slug"
+    },
+    {
+      "source": "/api/v1/institution-requests",
+      "destination": "/api/public?__route=/api/v1/institution-requests"
+    },
+    {
+      "source": "/api/v1/institution-requests/:requestId",
+      "destination": "/api/public?__route=/api/v1/institution-requests/:requestId"
+    },
+    {
+      "source": "/api/v1/auth/session",
+      "destination": "/api/auth?__route=/api/v1/auth/session"
+    },
+    {
+      "source": "/api/allocation/waiting-room",
+      "destination": "/api/allocation?__route=/api/allocation/waiting-room"
+    },
+    {
+      "source": "/api/allocation/confirm",
+      "destination": "/api/allocation?__route=/api/allocation/confirm"
+    },
+    {
+      "source": "/api/admin/claims",
+      "destination": "/api/admin?__route=/api/admin/claims"
+    },
+    {
+      "source": "/api/admin/governance",
+      "destination": "/api/admin?__route=/api/admin/governance"
+    },
+    {
       "source": "/((?!api/|assets/|favicon|robots\\.txt).*)",
       "destination": "/index.html"
     }

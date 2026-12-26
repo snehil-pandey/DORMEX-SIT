@@ -2,9 +2,9 @@
  * @license
  * SPDX-License-Identifier: Apache-2.0
  *
- * Vercel Serverless Function: GET /api/v1/public/institutions/:slug
- * Dynamically resolves a single ACTIVE institution's safe public metadata from Firestore.
- * Zero hardcoded institutions, zero mock data, zero PII, zero developer internals.
+ * Handlers:
+ * - GET /api/v1/public/institutions
+ * - GET /api/v1/public/institutions/:slug
  */
 
 import {
@@ -13,41 +13,87 @@ import {
   sendJson,
   type VercelLikeRequest,
   type VercelLikeResponse,
-} from '../../../../src/server/vercelAuthAndHttp.js';
-import { getFirebaseAdminRuntime } from '../../../../src/server/firebaseAdminAllocation.js';
+} from '../vercelAuthAndHttp.js';
+import { getFirebaseAdminRuntime } from '../firebaseAdminAllocation.js';
+import { extractQueryParam, handlePreflight } from './routeUtils.js';
+
+const DEFAULT_PUBLIC_IDENTITY = {
+  productName: 'DORMEX',
+  productTagline: 'Multi-Tenant Institutional Accommodation & Operations Platform',
+  logoMonogram: 'DX',
+};
 
 const VALID_PUBLIC_SLUG_REGEX = /^[a-z0-9][a-z0-9-]{1,40}$/;
 
-function extractSlug(req: VercelLikeRequest): string {
-  const fromQuery = req.query?.slug;
-  if (typeof fromQuery === 'string' && fromQuery.trim()) {
-    return fromQuery.trim().toLowerCase();
-  }
-  if (Array.isArray(fromQuery) && fromQuery[0]) {
-    return String(fromQuery[0]).trim().toLowerCase();
-  }
-  const urlPath = (req.url || '').split('?')[0].replace(/\/+$/, '');
-  const parts = urlPath.split('/').filter(Boolean);
-  return (parts[parts.length - 1] || '').trim().toLowerCase();
-}
-
-export default async function handler(
+export async function handlePublicInstitutionsList(
   req: VercelLikeRequest,
   res: VercelLikeResponse
 ): Promise<void> {
-  if (req.method === 'OPTIONS') {
-    applyCorsAndCheckOrigin(req, res);
-    res.statusCode = 204;
-    res.end();
-    return;
-  }
+  if (handlePreflight(req, res)) return;
   if (req.method !== 'GET' && req.method !== 'HEAD') {
     sendJson(res, 405, { ok: false, error: { code: 'METHOD_NOT_ALLOWED', message: 'Use GET.' } });
     return;
   }
 
   applyCorsAndCheckOrigin(req, res);
-  const slug = extractSlug(req);
+  const institutions: Array<Record<string, unknown>> = [];
+
+  if (getFirebaseAdminEnvConfig().configured) {
+    try {
+      const { store } = await getFirebaseAdminRuntime();
+      const activeTenants = await store.runTransaction((tx) =>
+        tx.list('tenants', [{ field: 'lifecycleState', op: '==', value: 'ACTIVE' }])
+      );
+
+      for (const entry of activeTenants) {
+        const t = entry.data;
+        const slug = String(t.slug || entry.id).trim();
+        institutions.push({
+          tenantId: String(t.tenantId || entry.id),
+          slug,
+          institutionName: String(t.institutionName || slug),
+          systemDisplayName: String(t.systemDisplayName || t.institutionName || slug),
+          institutionLogoText: String(t.institutionLogoText || slug.slice(0, 3).toUpperCase()),
+          accentColorHex: String(t.accentColorHex || '#2563EB'),
+          loginPageSubtitle: String(t.loginPageSubtitle || ''),
+          terminology: t.terminology && typeof t.terminology === 'object' ? t.terminology : {},
+          activeBuildingCount: Number(t.activeBuildingCount || 0),
+          openCycleCount: Number(t.openCycleCount || 0),
+          portalPath: `/i/${slug}`,
+          loginPath: `/i/${slug}/login`,
+        });
+      }
+    } catch {
+      // Return empty directory cleanly when Firestore is temporarily unavailable
+    }
+  }
+
+  sendJson(res, 200, {
+    ok: true,
+    platformIdentity: DEFAULT_PUBLIC_IDENTITY,
+    institutions,
+    totalActive: institutions.length,
+  });
+}
+
+export async function handlePublicInstitutionBySlug(
+  req: VercelLikeRequest,
+  res: VercelLikeResponse,
+  explicitSlug?: string
+): Promise<void> {
+  if (handlePreflight(req, res)) return;
+  if (req.method !== 'GET' && req.method !== 'HEAD') {
+    sendJson(res, 405, { ok: false, error: { code: 'METHOD_NOT_ALLOWED', message: 'Use GET.' } });
+    return;
+  }
+
+  applyCorsAndCheckOrigin(req, res);
+  const urlPath = (req.url || '').split('?')[0].replace(/\/+$/, '');
+  const parts = urlPath.split('/').filter(Boolean);
+  const slug = (explicitSlug || extractQueryParam(req, 'slug') || parts[parts.length - 1] || '')
+    .trim()
+    .toLowerCase();
+
   if (!slug || !VALID_PUBLIC_SLUG_REGEX.test(slug)) {
     sendJson(res, 400, {
       ok: false,
