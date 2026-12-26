@@ -15,12 +15,12 @@ import {
   ServerlessHttpError,
   type VercelLikeRequest,
   type VercelLikeResponse,
-} from '../../src/server/vercelAuthAndHttp';
+} from '../../src/server/vercelAuthAndHttp.js';
 import {
   applyPenaltyAuthoritative,
   authenticateBearerActor,
   getFirebaseAdminRuntime,
-} from '../../src/server/firebaseAdminAllocation';
+} from '../../src/server/firebaseAdminAllocation.js';
 
 export default async function handler(
   req: VercelLikeRequest,

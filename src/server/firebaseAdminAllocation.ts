@@ -22,7 +22,7 @@ import {
   claimsToActor,
   type ThreeTierCategory,
   type VerifiedActor,
-} from './vercelAuthAndHttp';
+} from './vercelAuthAndHttp.js';
 
 export type DocRecord = Record<string, unknown>;
 

@@ -17,12 +17,12 @@ import {
   type ThreeTierCategory,
   type VercelLikeRequest,
   type VercelLikeResponse,
-} from '../../src/server/vercelAuthAndHttp';
+} from '../../src/server/vercelAuthAndHttp.js';
 import {
   authenticateBearerActor,
   getFirebaseAdminRuntime,
   setCustomClaimsAuthoritative,
-} from '../../src/server/firebaseAdminAllocation';
+} from '../../src/server/firebaseAdminAllocation.js';
 
 export default async function handler(
   req: VercelLikeRequest,

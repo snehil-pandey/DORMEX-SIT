@@ -13,8 +13,8 @@ import {
   sendJson,
   type VercelLikeRequest,
   type VercelLikeResponse,
-} from '../../../../src/server/vercelAuthAndHttp';
-import { getFirebaseAdminRuntime } from '../../../../src/server/firebaseAdminAllocation';
+} from '../../../../src/server/vercelAuthAndHttp.js';
+import { getFirebaseAdminRuntime } from '../../../../src/server/firebaseAdminAllocation.js';
 
 const VALID_PUBLIC_SLUG_REGEX = /^[a-z0-9][a-z0-9-]{1,40}$/;
 

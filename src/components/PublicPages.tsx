@@ -105,6 +105,16 @@ export const PublicPages: React.FC<PublicPagesProps> = ({
     );
   };
 
+  const parseJsonSafe = async (res: Response) => {
+    const raw = await res.text();
+    if (!raw) return null;
+    try {
+      return JSON.parse(raw);
+    } catch {
+      return null;
+    }
+  };
+
   const handleRequestSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setSubmitError(null);
@@ -127,9 +137,12 @@ export const PublicPages: React.FC<PublicPagesProps> = ({
           notes,
         }),
       });
-      const data = await res.json();
-      if (!res.ok || !data.ok) {
-        setSubmitError(data.error?.message || 'Unable to submit access request.');
+      const data = await parseJsonSafe(res);
+      if (!res.ok || !data?.ok) {
+        setSubmitError(
+          data?.error?.message ||
+            `Service unavailable (HTTP ${res.status}). Ensure backend API endpoints and Firebase Admin credentials are deployed.`
+        );
       } else {
         setSubmittedResult({
           requestRef: data.request.requestRef,
@@ -154,9 +167,12 @@ export const PublicPages: React.FC<PublicPagesProps> = ({
     try {
       const url = `/api/v1/institution-requests/${encodeURIComponent(lookupRef.trim())}?accessCode=${encodeURIComponent(lookupCode.trim())}`;
       const res = await fetch(url);
-      const data = await res.json();
-      if (!res.ok || !data.ok) {
-        setLookupError(data.error?.message || 'Request not found or verification code invalid.');
+      const data = await parseJsonSafe(res);
+      if (!res.ok || !data?.ok) {
+        setLookupError(
+          data?.error?.message ||
+            `Unable to check request status (HTTP ${res.status}). Ensure backend API endpoints and Firebase Admin credentials are deployed.`
+        );
       } else {
         setLookupResult(data.request);
       }

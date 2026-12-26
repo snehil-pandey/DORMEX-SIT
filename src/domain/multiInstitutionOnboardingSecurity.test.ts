@@ -25,6 +25,8 @@ import {
 } from './threeTierIdentityEngine';
 import { createInitialPlatformState } from './seed';
 import slugHandler from '../../api/v1/public/institutions/[slug]';
+import institutionRequestsHandler from '../../api/v1/institution-requests';
+import institutionRequestStatusHandler from '../../api/v1/institution-requests/[requestId]';
 import type { VercelLikeRequest, VercelLikeResponse } from '../server/vercelAuthAndHttp';
 
 function makeMockReqRes(method: string, url: string, query: Record<string, string> = {}) {
@@ -83,6 +85,75 @@ test('Vercel dynamic /api/v1/public/institutions/[slug] enforces method, slug fo
     await slugHandler(unconf.req, unconf.res);
     assert.equal(unconf.res.statusCode, 503);
     assert.equal(unconf.getJson()?.error?.code, 'FIREBASE_ADMIN_UNCONFIGURED');
+  } finally {
+    if (saved.proj !== undefined) process.env.FIREBASE_ADMIN_PROJECT_ID = saved.proj;
+    if (saved.email !== undefined) process.env.FIREBASE_ADMIN_CLIENT_EMAIL = saved.email;
+    if (saved.key !== undefined) process.env.FIREBASE_ADMIN_PRIVATE_KEY = saved.key;
+  }
+});
+
+test('Vercel /api/v1/institution-requests and [requestId] validate inputs and return structured JSON 503 when Firebase Admin is unconfigured', async () => {
+  const saved = {
+    proj: process.env.FIREBASE_ADMIN_PROJECT_ID,
+    email: process.env.FIREBASE_ADMIN_CLIENT_EMAIL,
+    key: process.env.FIREBASE_ADMIN_PRIVATE_KEY,
+  };
+  delete process.env.FIREBASE_ADMIN_PROJECT_ID;
+  delete process.env.FIREBASE_ADMIN_CLIENT_EMAIL;
+  delete process.env.FIREBASE_ADMIN_PRIVATE_KEY;
+
+  try {
+    // POST with invalid email -> 400 JSON
+    const badEmail = makeMockReqRes('POST', '/api/v1/institution-requests');
+    (badEmail.req as any).body = {
+      institutionName: 'Sample College',
+      officialEmail: 'not-an-email',
+      contactFullName: 'Admin User',
+    };
+    await institutionRequestsHandler(badEmail.req, badEmail.res);
+    assert.equal(badEmail.res.statusCode, 400);
+    assert.equal(badEmail.getJson()?.error?.code, 'VALIDATION_ERROR');
+
+    // POST with reserved slug -> 422 JSON
+    const reserved = makeMockReqRes('POST', '/api/v1/institution-requests');
+    (reserved.req as any).body = {
+      institutionName: 'Admin Portal',
+      requestedSlug: 'admin',
+      officialEmail: 'admin@college.edu',
+      contactFullName: 'Admin User',
+    };
+    await institutionRequestsHandler(reserved.req, reserved.res);
+    assert.equal(reserved.res.statusCode, 422);
+    assert.equal(reserved.getJson()?.error?.code, 'INVALID_SLUG');
+
+    // POST valid body without Firebase Admin env -> honest 503 JSON (not plain-text 404)
+    const unconfPost = makeMockReqRes('POST', '/api/v1/institution-requests');
+    (unconfPost.req as any).body = {
+      institutionName: 'Sample Engineering College',
+      requestedSlug: 'sample-eng',
+      officialEmail: 'registrar@sample-eng.edu',
+      contactFullName: 'Registrar Name',
+    };
+    await institutionRequestsHandler(unconfPost.req, unconfPost.res);
+    assert.equal(unconfPost.res.statusCode, 503);
+    assert.equal(unconfPost.getJson()?.error?.code, 'FIREBASE_ADMIN_UNCONFIGURED');
+
+    // GET status missing accessCode -> 400 JSON
+    const missingCode = makeMockReqRes('GET', '/api/v1/institution-requests/DORMEX-REQ-2026-AB12', {
+      requestId: 'DORMEX-REQ-2026-AB12',
+    });
+    await institutionRequestStatusHandler(missingCode.req, missingCode.res);
+    assert.equal(missingCode.res.statusCode, 400);
+    assert.equal(missingCode.getJson()?.error?.code, 'VERIFICATION_CODE_REQUIRED');
+
+    // GET status without Firebase Admin env -> 503 JSON
+    const unconfGet = makeMockReqRes('GET', '/api/v1/institution-requests/DORMEX-REQ-2026-AB12', {
+      requestId: 'DORMEX-REQ-2026-AB12',
+      accessCode: 'DXR-12345678',
+    });
+    await institutionRequestStatusHandler(unconfGet.req, unconfGet.res);
+    assert.equal(unconfGet.res.statusCode, 503);
+    assert.equal(unconfGet.getJson()?.error?.code, 'FIREBASE_ADMIN_UNCONFIGURED');
   } finally {
     if (saved.proj !== undefined) process.env.FIREBASE_ADMIN_PROJECT_ID = saved.proj;
     if (saved.email !== undefined) process.env.FIREBASE_ADMIN_CLIENT_EMAIL = saved.email;

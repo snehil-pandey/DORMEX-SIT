@@ -12,7 +12,7 @@ import {
   sendJson,
   type VercelLikeRequest,
   type VercelLikeResponse,
-} from '../src/server/vercelAuthAndHttp';
+} from '../src/server/vercelAuthAndHttp.js';
 
 export default async function handler(
   req: VercelLikeRequest,
