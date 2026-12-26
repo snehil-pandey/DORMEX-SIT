@@ -17,6 +17,7 @@
 
 import crypto from 'node:crypto';
 import {
+  describeSafeServerError,
   getFirebaseAdminEnvConfig,
   ServerlessHttpError,
   claimsToActor,
@@ -144,25 +145,8 @@ export async function getFirebaseAdminRuntime(): Promise<{
     );
   }
 
-  const { initializeApp, getApps, getApp, cert } = await import('firebase-admin/app');
-  const { getFirestore } = await import('firebase-admin/firestore');
-  const { getAuth } = await import('firebase-admin/auth');
-
-  const app =
-    getApps().length > 0
-      ? getApp()
-      : initializeApp({
-          credential: cert({
-            projectId: cfg.projectId,
-            clientEmail: cfg.clientEmail,
-            privateKey: cfg.privateKey,
-          }),
-          databaseURL: cfg.databaseURL || undefined,
-        });
-
-  const db = getFirestore(app);
-  const adminAuth = getAuth(app);
-
+  let db: ReturnType<Awaited<typeof import('firebase-admin/firestore')>['getFirestore']>;
+  let adminAuth: ReturnType<Awaited<typeof import('firebase-admin/auth')>['getAuth']>;
   interface RtdbRef {
     set: (v: unknown) => Promise<void>;
     remove: () => Promise<void>;
@@ -170,9 +154,46 @@ export async function getFirebaseAdminRuntime(): Promise<{
   interface RtdbMirror {
     ref: (p: string) => RtdbRef;
   }
-  const rtdb: RtdbMirror | null = cfg.databaseURL
-    ? ((await import('firebase-admin/database')).getDatabase(app) as unknown as RtdbMirror)
-    : null;
+  let rtdb: RtdbMirror | null = null;
+
+  try {
+    const { initializeApp, getApps, getApp, cert } = await import('firebase-admin/app');
+    const { getFirestore } = await import('firebase-admin/firestore');
+    const { getAuth } = await import('firebase-admin/auth');
+
+    const app =
+      getApps().length > 0
+        ? getApp()
+        : initializeApp({
+            credential: cert({
+              projectId: cfg.projectId,
+              clientEmail: cfg.clientEmail,
+              privateKey: cfg.privateKey,
+            }),
+            databaseURL: cfg.databaseURL || undefined,
+          });
+
+    db = getFirestore(app);
+    adminAuth = getAuth(app);
+
+    if (cfg.databaseURL) {
+      try {
+        rtdb = (await import('firebase-admin/database')).getDatabase(app) as unknown as RtdbMirror;
+      } catch (rtdbErr) {
+        const safe = describeSafeServerError(rtdbErr);
+        console.warn('[firebase-admin] RTDB mirror disabled:', safe.code || safe.name, safe.message);
+        rtdb = null;
+      }
+    }
+  } catch (err) {
+    const safe = describeSafeServerError(err);
+    console.error('[firebase-admin] init failed:', safe.name, safe.code || '', safe.message);
+    throw new ServerlessHttpError(
+      'FIREBASE_ADMIN_INIT_FAILED',
+      'Firebase Admin could not initialize from the configured server credentials. Check FIREBASE_ADMIN_* formatting and Vercel runtime logs.',
+      503
+    );
+  }
 
   const store: TransactionalStore = {
     async runTransaction<T>(fn: (tx: FirestoreTx) => Promise<T>): Promise<T> {

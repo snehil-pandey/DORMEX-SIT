@@ -9,6 +9,7 @@
 
 import {
   applyCorsAndCheckOrigin,
+  describeSafeServerError,
   getFirebaseAdminEnvConfig,
   sendJson,
   type VercelLikeRequest,
@@ -63,7 +64,9 @@ export async function handlePublicInstitutionsList(
           loginPath: `/i/${slug}/login`,
         });
       }
-    } catch {
+    } catch (err) {
+      const safe = describeSafeServerError(err);
+      console.error('[public-institutions:list]', safe.name, safe.code || '', safe.message);
       // Return empty directory cleanly when Firestore is temporarily unavailable
     }
   }
@@ -160,7 +163,9 @@ export async function handlePublicInstitutionBySlug(
         loginPath: `/i/${resolvedSlug}/login`,
       },
     });
-  } catch {
+  } catch (err) {
+    const safe = describeSafeServerError(err);
+    console.error('[public-institutions:slug]', safe.name, safe.code || '', safe.message);
     sendJson(res, 503, {
       ok: false,
       error: {

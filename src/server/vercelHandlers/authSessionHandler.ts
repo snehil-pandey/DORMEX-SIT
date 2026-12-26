@@ -9,6 +9,7 @@
 
 import {
   applyCorsAndCheckOrigin,
+  describeSafeServerError,
   getFirebaseAdminEnvConfig,
   sendJson,
   type VercelLikeRequest,
@@ -59,7 +60,9 @@ export async function handleAuthSession(
         studentId: actor.studentId,
       },
     });
-  } catch {
+  } catch (err) {
+    const safe = describeSafeServerError(err);
+    console.error('[auth-session]', safe.name, safe.code || '', safe.message);
     sendJson(res, 200, { ok: true, authenticated: false });
   }
 }

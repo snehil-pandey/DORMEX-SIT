@@ -10,6 +10,7 @@
 import crypto from 'node:crypto';
 import {
   applyCorsAndCheckOrigin,
+  describeSafeServerError,
   getFirebaseAdminEnvConfig,
   readJsonBody,
   sendJson,
@@ -19,7 +20,7 @@ import {
   type VercelLikeResponse,
 } from '../vercelAuthAndHttp.js';
 import { getFirebaseAdminRuntime } from '../firebaseAdminAllocation.js';
-import { extractQueryParam, handlePreflight } from './routeUtils.js';
+import { extractQueryParam, handlePreflight, safeDecodePathSegment } from './routeUtils.js';
 
 const RESERVED_SLUGS = new Set([
   'api',
@@ -132,62 +133,74 @@ export async function handleSubmitInstitutionRequest(
 
   const rawAccessCode = `DXR-${crypto.randomBytes(4).toString('hex').toUpperCase()}`;
   const accessCodeHash = sha256Hex(rawAccessCode);
-  const { store } = await getFirebaseAdminRuntime();
 
-  const created = await store.runTransaction(async (tx) => {
-    const existingTenants = await tx.list('tenants', [
-      { field: 'slug', op: '==', value: candidateSlug },
-    ]);
-    if (existingTenants.length > 0) {
-      throw new ServerlessHttpError(
-        'SLUG_ALREADY_TAKEN',
-        `The institutional slug '${candidateSlug}' is already registered. Please propose an alternative slug.`,
-        409
-      );
-    }
+  let created: Record<string, unknown>;
+  try {
+    const { store } = await getFirebaseAdminRuntime();
+    created = await store.runTransaction(async (tx) => {
+      const existingTenants = await tx.list('tenants', [
+        { field: 'slug', op: '==', value: candidateSlug },
+      ]);
+      if (existingTenants.length > 0) {
+        throw new ServerlessHttpError(
+          'SLUG_ALREADY_TAKEN',
+          `The institutional slug '${candidateSlug}' is already registered. Please propose an alternative slug.`,
+          409
+        );
+      }
 
-    const nowIso = new Date().toISOString();
-    const randSuffix = crypto.randomBytes(3).toString('hex').toUpperCase();
-    const reqId = `ireq_${Date.now().toString(36)}_${crypto.randomBytes(2).toString('hex')}`;
-    const reqRef = `DORMEX-REQ-${new Date().getFullYear()}-${randSuffix}`;
+      const nowIso = new Date().toISOString();
+      const randSuffix = crypto.randomBytes(3).toString('hex').toUpperCase();
+      const reqId = `ireq_${Date.now().toString(36)}_${crypto.randomBytes(2).toString('hex')}`;
+      const reqRef = `DORMEX-REQ-${new Date().getFullYear()}-${randSuffix}`;
 
-    const desiredModules = Array.isArray(body.desiredModules)
-      ? body.desiredModules
-          .map((m) => String(m).trim().slice(0, 64))
-          .filter(Boolean)
-          .slice(0, 20)
-      : ['ALLOCATION_20_15_5', 'FLOOR_PLAN_EDITOR', 'HIERARCHY_BUILDER'];
+      const desiredModules = Array.isArray(body.desiredModules)
+        ? body.desiredModules
+            .map((m) => String(m).trim().slice(0, 64))
+            .filter(Boolean)
+            .slice(0, 20)
+        : ['ALLOCATION_20_15_5', 'FLOOR_PLAN_EDITOR', 'HIERARCHY_BUILDER'];
 
-    const record = {
-      id: reqId,
-      requestRef: reqRef,
-      accessCodeHash,
-      institutionName: cleanName,
-      requestedSlug: candidateSlug,
-      institutionType: VALID_INSTITUTION_TYPES.has(cleanType) ? cleanType : 'UNIVERSITY',
-      officialEmail: cleanEmail,
-      contactFullName: cleanContact,
-      contactRoleTitle: cleanRoleTitle || 'Institution Administrator',
-      contactPhone: body.contactPhone ? String(body.contactPhone).trim().slice(0, 32) : null,
-      officialDomain: body.officialDomain
-        ? String(body.officialDomain).trim().toLowerCase().slice(0, 120)
-        : null,
-      estimatedStudents: Math.max(1, Math.min(200_000, Number(body.estimatedStudents) || 100)),
-      estimatedBuildings: Math.max(1, Math.min(500, Number(body.estimatedBuildings) || 1)),
-      desiredModules,
-      notes: String(body.notes || '').trim().slice(0, 2000),
-      status: 'REQUESTED',
-      submittedAt: nowIso,
-      updatedAt: nowIso,
-      reviewedByDeveloperId: null,
-      reviewDecisionNotes: null,
-      provisionedTenantId: null,
-      provisionedSlug: null,
-    };
+      const record = {
+        id: reqId,
+        requestRef: reqRef,
+        accessCodeHash,
+        institutionName: cleanName,
+        requestedSlug: candidateSlug,
+        institutionType: VALID_INSTITUTION_TYPES.has(cleanType) ? cleanType : 'UNIVERSITY',
+        officialEmail: cleanEmail,
+        contactFullName: cleanContact,
+        contactRoleTitle: cleanRoleTitle || 'Institution Administrator',
+        contactPhone: body.contactPhone ? String(body.contactPhone).trim().slice(0, 32) : null,
+        officialDomain: body.officialDomain
+          ? String(body.officialDomain).trim().toLowerCase().slice(0, 120)
+          : null,
+        estimatedStudents: Math.max(1, Math.min(200_000, Number(body.estimatedStudents) || 100)),
+        estimatedBuildings: Math.max(1, Math.min(500, Number(body.estimatedBuildings) || 1)),
+        desiredModules,
+        notes: String(body.notes || '').trim().slice(0, 2000),
+        status: 'REQUESTED',
+        submittedAt: nowIso,
+        updatedAt: nowIso,
+        reviewedByDeveloperId: null,
+        reviewDecisionNotes: null,
+        provisionedTenantId: null,
+        provisionedSlug: null,
+      };
 
-    tx.set(`institutionAccessRequests/${reqId}`, record);
-    return record;
-  });
+      tx.set(`institutionAccessRequests/${reqId}`, record);
+      return record;
+    });
+  } catch (err) {
+    if (err instanceof ServerlessHttpError) throw err;
+    const safe = describeSafeServerError(err);
+    console.error('[institution-requests:submit]', safe.name, safe.code || '', safe.message);
+    throw new ServerlessHttpError(
+      'FIRESTORE_OPERATION_FAILED',
+      'Unable to save the institutional access request right now. Check Firebase Admin credentials and Firestore access in server logs.',
+      503
+    );
+  }
 
   sendJson(res, 201, {
     ok: true,
@@ -223,7 +236,7 @@ export async function handleGetInstitutionRequestStatus(
   const lookupKey =
     explicitRequestId ||
     extractQueryParam(req, 'requestId') ||
-    decodeURIComponent((parts[parts.length - 1] || '').trim());
+    safeDecodePathSegment((parts[parts.length - 1] || '').trim());
 
   const headerCode = req.headers?.['x-request-access-code'];
   const accessCode =
@@ -250,15 +263,27 @@ export async function handleGetInstitutionRequestStatus(
     );
   }
 
-  const { store } = await getFirebaseAdminRuntime();
-  const match = await store.runTransaction(async (tx) => {
-    const byId = await tx.get(`institutionAccessRequests/${lookupKey}`);
-    if (byId) return byId;
-    const byRef = await tx.list('institutionAccessRequests', [
-      { field: 'requestRef', op: '==', value: lookupKey.toUpperCase() },
-    ]);
-    return byRef[0]?.data || null;
-  });
+  let match: Record<string, unknown> | null = null;
+  try {
+    const { store } = await getFirebaseAdminRuntime();
+    match = await store.runTransaction(async (tx) => {
+      const byId = await tx.get(`institutionAccessRequests/${lookupKey}`);
+      if (byId) return byId;
+      const byRef = await tx.list('institutionAccessRequests', [
+        { field: 'requestRef', op: '==', value: lookupKey.toUpperCase() },
+      ]);
+      return byRef[0]?.data || null;
+    });
+  } catch (err) {
+    if (err instanceof ServerlessHttpError) throw err;
+    const safe = describeSafeServerError(err);
+    console.error('[institution-requests:status]', safe.name, safe.code || '', safe.message);
+    throw new ServerlessHttpError(
+      'FIRESTORE_OPERATION_FAILED',
+      'Unable to check institutional access request status right now. Check Firebase Admin credentials and Firestore access in server logs.',
+      503
+    );
+  }
 
   const presentedHash = sha256Hex(accessCode);
   const storedHash = match && typeof match.accessCodeHash === 'string' ? match.accessCodeHash : '';

@@ -33,6 +33,14 @@ export function extractQueryParam(req: VercelLikeRequest, key: string): string {
   return '';
 }
 
+export function safeDecodePathSegment(value: string): string {
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    return value;
+  }
+}
+
 export function handlePreflight(req: VercelLikeRequest, res: VercelLikeResponse): boolean {
   if (req.method === 'OPTIONS') {
     applyCorsAndCheckOrigin(req, res);

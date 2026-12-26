@@ -224,6 +224,71 @@ test('Vercel /api/v1/institution-requests and [requestId] validate inputs and re
   }
 });
 
+test('Malformed FIREBASE_ADMIN_PRIVATE_KEY returns structured 503 diagnostics (never opaque 500) and surfaces safe /api/health flags', async () => {
+  const saved = {
+    proj: process.env.FIREBASE_ADMIN_PROJECT_ID,
+    email: process.env.FIREBASE_ADMIN_CLIENT_EMAIL,
+    key: process.env.FIREBASE_ADMIN_PRIVATE_KEY,
+    dbUrl: process.env.FIREBASE_ADMIN_DATABASE_URL,
+  };
+
+  try {
+    // 1. Pasted JSON service-account object instead of PEM -> flagged safely, 503 UNCONFIGURED
+    process.env.FIREBASE_ADMIN_PROJECT_ID = 'demo-proj';
+    process.env.FIREBASE_ADMIN_CLIENT_EMAIL = 'svc@demo-proj.iam.gserviceaccount.com';
+    process.env.FIREBASE_ADMIN_PRIVATE_KEY = '{"type":"service_account","private_key":"-----BEGIN PRIVATE KEY-----..."}';
+    process.env.FIREBASE_ADMIN_DATABASE_URL = 'not-a-valid-url';
+
+    const healthJson = makeMockReqRes('GET', '/api/health', { __route: '/api/health' });
+    await publicRouter(healthJson.req, healthJson.res);
+    assert.equal(healthJson.res.statusCode, 200);
+    const h = healthJson.getJson();
+    assert.equal(h.firebaseAdminConfigured, false);
+    assert.equal(h.firebaseAdminPrivateKeyIssue, 'JSON_OBJECT_INSTEAD_OF_PEM');
+    assert.equal(h.firebaseAdminDatabaseUrlInvalid, true);
+    assert.equal(JSON.stringify(h).includes('service_account'), false);
+
+    // 2. Syntactically PEM-shaped but cryptographically invalid key -> 503 FIREBASE_ADMIN_INIT_FAILED (not 500)
+    process.env.FIREBASE_ADMIN_PRIVATE_KEY =
+      '"-----BEGIN PRIVATE KEY-----\\\\nNOT_A_REAL_KEY\\\\n-----END PRIVATE KEY-----\\\\n",';
+
+    const badKeyPost = makeMockReqRes('POST', '/api/v1/institution-requests', {
+      __route: '/api/v1/institution-requests',
+    });
+    (badKeyPost.req as any).body = {
+      institutionName: 'Sample Engineering College',
+      requestedSlug: 'sample-eng',
+      officialEmail: 'registrar@sample-eng.edu',
+      contactFullName: 'Registrar Name',
+    };
+    await publicRouter(badKeyPost.req, badKeyPost.res);
+    assert.equal(badKeyPost.res.statusCode, 503);
+    assert.equal(badKeyPost.getJson()?.error?.code, 'FIREBASE_ADMIN_INIT_FAILED');
+
+    // Public read endpoints remain 200 JSON even with broken Admin key
+    const pubCtx = makeMockReqRes('GET', '/api/auth/public-context', { __route: '/api/auth/public-context' });
+    await publicRouter(pubCtx.req, pubCtx.res);
+    assert.equal(pubCtx.res.statusCode, 200);
+
+    const pubList = makeMockReqRes('GET', '/api/v1/public/institutions', { __route: '/api/v1/public/institutions' });
+    await publicRouter(pubList.req, pubList.res);
+    assert.equal(pubList.res.statusCode, 200);
+
+    const session = makeMockReqRes('GET', '/api/v1/auth/session', { __route: '/api/v1/auth/session' });
+    await authRouter(session.req, session.res);
+    assert.equal(session.res.statusCode, 200);
+  } finally {
+    if (saved.proj !== undefined) process.env.FIREBASE_ADMIN_PROJECT_ID = saved.proj;
+    else delete process.env.FIREBASE_ADMIN_PROJECT_ID;
+    if (saved.email !== undefined) process.env.FIREBASE_ADMIN_CLIENT_EMAIL = saved.email;
+    else delete process.env.FIREBASE_ADMIN_CLIENT_EMAIL;
+    if (saved.key !== undefined) process.env.FIREBASE_ADMIN_PRIVATE_KEY = saved.key;
+    else delete process.env.FIREBASE_ADMIN_PRIVATE_KEY;
+    if (saved.dbUrl !== undefined) process.env.FIREBASE_ADMIN_DATABASE_URL = saved.dbUrl;
+    else delete process.env.FIREBASE_ADMIN_DATABASE_URL;
+  }
+});
+
 test('Bulk import rejects formula injection, plaintext passwords, prototype pollution, oversized payloads, and platform-staff email collisions', () => {
   const state = createInitialPlatformState();
   const tenantId = state.tenants[0].tenantId;

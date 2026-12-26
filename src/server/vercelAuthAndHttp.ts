@@ -50,6 +50,20 @@ export class ServerlessHttpError extends Error {
   }
 }
 
+function stripWrappingQuotes(value: string): string {
+  let cleaned = value.trim();
+  if (cleaned.endsWith(',')) {
+    cleaned = cleaned.slice(0, -1).trim();
+  }
+  if (
+    (cleaned.startsWith('"') && cleaned.endsWith('"')) ||
+    (cleaned.startsWith("'") && cleaned.endsWith("'"))
+  ) {
+    cleaned = cleaned.slice(1, -1).trim();
+  }
+  return cleaned;
+}
+
 export function getFirebaseAdminEnvConfig(): {
   configured: boolean;
   projectId: string | null;
@@ -57,27 +71,56 @@ export function getFirebaseAdminEnvConfig(): {
   privateKey: string | null;
   databaseURL: string | null;
   missingFields: string[];
+  privateKeyIssue: string | null;
+  databaseURLInvalid: boolean;
 } {
-  const projectId = (process.env.FIREBASE_ADMIN_PROJECT_ID || '').trim() || null;
-  const clientEmail = (process.env.FIREBASE_ADMIN_CLIENT_EMAIL || '').trim() || null;
-  const rawKey = (process.env.FIREBASE_ADMIN_PRIVATE_KEY || '').trim();
-  const privateKey = rawKey ? rawKey.replace(/^["']|["']$/g, '').replace(/\\n/g, '\n') : null;
-  const databaseURL = (process.env.FIREBASE_ADMIN_DATABASE_URL || '').trim() || null;
+  const projectId = stripWrappingQuotes(process.env.FIREBASE_ADMIN_PROJECT_ID || '') || null;
+  const clientEmail = stripWrappingQuotes(process.env.FIREBASE_ADMIN_CLIENT_EMAIL || '') || null;
+  const rawKey = stripWrappingQuotes(process.env.FIREBASE_ADMIN_PRIVATE_KEY || '');
+  const normalizedKey = rawKey
+    ? rawKey
+        .replace(/\r\n/g, '\n')
+        .replace(/\r/g, '\n')
+        .replace(/\\\\n/g, '\n')
+        .replace(/\\n/g, '\n')
+        .trim()
+    : null;
+
+  let privateKey: string | null = null;
+  let privateKeyIssue: string | null = null;
+  if (!normalizedKey) {
+    privateKeyIssue = 'MISSING';
+  } else if (normalizedKey.startsWith('{')) {
+    privateKeyIssue = 'JSON_OBJECT_INSTEAD_OF_PEM';
+  } else if (
+    !normalizedKey.includes('-----BEGIN') ||
+    !normalizedKey.includes('-----END') ||
+    !normalizedKey.includes('PRIVATE KEY')
+  ) {
+    privateKeyIssue = 'INVALID_PEM_BOUNDARIES';
+  } else {
+    privateKey = normalizedKey;
+  }
+
+  const rawDbUrl = stripWrappingQuotes(process.env.FIREBASE_ADMIN_DATABASE_URL || '');
+  const databaseURLInvalid =
+    Boolean(rawDbUrl) && !/^https?:\/\/\S+$/i.test(rawDbUrl);
+  const databaseURL = rawDbUrl && !databaseURLInvalid ? rawDbUrl : null;
 
   const missingFields: string[] = [];
   if (!projectId) missingFields.push('FIREBASE_ADMIN_PROJECT_ID');
   if (!clientEmail) missingFields.push('FIREBASE_ADMIN_CLIENT_EMAIL');
-  if (!privateKey || !privateKey.includes('BEGIN') || !privateKey.includes('PRIVATE KEY')) {
-    missingFields.push('FIREBASE_ADMIN_PRIVATE_KEY');
-  }
+  if (!privateKey) missingFields.push('FIREBASE_ADMIN_PRIVATE_KEY');
 
   return {
     configured: missingFields.length === 0,
     projectId,
     clientEmail,
-    privateKey: missingFields.includes('FIREBASE_ADMIN_PRIVATE_KEY') ? null : privateKey,
+    privateKey,
     databaseURL,
     missingFields,
+    privateKeyIssue,
+    databaseURLInvalid,
   };
 }
 
@@ -382,6 +425,28 @@ export function claimsToActor(decoded: Record<string, unknown>): VerifiedActor {
   };
 }
 
+export function describeSafeServerError(err: unknown): {
+  name: string;
+  code: string | null;
+  message: string;
+} {
+  if (err && typeof err === 'object') {
+    const rec = err as { name?: unknown; code?: unknown; message?: unknown };
+    return {
+      name: typeof rec.name === 'string' && rec.name ? rec.name : 'Error',
+      code:
+        typeof rec.code === 'string' || typeof rec.code === 'number'
+          ? String(rec.code)
+          : null,
+      message:
+        typeof rec.message === 'string' && rec.message
+          ? rec.message.slice(0, 300)
+          : 'Unknown error',
+    };
+  }
+  return { name: 'Error', code: null, message: String(err).slice(0, 300) };
+}
+
 export function handleServerlessError(res: VercelLikeResponse, err: unknown): void {
   if (err instanceof ServerlessHttpError) {
     sendJson(res, err.status, {
@@ -390,8 +455,8 @@ export function handleServerlessError(res: VercelLikeResponse, err: unknown): vo
     });
     return;
   }
-  const message = err instanceof Error ? err.message : 'Internal server error';
-  console.error('[vercel-api]', message);
+  const safe = describeSafeServerError(err);
+  console.error('[vercel-api]', safe.name, safe.code || '', safe.message);
   sendJson(res, 500, {
     ok: false,
     error: { code: 'INTERNAL_SERVER_ERROR', message: 'An unexpected server error occurred.' },

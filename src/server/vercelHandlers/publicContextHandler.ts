@@ -8,6 +8,7 @@
 
 import {
   applyCorsAndCheckOrigin,
+  describeSafeServerError,
   getFirebaseAdminEnvConfig,
   sendJson,
   type VercelLikeRequest,
@@ -43,7 +44,9 @@ export async function handlePublicContext(
         tx.list('tenants', [{ field: 'lifecycleState', op: '==', value: 'ACTIVE' }])
       );
       activeInstitutionCount = activeTenants.length;
-    } catch {
+    } catch (err) {
+      const safe = describeSafeServerError(err);
+      console.error('[public-context]', safe.name, safe.code || '', safe.message);
       // Keep zero count cleanly if Firestore is temporarily unreachable
     }
   }

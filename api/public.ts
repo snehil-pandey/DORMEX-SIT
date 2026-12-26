@@ -20,7 +20,11 @@ import {
   type VercelLikeRequest,
   type VercelLikeResponse,
 } from '../src/server/vercelAuthAndHttp.js';
-import { resolveApiPathname, sendNotFoundApi } from '../src/server/vercelHandlers/routeUtils.js';
+import {
+  resolveApiPathname,
+  safeDecodePathSegment,
+  sendNotFoundApi,
+} from '../src/server/vercelHandlers/routeUtils.js';
 import { handleHealth } from '../src/server/vercelHandlers/healthHandler.js';
 import { handleFirebaseConfig } from '../src/server/vercelHandlers/firebaseConfigHandler.js';
 import { handlePublicContext } from '../src/server/vercelHandlers/publicContextHandler.js';
@@ -59,7 +63,7 @@ export default async function handler(
 
     const slugMatch = /^\/api\/v1\/public\/institutions\/([^/]+)$/.exec(pathname);
     if (slugMatch) {
-      await handlePublicInstitutionBySlug(req, res, decodeURIComponent(slugMatch[1]));
+      await handlePublicInstitutionBySlug(req, res, safeDecodePathSegment(slugMatch[1]));
       return;
     }
 
@@ -70,7 +74,7 @@ export default async function handler(
 
     const reqMatch = /^\/api\/v1\/institution-requests\/([^/]+)$/.exec(pathname);
     if (reqMatch) {
-      await handleGetInstitutionRequestStatus(req, res, decodeURIComponent(reqMatch[1]));
+      await handleGetInstitutionRequestStatus(req, res, safeDecodePathSegment(reqMatch[1]));
       return;
     }
 
