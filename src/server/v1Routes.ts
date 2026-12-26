@@ -47,6 +47,7 @@ import {
   createOfficePersonnelAccount,
   createOrdinaryUserAccount,
   executeBulkOrdinaryUsersImport,
+  getInstitutionalImportTemplates,
   listOfficePersonnelForTenant,
   listOrdinaryUsersForTenant,
   listRolesByNamespace,
@@ -822,7 +823,8 @@ export function registerV1ApiRoutes(deps: {
   });
 
   // Developer Auth Endpoints (Restricted Trust Boundary for /devographics)
-  app.get('/api/v1/developer/auth/status', (_req: Request, res: Response) => {
+  app.get('/api/v1/developer/auth/status', async (_req: Request, res: Response) => {
+    await authService.syncFromSharedStore();
     const status = authService.hasDeveloperOwnerConfigured();
     res.json({
       ok: true,
@@ -3460,6 +3462,26 @@ export function registerV1ApiRoutes(deps: {
         );
         await authService.flushPendingPersistence();
         res.status(201).json({ ok: true, ...result });
+      } catch (err) {
+        next(err);
+      }
+    }
+  );
+
+  app.get(
+    '/api/v1/institutions/:institutionId/import-templates',
+    requireAuthenticatedSession,
+    (req: Request, res: Response, next: NextFunction) => {
+      try {
+        const auth = (req as V1AuthenticatedRequest).authSession!;
+        const state = repository.getStateSnapshot();
+        const tenant = resolveAuthorizedInstitution(state, auth, req.params.institutionId);
+        authorizeOperation(state, auth.user.id, 'tenant:import_users', { targetTenantId: tenant.tenantId });
+        res.json({
+          ok: true,
+          tenantId: tenant.tenantId,
+          templates: getInstitutionalImportTemplates(),
+        });
       } catch (err) {
         next(err);
       }

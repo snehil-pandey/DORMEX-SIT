@@ -319,6 +319,7 @@ export function registerPlatformControlPlaneRoutes(deps: {
   app.post(
     '/api/v1/developer/control-plane/institutions/:institutionId/submit',
     requirePlatformDeveloperSession,
+    requirePlatformPermission(['platform:manage_institutions'], repository),
     async (req: Request, res: Response, next: NextFunction) => {
       try {
         const auth = (req as AuthedRequest).authSession!;
@@ -338,6 +339,7 @@ export function registerPlatformControlPlaneRoutes(deps: {
   app.post(
     '/api/v1/developer/control-plane/institutions/:institutionId/lifecycle',
     requirePlatformDeveloperSession,
+    requirePlatformPermission(['platform:manage_institutions'], repository),
     async (req: Request, res: Response, next: NextFunction) => {
       try {
         const auth = (req as AuthedRequest).authSession!;
@@ -365,6 +367,7 @@ export function registerPlatformControlPlaneRoutes(deps: {
   app.patch(
     '/api/v1/developer/control-plane/institutions/:institutionId/profile',
     requirePlatformDeveloperSession,
+    requirePlatformPermission(['platform:manage_institutions'], repository),
     async (req: Request, res: Response, next: NextFunction) => {
       try {
         const auth = (req as AuthedRequest).authSession!;
@@ -477,6 +480,7 @@ export function registerPlatformControlPlaneRoutes(deps: {
   app.post(
     '/api/v1/developer/control-plane/provisioning-runs/:runId/retry',
     requirePlatformDeveloperSession,
+    requirePlatformPermission(['platform:run_provisioning'], repository),
     async (req: Request, res: Response, next: NextFunction) => {
       try {
         const auth = (req as AuthedRequest).authSession!;
@@ -517,6 +521,7 @@ export function registerPlatformControlPlaneRoutes(deps: {
   app.post(
     '/api/v1/developer/control-plane/institutions/:institutionId/invite-admin',
     requirePlatformDeveloperSession,
+    requirePlatformPermission(['platform:manage_institutions'], repository),
     async (req: Request, res: Response, next: NextFunction) => {
       try {
         const auth = (req as AuthedRequest).authSession!;
@@ -545,6 +550,18 @@ export function registerPlatformControlPlaneRoutes(deps: {
             );
             if (!tenant) throw new DomainRuleError('INSTITUTION_NOT_FOUND', 'Institution not found.', 404);
 
+            const ownerEmail = authService.hasDeveloperOwnerConfigured().claimedEmail?.toLowerCase() || null;
+            if (
+              (ownerEmail && ownerEmail === cleanEmail) ||
+              (draftState.platformOperators || []).some((op) => op.email.toLowerCase() === cleanEmail)
+            ) {
+              throw new DomainRuleError(
+                'CROSS_BOUNDARY_IDENTITY_CONFLICT',
+                'Email belongs to an internal Platform Staff account. Institutional and platform identities must remain separate.',
+                409
+              );
+            }
+
             const nowIso = new Date().toISOString();
             let user = draftState.users.find(
               (u) => u.tenantId === tenant.tenantId && u.email.toLowerCase() === cleanEmail
@@ -554,10 +571,14 @@ export function registerPlatformControlPlaneRoutes(deps: {
               user = {
                 id: userId,
                 tenantId: tenant.tenantId,
+                accountCategory: 'OFFICE_PERSONNEL',
                 name: cleanName,
+                fullName: cleanName,
                 email: cleanEmail,
                 internalRoleId: roleIdMap[resolvedRole],
                 canonicalRole: resolvedRole,
+                registrationSource: 'ADMIN_CREATED',
+                activationStatus: 'ACTIVE',
                 assignedBuildingId: null,
                 supervisingWardenId: null,
                 studentId: null,
@@ -687,6 +708,7 @@ export function registerPlatformControlPlaneRoutes(deps: {
   app.post(
     '/api/v1/developer/control-plane/institutions/:institutionId/campuses',
     requirePlatformDeveloperSession,
+    requirePlatformPermission(['platform:manage_hierarchy'], repository),
     async (req: Request, res: Response, next: NextFunction) => {
       try {
         const auth = (req as AuthedRequest).authSession!;
@@ -705,6 +727,7 @@ export function registerPlatformControlPlaneRoutes(deps: {
   app.post(
     '/api/v1/developer/control-plane/institutions/:institutionId/org-units',
     requirePlatformDeveloperSession,
+    requirePlatformPermission(['platform:manage_hierarchy'], repository),
     async (req: Request, res: Response, next: NextFunction) => {
       try {
         const auth = (req as AuthedRequest).authSession!;
@@ -723,6 +746,7 @@ export function registerPlatformControlPlaneRoutes(deps: {
   app.patch(
     '/api/v1/developer/control-plane/institutions/:institutionId/org-units/:unitId',
     requirePlatformDeveloperSession,
+    requirePlatformPermission(['platform:manage_hierarchy'], repository),
     async (req: Request, res: Response, next: NextFunction) => {
       try {
         const auth = (req as AuthedRequest).authSession!;
@@ -758,6 +782,7 @@ export function registerPlatformControlPlaneRoutes(deps: {
   app.post(
     '/api/v1/developer/control-plane/institutions/:institutionId/buildings',
     requirePlatformDeveloperSession,
+    requirePlatformPermission(['platform:manage_hierarchy'], repository),
     async (req: Request, res: Response, next: NextFunction) => {
       try {
         const auth = (req as AuthedRequest).authSession!;
@@ -777,6 +802,7 @@ export function registerPlatformControlPlaneRoutes(deps: {
   app.post(
     '/api/v1/developer/control-plane/institutions/:institutionId/reporting-edges',
     requirePlatformDeveloperSession,
+    requirePlatformPermission(['platform:manage_hierarchy'], repository),
     async (req: Request, res: Response, next: NextFunction) => {
       try {
         const auth = (req as AuthedRequest).authSession!;
@@ -830,6 +856,7 @@ export function registerPlatformControlPlaneRoutes(deps: {
   app.post(
     '/api/v1/developer/control-plane/approvals/:approvalId/decide',
     requirePlatformDeveloperSession,
+    requirePlatformPermission(['platform:approve_requests'], repository),
     async (req: Request, res: Response, next: NextFunction) => {
       try {
         const auth = (req as AuthedRequest).authSession!;
@@ -855,6 +882,7 @@ export function registerPlatformControlPlaneRoutes(deps: {
   app.post(
     '/api/v1/developer/control-plane/approvals/:approvalId/reassign',
     requirePlatformDeveloperSession,
+    requirePlatformPermission(['platform:approve_requests'], repository),
     async (req: Request, res: Response, next: NextFunction) => {
       try {
         const auth = (req as AuthedRequest).authSession!;
@@ -880,6 +908,7 @@ export function registerPlatformControlPlaneRoutes(deps: {
   app.post(
     '/api/v1/developer/control-plane/approvals/:approvalId/escalate',
     requirePlatformDeveloperSession,
+    requirePlatformPermission(['platform:approve_requests'], repository),
     async (req: Request, res: Response, next: NextFunction) => {
       try {
         const auth = (req as AuthedRequest).authSession!;
@@ -1057,6 +1086,7 @@ export function registerPlatformControlPlaneRoutes(deps: {
   app.post(
     '/api/v1/developer/control-plane/feature-flags',
     requirePlatformDeveloperSession,
+    requirePlatformPermission(['platform:configure_studio'], repository),
     async (req: Request, res: Response, next: NextFunction) => {
       try {
         const auth = (req as AuthedRequest).authSession!;
@@ -1075,6 +1105,7 @@ export function registerPlatformControlPlaneRoutes(deps: {
   app.post(
     '/api/v1/developer/control-plane/feature-flags/:featureKey/override',
     requirePlatformDeveloperSession,
+    requirePlatformPermission(['platform:configure_studio'], repository),
     async (req: Request, res: Response, next: NextFunction) => {
       try {
         const auth = (req as AuthedRequest).authSession!;
@@ -1101,6 +1132,7 @@ export function registerPlatformControlPlaneRoutes(deps: {
   app.post(
     '/api/v1/developer/control-plane/institutions/:institutionId/academic-setup',
     requirePlatformDeveloperSession,
+    requirePlatformPermission(['platform:configure_studio', 'platform:manage_institutions'], repository, 'ANY'),
     async (req: Request, res: Response, next: NextFunction) => {
       try {
         const auth = (req as AuthedRequest).authSession!;
@@ -1120,6 +1152,7 @@ export function registerPlatformControlPlaneRoutes(deps: {
   app.post(
     '/api/v1/developer/control-plane/institutions/:institutionId/custom-fields',
     requirePlatformDeveloperSession,
+    requirePlatformPermission(['platform:configure_studio', 'platform:manage_institutions'], repository, 'ANY'),
     async (req: Request, res: Response, next: NextFunction) => {
       try {
         const auth = (req as AuthedRequest).authSession!;
@@ -1138,6 +1171,7 @@ export function registerPlatformControlPlaneRoutes(deps: {
   app.post(
     '/api/v1/developer/control-plane/institutions/:institutionId/authority-assignments',
     requirePlatformDeveloperSession,
+    requirePlatformPermission(['platform:manage_institutions', 'platform.roles.manage'], repository, 'ANY'),
     async (req: Request, res: Response, next: NextFunction) => {
       try {
         const auth = (req as AuthedRequest).authSession!;
@@ -1302,6 +1336,7 @@ export function registerPlatformControlPlaneRoutes(deps: {
   app.post(
     '/api/v1/developer/control-plane/operators/:operatorId/revoke-sessions',
     requirePlatformDeveloperSession,
+    requirePlatformPermission(['platform:manage_operators', 'platform.staff.manage'], repository, 'ANY'),
     async (req: Request, res: Response, next: NextFunction) => {
       try {
         const auth = (req as AuthedRequest).authSession!;
@@ -1327,6 +1362,7 @@ export function registerPlatformControlPlaneRoutes(deps: {
   app.post(
     '/api/v1/developer/control-plane/operators/:operatorId/delegations',
     requirePlatformDeveloperSession,
+    requirePlatformPermission(['platform:manage_operators', 'platform.staff.manage'], repository, 'ANY'),
     async (req: Request, res: Response, next: NextFunction) => {
       try {
         const auth = (req as AuthedRequest).authSession!;
@@ -1351,6 +1387,7 @@ export function registerPlatformControlPlaneRoutes(deps: {
   app.post(
     '/api/v1/developer/control-plane/operators/:operatorId/delegations/:delegationId/revoke',
     requirePlatformDeveloperSession,
+    requirePlatformPermission(['platform:manage_operators', 'platform.staff.manage'], repository, 'ANY'),
     async (req: Request, res: Response, next: NextFunction) => {
       try {
         const auth = (req as AuthedRequest).authSession!;
@@ -1516,6 +1553,7 @@ export function registerPlatformControlPlaneRoutes(deps: {
   app.post(
     '/api/v1/developer/control-plane/support-grants/:grantId/decide',
     requirePlatformDeveloperSession,
+    requirePlatformPermission(['platform:manage_support_access'], repository),
     async (req: Request, res: Response, next: NextFunction) => {
       try {
         const auth = (req as AuthedRequest).authSession!;
@@ -1593,7 +1631,7 @@ export function registerPlatformControlPlaneRoutes(deps: {
           applicationLevelAppendOnly: true,
           hashChainAlgorithm: 'SHA-256 per-tenant sequential chain',
           databasePrivilegeEnforcement:
-            'Distinct from application immutability: configure restricted MongoDB Atlas operational role without update/delete on dormex_audit_events for DB-level write-once protection.',
+            'Distinct from application immutability: Firestore security rules deny all direct client creates, updates, and deletes on auditEvents and auditMeta.',
         },
         reports,
       });

@@ -1,6 +1,6 @@
 # DORMEX Documentation
 
-Welcome to the official **DORMEX** documentation hub — independently built and published via **GitHub Actions → GitHub Pages** under `/docs/`, completely isolated from the Dormex application deployment on Vercel.
+Welcome to the official **DORMEX** documentation hub — built with **MkDocs Material** and published via **GitHub Actions → GitHub Pages** under `/docs/`, strictly isolated from application deployments on **Vercel** and **Firebase Hosting**.
 
 > *"The visual editor is never the authority. The database and domain rules are the authority; the editor is simply the interface through which authorized people propose and manage changes."*
 
@@ -14,15 +14,23 @@ It separates campus operations into **three strictly isolated web experiences**:
 
 | Experience | Routes | Audience | Purpose |
 | :--- | :--- | :--- | :--- |
-| **Public Platform & Tenant Portals** | `/`, `/institutions`, `/i/:slug/*`, `/request-access`, `/request-status` | Visitors, applicants, parents | Institution discovery, white-label portals, notices, onboarding requests, branded sign-in. |
+| **Public Platform & Tenant Portals** | `/`, `/institutions`, `/i/:slug/*`, `/request-access`, `/request-status` | Visitors, applicants, parents | Dynamic institution discovery from Firestore, white-label portals, notices, onboarding requests, branded sign-in. |
 | **Institutional Application** | `/app/*` (plus legacy `/:slug/*`) | Chief Warden, Owners/Admins, Hostel Office, Warden, Deputy Warden, Students | 20/15/5 allocation cycles, SVG floor-plan CAD studio, 5-graph hierarchy, policies, verification, fees, keys, complaints, audits. |
-| **Developer Control Plane** | `/dev/*` (`devographics/*`) | `__PLATFORM__` staff only | 10-step idempotent tenant provisioning, approvals, 3-namespace role studio, feature flags, Database Admin Center, support grants. |
+| **Developer Control Plane** | `/dev/*` (`devographics/*`) | `__PLATFORM__` staff only | Institution lifecycle & 10-step provisioning, approvals, 3-namespace role studio, feature flags, Database Admin Center, support grants. |
 
 ---
 
 ## Quick Navigation
 
 <div class="grid cards" markdown>
+
+-   **College Administrator Guide**
+
+    ---
+
+    Step-by-step onboarding guide covering campus setup, CSV templates, staff invitations, 20/15/5 cycles, and complaints.
+
+    [:octicons-arrow-right-24: Open Admin Guide](COLLEGE_ADMIN_GUIDE.md)
 
 -   **Visual Showcase & UI Guide**
 
@@ -32,19 +40,11 @@ It separates campus operations into **three strictly isolated web experiences**:
 
     [:octicons-arrow-right-24: Open UI Showcase](UI_SHOWCASE.md)
 
--   **Project Technical Report**
-
-    ---
-
-    Full executive & technical overview, implementation status matrix, verified limitations, and roadmap.
-
-    [:octicons-arrow-right-24: Open Project Report](DORMEX_PROJECT_REPORT.md)
-
 -   **Architecture & Security**
 
     ---
 
-    Layered architecture, 5 relationship graphs, server-managed `HttpOnly` sessions, CSRF, and 3-tier RBAC.
+    Firebase dual-database architecture (Firestore + RTDB), Vercel serverless APIs, 5 relationship graphs, and 3-tier RBAC.
 
     [:octicons-arrow-right-24: Architecture](ARCHITECTURE.md) · [:octicons-arrow-right-24: Authentication](AUTHENTICATION.md)
 
@@ -52,7 +52,7 @@ It separates campus operations into **three strictly isolated web experiences**:
 
     ---
 
-    MongoDB Atlas schema, 8 migrations, 39 cataloged collections, GridFS, and 326 Express endpoints.
+    Cloud Firestore authoritative records, RTDB live state & presence, security rules, Vercel `/api/*`, and Express local server.
 
     [:octicons-arrow-right-24: Database](DATABASE.md) · [:octicons-arrow-right-24: API Reference](API_REFERENCE.md)
 
@@ -60,7 +60,7 @@ It separates campus operations into **three strictly isolated web experiences**:
 
     ---
 
-    AST Configuration & API Integrity Gate, unit/security/Mongo/E2E suites, and GitHub Actions DAG.
+    AST Configuration & API Integrity Gate, unit/security/rules policy suites, and Firebase-independent GitHub Actions CI.
 
     [:octicons-arrow-right-24: Testing](TESTING.md) · [:octicons-arrow-right-24: CI/CD Architecture](CI_CD_ARCHITECTURE.md)
 
@@ -68,7 +68,7 @@ It separates campus operations into **three strictly isolated web experiences**:
 
     ---
 
-    Documentation-only GitHub Pages hosting vs. Vercel frontend vs. planned persistent backend hosts.
+    GitHub Pages docs hosting, Vercel full-stack SPA + serverless `/api/*`, Firebase Hosting static deploys, and env setup.
 
     [:octicons-arrow-right-24: Deployment Guide](DEPLOYMENT.md)
 
@@ -80,13 +80,13 @@ It separates campus operations into **three strictly isolated web experiences**:
 
 ```mermaid
 flowchart TB
-    Browser["Browser SPA (React 19 + Vite 8 + Tailwind CSS 4 + PWA)"] -->|"HTTPS + HttpOnly Cookie + X-CSRF-Token"| API["Express 4 API (326 Endpoints)"]
-    Browser <-->|"WebSocket /ws"| WS["Real-Time Sync & Revocation Hub"]
-    API --> Auth["InstitutionalAuthService (scrypt, CSRF, Revocation)"]
-    API --> Domain["Domain Engines (Allocation, CAD Revisions, 5-Graph Hierarchy, Policy, DB Admin)"]
-    Domain --> Mongo["MongoDB Atlas (MONGODB_URI, 8 Migrations, 39 Cataloged Collections)"]
-    Domain --> GridFS["MongoDB GridFS / Optional S3 Storage"]
-    Worker["Background Worker & Cron"] --> Mongo
+    Browser["Browser SPA (React 19 + Vite 8 + Tailwind CSS 4 + PWA)"] -->|"HTTPS / JSON"| VercelAPI["Vercel Serverless Functions (/api/*)"]
+    Browser -->|"Auth + Security Rules"| FirebaseAuth["Firebase Authentication"]
+    Browser <-->|"Live Pools, Seats & Presence"| RTDB["Firebase Realtime Database (database.rules.json)"]
+    Browser -->|"Authorized Queries"| Firestore["Cloud Firestore (firestore.rules)"]
+    VercelAPI -->|"Firebase Admin SDK"| Firestore
+    VercelAPI -->|"Firebase Admin SDK"| RTDB
+    DevServer["Local Dev Server (tsx server.ts, port 3000)"] --> Domain["Domain Engines (Allocation, Revisions, 5-Graph, Policy, DB Admin)"]
 ```
 
 ---
@@ -123,11 +123,11 @@ flowchart LR
 
 ## Technology Stack
 
-- **Frontend**: React 19, TypeScript 7, Vite 8, Tailwind CSS 4, `lucide-react`, `vite-plugin-pwa`, centralized `src/lib/apiClient.ts`
-- **Backend**: Node.js 22, Express 4, `ws`, `esbuild` production bundles (`dist-server/{server,worker,cron,migrate}.mjs`)
-- **Database & Storage**: MongoDB Atlas (`mongodb` v7, replica-set ACID transactions, `$jsonSchema` validators), GridFS (`dormex_files`), optional S3-compatible object storage
-- **Security**: `crypto.scryptSync`, `crypto.timingSafeEqual`, 256-bit `HttpOnly; SameSite=Lax` sessions, session-bound `X-CSRF-Token`, SHA-256 hash-chained audit logs, SVG sanitizer
-- **Docs Hosting**: MkDocs + Material for MkDocs, deployed strictly via GitHub Actions to **GitHub Pages** (`/docs/`)
+- **Frontend**: React 19, TypeScript 7 (`src/vite-env.d.ts` scoped Vite/PWA types), Vite 8, Tailwind CSS 4, `lucide-react`, `vite-plugin-pwa`, centralized `src/lib/apiClient.ts`
+- **Data & Realtime**: **Cloud Firestore** (authoritative records, `firestore.rules`, `firestore.indexes.json`) + **Firebase Realtime Database** (live pools, seats, presence, signals, `database.rules.json`) + **Firebase Authentication**
+- **Serverless & Local Backend**: **Vercel Functions** (`api/**/*.ts`, isolated `api/tsconfig.json`) for trusted production endpoints + **Express 4 / WebSocket (`server.ts`)** for local development and domain test harness
+- **Security**: Deny-by-default Firestore & RTDB rules, `HttpOnly` session cookies + `X-CSRF-Token`, `crypto.scryptSync`, `crypto.timingSafeEqual`, formula-safe CSV imports, SVG sanitization, SHA-256 audit hash chaining
+- **Docs & CI**: MkDocs Material (**GitHub Pages `/docs/`**) + Firebase-independent **GitHub Actions** CI/CD
 
 ---
 
@@ -135,10 +135,11 @@ flowchart LR
 
 | Subsystem | Status | Notes |
 | :--- | :--- | :--- |
-| Core SPA, Express API, WebSocket, MongoDB Atlas + GridFS | **Verified Working** | Live in AI Studio Cloud Run (`GET /readyz` -> `200`, `8` migrations, `2` active institutions). |
-| Public Portals, Auth Gates, 5 Institutional Roles, 18 `/dev/*` Views | **Verified Working** | `75/75` genuine Playwright captures, `0` errors, `0px` horizontal overflow. |
-| GitHub Actions CI/CD & Config/API Integrity Gate | **Implemented Locally** | 4 workflows + Dependabot v2 verified locally; GitHub Rulesets require remote admin setup. |
-| Documentation Website (GitHub Pages `/docs/`) | **Ready to Publish** | Configured via `mkdocs.yml` + `.github/workflows/deploy-docs.yml`; requires Pages source set to **GitHub Actions** on GitHub. |
-| Vercel Production Frontend (`dormex-sit-five.vercel.app`) | **Static Only** | Serves `dist/` frontend only; independent backend migration (`render.yaml`, `railway.json`, `fly.toml`) is planned. |
+| Public Portals, Dynamic Slug Lookup (`/api/v1/public/institutions/[slug]`) | **Implemented** | Resolves active institutions dynamically from Firestore via Firebase Admin SDK. |
+| Firebase Security Rules (`firestore.rules` & `database.rules.json`) | **Hardened Locally** | Deny-by-default with strict schema/role/tenant checks; manual deploy/publish required. |
+| Vercel Serverless APIs & Isolated `api/tsconfig.json` | **Implemented** | Eliminates root Vite/PWA `TS2688` leakage into API compilation; `npm run lint` checks both configs. |
+| Core Domain, RBAC, Policy, Import & Security Test Suites | **Verified Locally** | All local unit, HTTP integration, AST integrity, and production build checks pass. |
+| GitHub Actions CI/CD (Firebase-Independent) | **Configured** | No live Firebase credentials required for PR validation; hosting deploy workflow is separate. |
+| Documentation Site (GitHub Pages `/docs/`) | **Ready to Publish** | Refreshed theme & architecture docs; requires GitHub Pages source set to **GitHub Actions**. |
 
 See the full readiness matrix in [Implementation Status](IMPLEMENTATION_STATUS.md) and [Project Technical Report](DORMEX_PROJECT_REPORT.md).

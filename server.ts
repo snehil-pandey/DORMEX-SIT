@@ -343,6 +343,7 @@ export async function createDormexServer(options?: {
     res.setHeader('x-correlation-id', corrId);
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+    res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=(), payment=()');
     (req as AuthenticatedRequest).correlationId = corrId;
 
     const originHeader = req.headers.origin;
@@ -3853,8 +3854,21 @@ export async function createDormexServer(options?: {
   );
 
 
+  // Structured JSON 404 for any unmatched /api/* route (never fall through to SPA index.html)
+  app.all('/api/*', (req: Request, res: Response) => {
+    const correlationId = (req as AuthenticatedRequest).correlationId || '';
+    res.status(404).json({
+      ok: false,
+      correlationId,
+      error: {
+        code: 'API_ENDPOINT_NOT_FOUND',
+        message: `No API endpoint registered for ${req.method.toUpperCase()} ${req.path}.`,
+      },
+    });
+  });
+
   // Centralized Domain Error Handler (Structured JSON, Correlation ID, Zero Stack Traces)
-  app.use((err: Error, req: Request, res: Response, _next: NextFunction) => {
+  app.use((err: Error & { status?: number; type?: string }, req: Request, res: Response, _next: NextFunction) => {
     const correlationId = (req as AuthenticatedRequest).correlationId || '';
     if (err instanceof DomainRuleError) {
       res.status(err.statusCode).json({
@@ -3863,6 +3877,28 @@ export async function createDormexServer(options?: {
         error: {
           code: err.code,
           message: err.message,
+        },
+      });
+      return;
+    }
+    if (err?.type === 'entity.too.large' || err?.status === 413) {
+      res.status(413).json({
+        ok: false,
+        correlationId,
+        error: {
+          code: 'PAYLOAD_TOO_LARGE',
+          message: 'Request body exceeds the maximum allowed size.',
+        },
+      });
+      return;
+    }
+    if (err instanceof SyntaxError && (err?.status === 400 || err?.type === 'entity.parse.failed')) {
+      res.status(400).json({
+        ok: false,
+        correlationId,
+        error: {
+          code: 'INVALID_JSON',
+          message: 'Request body must be valid JSON.',
         },
       });
       return;

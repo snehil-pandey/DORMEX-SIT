@@ -2,7 +2,7 @@ name: Deploy Documentation (GitHub Pages)
 
 # STRICT ISOLATION:
 # This workflow builds and deploys ONLY the static MkDocs documentation site to GitHub Pages (/docs/).
-# It NEVER runs npm install/build, NEVER deploys the application or backend, NEVER connects to MongoDB Atlas,
+# It NEVER runs npm install/build, NEVER deploys the application or backend, NEVER accesses Firebase credentials or production databases,
 # NEVER runs migrations, NEVER accesses production secrets, and NEVER triggers Vercel deployments.
 
 on:

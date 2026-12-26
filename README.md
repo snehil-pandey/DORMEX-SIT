@@ -6,7 +6,7 @@ Multi-tenant, policy-governed campus hostel management, priority-aware seat allo
 
 > **Documentation Website (GitHub Actions → GitHub Pages, separate from Vercel)**:  
 > Planned/configured URL once GitHub Pages (**Source: GitHub Actions**) is enabled on `snehil-pandey/DORMEX-SIT`: **`https://snehil-pandey.github.io/DORMEX-SIT/docs/`**  
-> Source docs: [`docs/index.md`](docs/index.md) · Visual showcase: [`docs/UI_SHOWCASE.md`](docs/UI_SHOWCASE.md) · Hosting setup: [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md)
+> Source docs: [`docs/index.md`](docs/index.md) · Admin guide: [`docs/COLLEGE_ADMIN_GUIDE.md`](docs/COLLEGE_ADMIN_GUIDE.md) · Visual showcase: [`docs/UI_SHOWCASE.md`](docs/UI_SHOWCASE.md) · Hosting setup: [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md)
 
 ---
 
@@ -24,15 +24,16 @@ DORMEX separates residential campus operations into **three strictly isolated we
 
 ```mermaid
 flowchart TB
-    Browser["React 19 + Vite 8 + Tailwind CSS 4 + PWA (Vercel)"] -->|"Firebase Auth + Security Rules"| Firebase["Firebase (Cloud Firestore, Realtime Database, Auth)"]
+    Browser["React 19 + Vite 8 + Tailwind CSS 4 + PWA"] -->|"HTTPS /api/*"| Vercel["Vercel Serverless Functions (api/**/*.ts)"]
+    Browser -->|"Firebase Auth + Security Rules"| Firebase["Firebase (Cloud Firestore, Realtime Database, Auth)"]
+    Vercel -->|"Firebase Admin SDK"| Firebase
     Browser -->|"Local Dev / Verification"| LocalAPI["Local Express Server (tsx server.ts, port 3000)"]
     LocalAPI --> Domain["Domain Engines (Allocation, CAD Revisions, 5-Graph Hierarchy, Policy, DB Admin)"]
-    CI["GitHub Actions CI/CD"] -->|"Auth + Firestore + RTDB"| Emulator["Firebase Emulator Suite"]
 ```
 
-- **Frontend**: React 19, TypeScript 7, Vite 8, Tailwind CSS 4, `lucide-react`, `vite-plugin-pwa`, centralized `src/lib/firebaseClient.ts` + `src/lib/firebaseRealtime.ts` + `src/lib/apiClient.ts`.
+- **Frontend**: React 19, TypeScript 7 (`src/vite-env.d.ts` scoped Vite/PWA types), Vite 8, Tailwind CSS 4, `lucide-react`, `vite-plugin-pwa`, centralized `src/lib/firebaseClient.ts` + `src/lib/firebaseRealtime.ts` + `src/lib/apiClient.ts`.
 - **Data, Realtime & Auth**: **Firebase** (Cloud Firestore, Realtime Database, Firebase Authentication, deny-by-default `firestore.rules` & `database.rules.json`, composite `firestore.indexes.json`). Zero MongoDB, GridFS, Render, Railway, Fly.io, or Cloud Run dependencies.
-- **Hosting & CI/CD**: **Vercel** (frontend SPA & previews) + **GitHub Actions** (CI/CD with Firebase Emulator Suite) + **GitHub Pages** (documentation).
+- **Hosting & CI/CD**: **Vercel** (frontend SPA & serverless `/api/*` with isolated `api/tsconfig.json`) + **Firebase Hosting** (static SPA deploys) + **GitHub Actions** (Firebase-independent CI) + **GitHub Pages** (documentation).
 - **Spark Plan Security Boundary**: Direct client writes to privileged allocation/waiting-room/RBAC/audit/platform collections are strictly denied in `firestore.rules` and guarded in `src/lib/firebaseSparkGuards.ts`. Autonomous background cron/webhooks and server-side Custom Claims issuance require a trusted execution layer outside pure Spark static hosting.
 
 ---
@@ -109,9 +110,9 @@ cp .env.example .env
 # 3. Start full-stack dev server (Express API + Vite middleware on port 3000)
 npm run dev
 
-# 4. Run MongoDB migrations when targeting MongoDB Atlas
-npm run migrate:status
-npm run migrate
+# 4. Run typecheck (root + Vercel api/tsconfig.json) and production build
+npm run lint
+npm run build
 ```
 
 Health & readiness endpoints:

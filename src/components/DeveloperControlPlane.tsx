@@ -1719,6 +1719,83 @@ export const DeveloperControlPlane: React.FC<DeveloperControlPlaneProps> = ({
                 </div>
               )}
             </div>
+
+            {/* Live Integration Onboarding Checklist (Non-Secret) */}
+            <div className="border border-slate-300 dark:border-slate-800 bg-white dark:bg-slate-950 overflow-hidden">
+              <div className="px-5 py-3 bg-slate-50 dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800">
+                <h3 className="font-mono text-xs font-bold uppercase">Integration Onboarding Checklist</h3>
+                <p className="text-[11px] text-slate-500 mt-0.5">
+                  Configure only the services your deployment requires. Secrets remain strictly server-side and are never returned to the browser.
+                </p>
+              </div>
+              <div className="divide-y divide-slate-200 dark:divide-slate-800 text-xs">
+                {[
+                  {
+                    service: 'Firebase Web App (Auth / Firestore / RTDB)',
+                    requirements: 'Web API key, Project ID, and App ID (see server .env.example)',
+                    scope: 'Server config (public values served via /api/firebase-config)',
+                    configured: Boolean(health?.configValidation?.firebaseConfigured),
+                    verify: 'Open GET /api/firebase-config and confirm configured: true.',
+                  },
+                  {
+                    service: 'Firebase Admin SDK (Service Account)',
+                    requirements: 'Admin project ID, service-account email, and private key',
+                    scope: 'Server secret only (Vercel / Node backend)',
+                    configured: Boolean(health?.configValidation?.firebaseAdminConfigured),
+                    verify: 'Call GET /api/v1/public/institutions and confirm live Firestore lookup.',
+                  },
+                  {
+                    service: 'Firebase Realtime Database',
+                    requirements: 'Realtime Database URL (client & admin settings)',
+                    scope: 'Server config (mirrors livePools & liveSeats)',
+                    configured: Boolean(
+                      (health?.configValidation?.configuredVariables || []).some((v: string) =>
+                        v.includes('DATABASE_URL')
+                      )
+                    ),
+                    verify: 'Confirm database.rules.json is published in Firebase Console → Realtime Database.',
+                  },
+                  {
+                    service: 'Canonical Origin & Session Signing',
+                    requirements: 'Canonical app URL and persistent session signing key',
+                    scope: 'Server config + server secret (Express production)',
+                    configured: Boolean(
+                      health?.sessionSecurity?.appUrl && health?.sessionSecurity?.sessionSecretConfigured
+                    ),
+                    verify: 'Check /api/health and verify untrusted cross-origin mutations are denied.',
+                  },
+                  {
+                    service: 'Scheduled Turn Expiry (Optional)',
+                    requirements: 'Bearer authorization secret for scheduled cron endpoint',
+                    scope: 'Server secret only (POST /api/cron/expire-turns)',
+                    configured: Boolean(health?.configValidation?.cronSecretConfigured),
+                    verify: 'Confirm unauthenticated requests to the cron route are denied.',
+                  },
+                ].map((item) => (
+                  <div key={item.service} className="px-5 py-3.5 grid grid-cols-1 md:grid-cols-12 gap-2 items-start">
+                    <div className="md:col-span-4">
+                      <div className="font-semibold text-slate-900 dark:text-white">{item.service}</div>
+                      <div className="text-[11px] text-slate-500 mt-0.5">{item.scope}</div>
+                    </div>
+                    <div className="md:col-span-4 text-[11px] text-slate-700 dark:text-slate-300 break-words">
+                      {item.requirements}
+                    </div>
+                    <div className="md:col-span-2 font-mono text-[11px] font-semibold">
+                      <span
+                        className={
+                          item.configured
+                            ? 'text-emerald-700 dark:text-emerald-400'
+                            : 'text-amber-700 dark:text-amber-400'
+                        }
+                      >
+                        {item.configured ? 'CONFIGURED' : 'NOT CONFIGURED'}
+                      </span>
+                    </div>
+                    <div className="md:col-span-2 text-[11px] text-slate-500">{item.verify}</div>
+                  </div>
+                ))}
+              </div>
+            </div>
           </div>
         )}
 

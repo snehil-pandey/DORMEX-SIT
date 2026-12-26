@@ -1,5 +1,5 @@
 site_name: DORMEX Documentation
-site_description: Multi-tenant institutional accommodation, spatial floor-plan governance, and platform operations documentation.
+site_description: Multi-tenant institutional accommodation, spatial floor-plan governance, Firebase/Vercel architecture, and platform operations documentation.
 site_url: https://snehil-pandey.github.io/DORMEX-SIT/docs/
 repo_name: snehil-pandey/DORMEX-SIT
 repo_url: https://github.com/snehil-pandey/DORMEX-SIT
@@ -14,31 +14,48 @@ theme:
   logo: assets/dormex-mark.svg
   favicon: assets/dormex-mark.svg
   language: en
+  font:
+    text: Plus Jakarta Sans
+    code: JetBrains Mono
+  icon:
+    repo: fontawesome/brands/github
   palette:
     - media: '(prefers-color-scheme: light)'
       scheme: default
       primary: custom
       accent: custom
       toggle:
-        icon: material/brightness-7
+        icon: material/weather-night
         name: Switch to dark mode
     - media: '(prefers-color-scheme: dark)'
       scheme: slate
       primary: custom
       accent: custom
       toggle:
-        icon: material/brightness-4
+        icon: material/weather-sunny
         name: Switch to light mode
   features:
     - navigation.tabs
     - navigation.tabs.sticky
     - navigation.sections
+    - navigation.path
+    - navigation.footer
     - navigation.top
     - navigation.indexes
     - search.suggest
     - search.highlight
+    - search.share
     - content.code.copy
+    - content.code.annotate
+    - content.tabs.link
     - toc.follow
+
+extra:
+  generator: false
+  social:
+    - icon: fontawesome/brands/github
+      link: https://github.com/snehil-pandey/DORMEX-SIT
+      name: DORMEX-SIT on GitHub
 
 plugins:
   - search
@@ -71,6 +88,7 @@ markdown_extensions:
 nav:
   - Home:
       - Overview: index.md
+      - College Admin Guide: COLLEGE_ADMIN_GUIDE.md
       - Project Report: DORMEX_PROJECT_REPORT.md
       - Implementation Status: IMPLEMENTATION_STATUS.md
       - Docs Guide: DOCS_GUIDE.md
@@ -118,7 +136,6 @@ nav:
   - Deployment:
       - Documentation & App Hosting: DEPLOYMENT.md
       - Database Seeding (SIT 300): DATABASE_SEEDING.md
-      - Cloud Run Production Plan: deployment/CLOUD_RUN_PRODUCTION_PLAN.md
       - Firebase Spark Migration Plan: deployment/FIREBASE_SPARK_MIGRATION_PLAN.md
       - Deployment Architecture Audit: deployment/DEPLOYMENT_ARCHITECTURE.md
       - Environment Variables Matrix: deployment/ENVIRONMENT_VARIABLES.md
@@ -126,6 +143,7 @@ nav:
       - Production Troubleshooting: deployment/PRODUCTION_TROUBLESHOOTING.md
       - Deployment Checklist: deployment/DEPLOYMENT_CHECKLIST.md
       - Hosting & Operations Runbook: deployment/HOSTING_AND_DEPLOYMENT.md
+      - Historical — Cloud Run Plan: deployment/CLOUD_RUN_PRODUCTION_PLAN.md
   - Audits & Planning:
       - Repository Audit: REPOSITORY_AUDIT.md
       - Feature Inventory: FEATURE_INVENTORY.md

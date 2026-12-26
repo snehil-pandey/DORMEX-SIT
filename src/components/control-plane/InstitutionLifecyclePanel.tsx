@@ -60,11 +60,14 @@ export const InstitutionLifecyclePanel: React.FC<InstitutionLifecyclePanelProps>
   onReviewPublicAccessRequest,
 }) => {
   const [selectedTenantId, setSelectedTenantId] = useState<string>(institutions[0]?.tenantId || '');
+  const [directorySearch, setDirectorySearch] = useState('');
+  const [lifecycleFilter, setLifecycleFilter] = useState<string>('ALL');
   const [showDraftWizard, setShowDraftWizard] = useState(false);
 
   // Draft Creation Form State
   const [draftName, setDraftName] = useState('');
   const [draftSlug, setDraftSlug] = useState('');
+  const [draftInstitutionType, setDraftInstitutionType] = useState('University');
   const [draftDisplayName, setDraftDisplayName] = useState('');
   const [draftLogoText, setDraftLogoText] = useState('');
   const [draftDomain, setDraftDomain] = useState('');
@@ -191,21 +194,23 @@ export const InstitutionLifecyclePanel: React.FC<InstitutionLifecyclePanelProps>
       const data = await postJson('/api/v1/developer/control-plane/institutions/draft', {
         institutionName: draftName,
         slug: draftSlug,
+        institutionType: draftInstitutionType,
         systemDisplayName: draftDisplayName || `${draftName} Residence Portal`,
         institutionLogoText: draftLogoText || draftSlug.slice(0, 4).toUpperCase(),
         customDomain: draftDomain,
         contactEmail: draftEmail,
         contactPhone: draftPhone,
-        contactAddress: draftAddress,
-        enabledModules: draftModules,
+        address: draftAddress,
+        enabledModules: Object.fromEntries(ALL_MODULES.map((m) => [m, draftModules.includes(m)])),
       });
       onNotify(
         'ok',
-        `Draft institution '${data.institution.institutionName}' created in DRAFT state. Submit it for approval before provisioning.`
+        `Draft institution '${data.institution.institutionName}' created in DRAFT state with zero auto-populated student records. Submit it for approval before provisioning.`
       );
       setShowDraftWizard(false);
       setDraftName('');
       setDraftSlug('');
+      setDraftInstitutionType('University');
       setDraftDisplayName('');
       setDraftLogoText('');
       setDraftDomain('');
@@ -276,7 +281,7 @@ export const InstitutionLifecyclePanel: React.FC<InstitutionLifecyclePanelProps>
         },
         'PATCH'
       );
-      onNotify('ok', 'Institution branding, domain, contact, and module configuration saved to MongoDB.');
+      onNotify('ok', 'Institution branding, domain, contact, and module configuration saved.');
       setEditingProfile(false);
       await onRefreshParent();
       await loadSelectedDetails(selectedTenant.tenantId);
@@ -468,7 +473,7 @@ export const InstitutionLifecyclePanel: React.FC<InstitutionLifecyclePanelProps>
                     );
                   }
                 }}
-                placeholder="Vanguard Institute of Technology"
+                placeholder="Example Institute of Technology"
                 className="w-full px-3 py-2 border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900"
               />
             </div>
@@ -481,9 +486,26 @@ export const InstitutionLifecyclePanel: React.FC<InstitutionLifecyclePanelProps>
                 required
                 value={draftSlug}
                 onChange={(e) => setDraftSlug(e.target.value.toLowerCase().replace(/[^a-z0-9-]/g, ''))}
-                placeholder="vanguard-tech"
+                placeholder="example-college"
                 className="w-full px-3 py-2 font-mono border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900"
               />
+            </div>
+            <div>
+              <label className="block font-mono text-[10px] uppercase text-slate-500 mb-1">
+                Institution Type
+              </label>
+              <select
+                value={draftInstitutionType}
+                onChange={(e) => setDraftInstitutionType(e.target.value)}
+                className="w-full px-3 py-2 border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900"
+              >
+                <option value="University">University</option>
+                <option value="Engineering College">Engineering College</option>
+                <option value="Medical / Health College">Medical / Health College</option>
+                <option value="Residential School">Residential School</option>
+                <option value="Polytechnic / Institute">Polytechnic / Institute</option>
+                <option value="Other Residential Institution">Other Residential Institution</option>
+              </select>
             </div>
             <div>
               <label className="block font-mono text-[10px] uppercase text-slate-500 mb-1">
@@ -493,7 +515,7 @@ export const InstitutionLifecyclePanel: React.FC<InstitutionLifecyclePanelProps>
                 type="text"
                 value={draftDisplayName}
                 onChange={(e) => setDraftDisplayName(e.target.value)}
-                placeholder="Vanguard Residence Portal"
+                placeholder="Campus Residence Portal"
                 className="w-full px-3 py-2 border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900"
               />
             </div>
@@ -505,7 +527,7 @@ export const InstitutionLifecyclePanel: React.FC<InstitutionLifecyclePanelProps>
                 type="text"
                 value={draftDomain}
                 onChange={(e) => setDraftDomain(e.target.value)}
-                placeholder="vanguard.edu"
+                placeholder="institution.edu"
                 className="w-full px-3 py-2 font-mono border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900"
               />
             </div>
@@ -517,7 +539,7 @@ export const InstitutionLifecyclePanel: React.FC<InstitutionLifecyclePanelProps>
                 type="email"
                 value={draftEmail}
                 onChange={(e) => setDraftEmail(e.target.value)}
-                placeholder="registrar@vanguard.edu"
+                placeholder="admin@institution.edu"
                 className="w-full px-3 py-2 font-mono border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900"
               />
             </div>
@@ -600,12 +622,50 @@ export const InstitutionLifecyclePanel: React.FC<InstitutionLifecyclePanelProps>
             <span>Registered Institutions ({institutions.length})</span>
             <Building2 className="w-3.5 h-3.5" />
           </div>
-          {institutions.length === 0 ? (
-            <div className="p-5 text-xs text-slate-500">
-              No institutions exist yet. Create a draft institution above to begin.
-            </div>
-          ) : (
-            institutions.map((inst) => (
+          <div className="p-3 space-y-2 bg-slate-50/40 dark:bg-slate-900/30">
+            <input
+              type="text"
+              value={directorySearch}
+              onChange={(e) => setDirectorySearch(e.target.value)}
+              placeholder="Search by name or slug..."
+              className="w-full px-2.5 py-1.5 text-xs border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900"
+            />
+            <select
+              value={lifecycleFilter}
+              onChange={(e) => setLifecycleFilter(e.target.value)}
+              className="w-full px-2.5 py-1.5 text-xs font-mono border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900"
+            >
+              <option value="ALL">All lifecycle states</option>
+              <option value="ACTIVE">ACTIVE</option>
+              <option value="DRAFT">DRAFT</option>
+              <option value="SUBMITTED">SUBMITTED</option>
+              <option value="APPROVED">APPROVED</option>
+              <option value="PROVISIONING">PROVISIONING</option>
+              <option value="SUSPENDED">SUSPENDED</option>
+              <option value="ARCHIVED">ARCHIVED</option>
+            </select>
+          </div>
+          {(() => {
+            const q = directorySearch.trim().toLowerCase();
+            const filtered = institutions.filter((inst) => {
+              if (lifecycleFilter !== 'ALL' && inst.lifecycleState !== lifecycleFilter) return false;
+              if (!q) return true;
+              return (
+                inst.institutionName.toLowerCase().includes(q) ||
+                inst.slug.toLowerCase().includes(q) ||
+                inst.tenantId.toLowerCase().includes(q)
+              );
+            });
+            if (filtered.length === 0) {
+              return (
+                <div className="p-5 text-xs text-slate-500">
+                  {institutions.length === 0
+                    ? 'No institutions exist yet. Create a draft institution above to begin. Creating an institution never auto-populates students or demo data.'
+                    : 'No institutions match your current search or lifecycle filter.'}
+                </div>
+              );
+            }
+            return filtered.map((inst) => (
               <button
                 key={inst.tenantId}
                 type="button"
@@ -628,8 +688,8 @@ export const InstitutionLifecyclePanel: React.FC<InstitutionLifecyclePanelProps>
                   /i/{inst.slug} · {inst.stats?.usersCount ?? 0} users · {inst.stats?.studentsCount ?? 0} students
                 </div>
               </button>
-            ))
-          )}
+            ));
+          })()}
         </div>
 
         {/* Selected Institution Lifecycle Workspace */}
@@ -657,7 +717,21 @@ export const InstitutionLifecyclePanel: React.FC<InstitutionLifecyclePanelProps>
                       {selectedTenant.customDomain || 'Not set'}
                     </div>
                   </div>
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => onNavigate(`/i/${selectedTenant.slug}`)}
+                      className="px-3 py-1.5 border border-slate-300 dark:border-slate-700 font-mono text-[11px] cursor-pointer"
+                    >
+                      Public Portal
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onNavigate(`/i/${selectedTenant.slug}/login`)}
+                      className="px-3 py-1.5 border border-slate-300 dark:border-slate-700 font-mono text-[11px] cursor-pointer"
+                    >
+                      Login URL
+                    </button>
                     <button
                       type="button"
                       onClick={() => setEditingProfile((v) => !v)}

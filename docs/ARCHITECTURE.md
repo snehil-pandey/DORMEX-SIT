@@ -7,40 +7,32 @@
 
 ## 2. Layered Domain & Persistence Architecture
 
-```
+```text
 +-----------------------------------------------------------------------------------+
-| Presentation Layer (React 19 + Tailwind CSS + Interactive SVG CAD Canvas)         |
-| - HomePage.tsx | InstitutionalLoginPortal.tsx | RoleWorkspaces.tsx                |
-| - FloorPlanVisualizer.tsx (SVG Editor) | HierarchyAndRoleBuilder.tsx (5-Graph)    |
-| - BrandingAndIdentityModal.tsx | DeveloperControlPlane.tsx                        |
+| Presentation Layer (React 19 + Vite 8 + Tailwind CSS 4 + PWA)                     |
+| - HomePage.tsx | InstitutionPublicSite.tsx | InstitutionalLoginPortal.tsx         |
+| - FloorPlanVisualizer.tsx (SVG CAD) | HierarchyAndRoleBuilder.tsx (5-Graph)       |
+| - DeveloperControlPlane.tsx | DatabaseAdminPanel.tsx                              |
 +-----------------------------------------------------------------------------------+
-                                        |
-              HTTPS / JSON + HttpOnly Cookie (dormex_session) + X-CSRF-Token
-              WebSocket (/ws) with Handshake Cookie Verification & Tenant Scoping
-                                        v
+                         |                                  |
+        HTTPS / JSON (/api/*)                    Firebase Auth + Rules
+                         v                                  v
++----------------------------------------+  +---------------------------------------+
+| Trusted Backend Layer                  |  | Firebase Managed Platform             |
+| - Vercel Functions (api/**/*.ts)       |  | - Cloud Firestore (authoritative)     |
+|   with isolated api/tsconfig.json      |  | - Realtime DB (live state & presence) |
+| - Express + WebSocket (server.ts)      |  | - Firebase Auth (identity)            |
+|   for local dev & automated tests      |  | - Deny-by-default security rules      |
++----------------------------------------+  +---------------------------------------+
+                         |
+                         v
 +-----------------------------------------------------------------------------------+
-| API & Session Boundary Layer (server.ts + src/domain/sessionAuth.ts)              |
-| - InstitutionalAuthService: scrypt password verification, 256-bit sessions, CSRF  |
-| - Live Revocation Gate: rejects deactivated users or revoked supervising Wardens  |
-| - Tenant Scope Filter: filterStateForTenantScope prevents cross-tenant leakage    |
-+-----------------------------------------------------------------------------------+
-                                        |
-                                        v
-+-----------------------------------------------------------------------------------+
-| Authoritative Domain Engines (src/domain/engine.ts + src/domain/revisionEngine.ts)|
-| - RBAC + ABAC + Relationship Authorization (authorizeOperation)                   |
+| Authoritative Domain Engines (src/domain/*)                                       |
+| - RBAC + ABAC + Relationship Authorization (permissionRegistry.ts)                |
 | - 20 / 15 / 5 Allocation Cycle Engine & Concurrent Waiting Room Pools             |
 | - Transactional Floor Plan Revision Engine & SVG Sanitizer                        |
 | - 5-Graph Hierarchy & Role Revision Engine with Cycle & Escalation Detection      |
-+-----------------------------------------------------------------------------------+
-                                        |
-                                        v
-+-----------------------------------------------------------------------------------+
-| Modular Repository & Capability Layer (src/domain/repository.ts)                  |
-| - PlatformRepository Interface + AdapterCapabilityContract                        |
-| - DurableTransactionalRepository: mutex-serialized ACID transactions,             |
-|   referential integrity verification, atomic rollback on failure,                 |
-|   and write-temp-and-rename persistence (.data/dormex-authoritative-db.json)      |
+| - Three-Tier Identity, Import Hardening & Database Admin Safeguards               |
 +-----------------------------------------------------------------------------------+
 ```
 
@@ -63,11 +55,11 @@ Rather than forcing physical buildings, staff reporting lines, and student beds 
 
 ---
 
-## 4. Storage Adapter Capability Matrix
+## 4. TypeScript Compilation Boundaries
 
-| Provider Key | ACID Transactions | Concurrent Production Allocation | Atomic Revision Publishing | Reversible Migrations | Intended Use |
-| :--- | :--- | :--- | :--- | :--- | :--- |
-| `local_transactional` | Yes (Mutex + Snapshot Rollback) | Yes | Yes | Yes | Local development & evaluation with restart-safe durability |
-| `postgresql` | Yes (Serializable / Row Locking) | Yes | Yes | Yes | Production authoritative transactional relational database |
-| `mongodb` | Replica-Set Dependent | Replica-Set Only | Replica-Set Only | Yes | Document store with explicit capability checks |
-| `json` | **No** (`false`) | **No** (`false`) | **No** (`false`) | **No** (`false`) | Versioned backup, export/import validation, and interchange only |
+To prevent frontend-only Vite/PWA ambient types from leaking into serverless Node functions (avoiding `TS2688` resolution errors during Vercel deployments):
+
+- **`src/vite-env.d.ts`**: Declares `/// <reference types="vite/client" />` and `/// <reference types="vite-plugin-pwa/client" />` exclusively within frontend source scope.
+- **`tsconfig.json`**: Root configuration without global frontend `"types"` overrides; excludes `dist` and `dist-server`.
+- **`api/tsconfig.json`**: Isolated Node-only configuration (`"types": ["node"]`, `"lib": ["ES2022"]`) for Vercel serverless functions under `api/**/*.ts`.
+- **`npm run lint`**: Executes `tsc --noEmit && tsc -p api/tsconfig.json --noEmit` in CI so genuine type errors fail builds cleanly.

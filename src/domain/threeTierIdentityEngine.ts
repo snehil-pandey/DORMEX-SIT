@@ -964,6 +964,93 @@ export interface BulkUserNormalizedRow {
   errors: string[];
 }
 
+const MAX_BULK_IMPORT_BYTES = 1_048_576; // 1 MB hard cap
+const FORMULA_INJECTION_PREFIX_REGEX = /^[=+\-@\t\r]/;
+const FORBIDDEN_IMPORT_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
+export function containsSpreadsheetFormulaRisk(value: string): boolean {
+  return FORMULA_INJECTION_PREFIX_REGEX.test(String(value || ''));
+}
+
+export interface InstitutionalImportTemplate {
+  entity: string;
+  filename: string;
+  description: string;
+  requiredColumns: string[];
+  csvHeaderAndExample: string;
+  notes: string;
+}
+
+export function getInstitutionalImportTemplates(): InstitutionalImportTemplate[] {
+  return [
+    {
+      entity: 'departments',
+      filename: 'dormex-departments-template.csv',
+      description: 'Academic departments or faculties belonging to an institution.',
+      requiredColumns: ['code', 'name'],
+      csvHeaderAndExample: 'code,name\nCSE,Computer Science & Engineering\nECE,Electronics & Communication',
+      notes: 'Department codes must be unique within your institution.',
+    },
+    {
+      entity: 'academic_years',
+      filename: 'dormex-academic-years-template.csv',
+      description: 'Academic years, levels, or cohorts configured for allocation eligibility.',
+      requiredColumns: ['code', 'label', 'sequenceOrder'],
+      csvHeaderAndExample: 'code,label,sequenceOrder\nYEAR_1,First Year,1\nYEAR_2,Second Year,2',
+      notes: 'Use positive integers for sequenceOrder.',
+    },
+    {
+      entity: 'buildings',
+      filename: 'dormex-buildings-template.csv',
+      description: 'Hostel or residence buildings managed by the institution.',
+      requiredColumns: ['code', 'name', 'genderPolicy', 'totalFloors'],
+      csvHeaderAndExample: 'code,name,genderPolicy,totalFloors\nNORTH_HALL,North Residence Hall,MALE,4\nSOUTH_HALL,South Residence Hall,FEMALE,4',
+      notes: 'genderPolicy must be MALE, FEMALE, or MIXED.',
+    },
+    {
+      entity: 'floors',
+      filename: 'dormex-floors-template.csv',
+      description: 'Floor definitions mapped to building codes.',
+      requiredColumns: ['buildingCode', 'floorNumber', 'label'],
+      csvHeaderAndExample: 'buildingCode,floorNumber,label\nNORTH_HALL,1,First Floor\nNORTH_HALL,2,Second Floor',
+      notes: 'buildingCode must match an existing or imported building code.',
+    },
+    {
+      entity: 'rooms',
+      filename: 'dormex-rooms-template.csv',
+      description: 'Room inventory with declared bed capacity per floor.',
+      requiredColumns: ['buildingCode', 'floorNumber', 'roomNumber', 'capacity'],
+      csvHeaderAndExample: 'buildingCode,floorNumber,roomNumber,capacity\nNORTH_HALL,1,101,3\nNORTH_HALL,1,102,2',
+      notes: 'capacity must be a positive integer. Occupied capacity cannot be reduced below active assignments.',
+    },
+    {
+      entity: 'seats',
+      filename: 'dormex-seats-template.csv',
+      description: 'Individual bed/cot inventory linked to room numbers.',
+      requiredColumns: ['buildingCode', 'roomNumber', 'seatCode'],
+      csvHeaderAndExample: 'buildingCode,roomNumber,seatCode\nNORTH_HALL,101,101-A\nNORTH_HALL,101,101-B',
+      notes: 'seatCode must be unique within the building.',
+    },
+    {
+      entity: 'staff',
+      filename: 'dormex-staff-template.csv',
+      description: 'Institutional office personnel records (never include plaintext passwords).',
+      requiredColumns: ['name', 'email', 'roleKey'],
+      csvHeaderAndExample: 'name,email,roleKey,assignedBuildingCode\nSample Warden,warden@example.edu,WARDEN,NORTH_HALL',
+      notes: 'Accounts are activated through controlled onboarding — never add password columns.',
+    },
+    {
+      entity: 'students',
+      filename: 'dormex-students-template.csv',
+      description: 'Ordinary student/resident records (never grants administrative privileges).',
+      requiredColumns: ['name', 'email', 'registrationNumber', 'department', 'yearOfStudy', 'gender'],
+      csvHeaderAndExample:
+        'name,email,registrationNumber,department,yearOfStudy,gender\nSample Student,student@example.edu,REG2026001,CSE,1,MALE',
+      notes: 'Do not include passwords or formula prefixes (=, +, -, @). Students activate accounts via invitation or pre-registered activation.',
+    },
+  ];
+}
+
 export function previewBulkOrdinaryUsersImport(
   state: PlatformStateSnapshot,
   params: {
@@ -986,24 +1073,55 @@ export function previewBulkOrdinaryUsersImport(
     throw new DomainRuleError('INSTITUTION_NOT_FOUND', 'Target institution does not exist.', 404);
   }
 
+  const rawContent = String(params.content || '');
+  if (Buffer.byteLength(rawContent, 'utf8') > MAX_BULK_IMPORT_BYTES) {
+    throw new DomainRuleError(
+      'PAYLOAD_TOO_LARGE',
+      'Bulk import payload exceeds the 1 MB maximum allowed size. Split the file into smaller batches.',
+      413
+    );
+  }
+
   let rawObjects: Array<Record<string, unknown>> = [];
   if (params.format === 'JSON') {
     let parsed: unknown;
     try {
-      parsed = JSON.parse(params.content);
+      parsed = JSON.parse(rawContent);
     } catch {
       throw new DomainRuleError('INVALID_IMPORT_PAYLOAD', 'Bulk import JSON payload could not be parsed.', 400);
     }
     if (!Array.isArray(parsed)) {
       throw new DomainRuleError('INVALID_IMPORT_PAYLOAD', 'Bulk import JSON payload must be an array of records.', 400);
     }
-    rawObjects = parsed.map((item) => (item && typeof item === 'object' ? (item as Record<string, unknown>) : {}));
+    rawObjects = parsed.map((item) => {
+      if (!item || typeof item !== 'object' || Array.isArray(item)) return {};
+      const record = item as Record<string, unknown>;
+      for (const key of Object.keys(record)) {
+        if (FORBIDDEN_IMPORT_KEYS.has(key)) {
+          throw new DomainRuleError(
+            'INVALID_IMPORT_PAYLOAD',
+            `Disallowed object property '${key}' detected in import payload.`,
+            400
+          );
+        }
+      }
+      return record;
+    });
   } else {
-    const matrix = parseCsvRows(params.content);
+    const matrix = parseCsvRows(rawContent);
     if (matrix.length < 2) {
       throw new DomainRuleError('INVALID_IMPORT_PAYLOAD', 'CSV import requires a header row and at least one data row.', 400);
     }
     const headers = matrix[0].map((h) => h.trim());
+    for (const h of headers) {
+      if (FORBIDDEN_IMPORT_KEYS.has(h) || containsSpreadsheetFormulaRisk(h)) {
+        throw new DomainRuleError(
+          'INVALID_IMPORT_PAYLOAD',
+          'CSV header contains a disallowed key or unsafe spreadsheet formula prefix.',
+          400
+        );
+      }
+    }
     for (let i = 1; i < matrix.length; i += 1) {
       const rec: Record<string, unknown> = {};
       for (let c = 0; c < headers.length; c += 1) {
@@ -1031,6 +1149,9 @@ export function previewBulkOrdinaryUsersImport(
   const existingEmails = new Set(
     state.users.filter((u) => u.tenantId === tenant.tenantId).map((u) => u.email.toLowerCase())
   );
+  const platformStaffEmails = new Set(
+    (state.platformOperators || []).map((op) => op.email.toLowerCase())
+  );
   const existingRegNos = new Set(
     state.students.filter((s) => s.tenantId === tenant.tenantId).map((s) => s.registrationNumber.toUpperCase())
   );
@@ -1053,8 +1174,19 @@ export function previewBulkOrdinaryUsersImport(
     const catRoleId = resolveVal(raw, 'userCategoryRoleId', ['categoryRoleId', 'category']) || params.defaultUserCategoryRoleId;
 
     const errors: string[] = [];
+    if ('password' in raw && String(raw.password || '').trim().length > 0) {
+      errors.push('Plaintext password columns are prohibited in import files. Use account activation.');
+    }
+    for (const [col, val] of Object.entries(raw)) {
+      if (typeof val === 'string' && containsSpreadsheetFormulaRisk(val.trim())) {
+        errors.push(`Unsafe spreadsheet formula prefix detected in column '${col}'.`);
+      }
+    }
     if (name.length < 2) errors.push('Name is required (min 2 chars)');
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) errors.push('Invalid email address');
+    if (email && platformStaffEmails.has(email)) {
+      errors.push('Email collides with an internal Platform Staff account and cannot be imported.');
+    }
     if (regNo) {
       const check = validateCandidateIdentifier(activeIdProfile, regNo);
       if (!check.valid) errors.push(...check.errors);

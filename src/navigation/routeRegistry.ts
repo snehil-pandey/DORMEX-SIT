@@ -1008,7 +1008,7 @@ export const ROUTE_REGISTRY: readonly RouteDefinition[] = [
     aliases: ['/devographics/database'],
     experience: 'DEVELOPER',
     label: 'Database Admin Center',
-    description: 'MongoDB Atlas overview, collection explorer, safe query & aggregate workbench, integrity checks, and snapshots.',
+    description: 'Authoritative database overview, collection explorer, safe query workbench, integrity checks, and snapshots.',
     iconKey: 'database',
     navGroupId: 'dev-database',
     navGroupLabel: 'Database Administration',

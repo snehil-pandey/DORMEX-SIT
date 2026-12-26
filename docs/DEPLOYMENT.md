@@ -14,9 +14,11 @@ Dormex standardizes exclusively on **Firebase + Vercel + GitHub**, maintaining s
 | **Static SPA Preview & Prod** | **Firebase Hosting** | `.github/workflows/deploy-firebase-hosting.yml` (`firebase.json` `hosting` block) | `https://dormex-sit.web.app` (live) · `pr-<num>` preview channels (7d expiry) | Configured; awaits `FIREBASE_SERVICE_ACCOUNT_DORMEX_SIT` secret |
 | **Full App + Serverless `/api/*`** | **Vercel** | Native Git integration (`vercel.json`) | `https://dormex-sit-five.vercel.app/` (`main`) · Preview (`staging`) | Authoritative runtime for `/api/firebase-config`, `/api/allocation/*`, `/api/admin/*`, `/api/cron/*` |
 | **Database, Auth & Realtime** | **Firebase (Spark Target)** | `firebase.json`, `firestore.rules`, `firestore.indexes.json`, `database.rules.json` | Cloud Firestore + Realtime Database + Firebase Authentication (`dormex-sit`) | Rules hardened locally; live Emulator Suite runs in GitHub Actions CI |
-| **Source Control & CI/CD** | **GitHub Actions** | `.github/workflows/ci.yml` | PRs & pushes to `main`/`staging` | MongoDB-free; runs Firebase Emulator Suite, SIT seed QA & Rules tests |
+| **Source Control & CI/CD** | **GitHub Actions** | `.github/workflows/ci.yml` | PRs & pushes to `main`/`staging` | Firebase-independent CI (unit, security, integrity, TypeScript, lint, build & smoke checks) |
 
 > **Important Spark Hosting Boundary**: Firebase Hosting Spark serves **static files (`dist/`) only** and cannot execute `/api/*` serverless endpoints without upgrading to Blaze + Cloud Functions. Vercel remains the authoritative runtime for all trusted `/api/*` routes.
+
+> **Vercel TypeScript Boundary**: Frontend Vite/PWA declarations live exclusively in `src/vite-env.d.ts` and serverless APIs use `api/tsconfig.json` (`"types": ["node"]`) so Vercel never attempts to resolve `vite/client` or `vite-plugin-pwa/client` when compiling `api/**/*.ts`.
 
 **Explicitly Excluded Providers**: MongoDB Atlas, MongoDB, GridFS, Render, Railway, Fly.io, and Google Cloud Run are **not** part of the active DORMEX architecture.
 

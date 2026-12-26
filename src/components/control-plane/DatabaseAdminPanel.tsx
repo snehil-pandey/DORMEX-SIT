@@ -519,7 +519,7 @@ export const DatabaseAdminPanel: React.FC<DatabaseAdminPanelProps> = ({
             Database Administration Center
           </h2>
           <p className="text-xs text-slate-500 mt-0.5">
-            Direct MongoDB Atlas cluster diagnostics, normalized collection browser, safe query &amp; aggregation workbench, integrity checks, and verified snapshot restore.
+            Authoritative database diagnostics, normalized collection browser, safe query workbench, integrity checks, and verified snapshot restore.
           </p>
         </div>
         <button
