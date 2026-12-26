@@ -126,7 +126,7 @@ jobs:
 
       - name: Upload integrity gate reports
         if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: config-api-integrity-report-${{ github.run_id }}
           path: |
@@ -174,7 +174,7 @@ jobs:
 
       - name: Upload JUnit test report
         if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: core-test-reports-${{ github.run_id }}
           path: test-results/core-junit.xml
@@ -221,7 +221,7 @@ jobs:
 
       - name: Upload Firebase rules emulator test report
         if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: firebase-rules-test-reports-${{ github.run_id }}
           path: test-results/firebase-rules-junit.xml
@@ -289,7 +289,7 @@ jobs:
 
       - name: Upload security audit report
         if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: security-audit-report-${{ github.run_id }}
           path: ci-security-report.json
@@ -339,7 +339,7 @@ jobs:
         run: npm run smoke:prod
 
       - name: Upload verified build release artifacts
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: app-bundle-${{ github.sha }}
           path: |
@@ -377,7 +377,7 @@ jobs:
 
       - name: Upload Playwright failure traces & screenshots
         if: failure()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: playwright-failure-artifacts-${{ github.run_id }}
           path: test-results/playwright/
