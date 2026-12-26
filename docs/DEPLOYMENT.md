@@ -18,7 +18,7 @@ Dormex standardizes exclusively on **Firebase + Vercel + GitHub**, maintaining s
 
 > **Important Spark Hosting Boundary**: Firebase Hosting Spark serves **static files (`dist/`) only** and cannot execute `/api/*` serverless endpoints without upgrading to Blaze + Cloud Functions. Vercel remains the authoritative runtime for all trusted `/api/*` routes.
 
-> **Vercel TypeScript Boundary**: Frontend Vite/PWA declarations live exclusively in `src/vite-env.d.ts` and serverless APIs use `api/tsconfig.json` (`"types": ["node"]`) so Vercel never attempts to resolve `vite/client` or `vite-plugin-pwa/client` when compiling `api/**/*.ts`.
+> **Vercel TypeScript Boundary**: Frontend Vite/PWA declarations live exclusively in `src/vite-env.d.ts`, and both `tsconfig.json` and `api/tsconfig.json` omit `compilerOptions.types` so Vercel's native TypeScript 7.1.2 transpiler never throws `TS2688` when compiling `api/**/*.ts` outside the project root (`@types/node` still resolves automatically via imports).
 
 **Explicitly Excluded Providers**: MongoDB Atlas, MongoDB, GridFS, Render, Railway, Fly.io, and Google Cloud Run are **not** part of the active DORMEX architecture.
 

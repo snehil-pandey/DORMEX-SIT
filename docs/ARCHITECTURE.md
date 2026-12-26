@@ -61,5 +61,5 @@ To prevent frontend-only Vite/PWA ambient types from leaking into serverless Nod
 
 - **`src/vite-env.d.ts`**: Declares `/// <reference types="vite/client" />` and `/// <reference types="vite-plugin-pwa/client" />` exclusively within frontend source scope.
 - **`tsconfig.json`**: Root configuration without global frontend `"types"` overrides; excludes `dist` and `dist-server`.
-- **`api/tsconfig.json`**: Isolated Node-only configuration (`"types": ["node"]`, `"lib": ["ES2022"]`) for Vercel serverless functions under `api/**/*.ts`.
+- **`api/tsconfig.json`**: Isolated Node-focused configuration (`"lib": ["ES2022"]`, omitting `"types"` so Vercel's native TypeScript 7.1.2 transpiler does not emit `TS2688` while `@types/node` still resolves from module imports) for Vercel serverless functions under `api/**/*.ts`.
 - **`npm run lint`**: Executes `tsc --noEmit && tsc -p api/tsconfig.json --noEmit` in CI so genuine type errors fail builds cleanly.
