@@ -294,7 +294,7 @@ test('Automated Remediation Engine fixes unambiguous issues safely and flags amb
     // .env.example updated with empty authoritative placeholders only — never retired MONGODB_URI or secret value
     const envEx = fs.readFileSync(path.join(fx.rootDir, '.env.example'), 'utf8');
     assert.equal(/^MONGODB_URI=$/m.test(envEx), false);
-    assert.equal(/^VITE_FIREBASE_API_KEY=$/m.test(envEx), true);
+    assert.equal(/^FIREBASE_API_KEY=$/m.test(envEx), true);
     assert.equal(envEx.includes('FxSecretPass98'), false);
 
     // Ambiguous vendor URL must remain untouched for developer approval

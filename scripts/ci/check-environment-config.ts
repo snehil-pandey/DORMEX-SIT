@@ -299,7 +299,7 @@ export function runEnvironmentConfigCheck(rootDir: string): ScannerReport {
       column: 1,
       message: 'Production startup validation must fail when mandatory variables are missing.',
       remediationHint:
-        'Enforce VITE_FIREBASE_*, SESSION_SECRET, and APP_URL requirements in NODE_ENV=production.',
+        'Enforce FIREBASE_*, SESSION_SECRET, and APP_URL requirements in NODE_ENV=production.',
     });
   }
 

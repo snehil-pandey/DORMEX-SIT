@@ -25,8 +25,8 @@ async function main() {
 
   // Strict test isolation: never inherit live Firebase project or env bootstrap developer credentials
   process.env.DISABLE_HMR = 'true';
-  delete process.env.VITE_FIREBASE_PROJECT_ID;
-  delete process.env.VITE_FIREBASE_API_KEY;
+  delete process.env.FIREBASE_PROJECT_ID;
+  delete process.env.FIREBASE_API_KEY;
 
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'dormex-ci-e2e-'));
   const server = await createDormexServer({

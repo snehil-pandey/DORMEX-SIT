@@ -1258,16 +1258,15 @@ test('12. Environment Variable & Secret Management Policy: Every Configured Vari
   // 3. Startup validation catches missing production essentials, placeholder secrets, and incomplete conditional groups
   const missingProdResult = validateStartupConfiguration({ NODE_ENV: 'production' });
   assert.equal(missingProdResult.valid, false);
-  assert.ok(missingProdResult.errors.some((e) => e.variable === 'VITE_FIREBASE_API_KEY'));
+  assert.ok(missingProdResult.errors.some((e) => e.variable === 'FIREBASE_API_KEY'));
   assert.ok(missingProdResult.errors.some((e) => e.variable === 'SESSION_SECRET'));
   assert.ok(missingProdResult.errors.some((e) => e.variable === 'APP_URL'));
 
   const placeholderResult = validateStartupConfiguration({
     NODE_ENV: 'production',
-    VITE_FIREBASE_API_KEY: 'AIzaSyFakeClientKeyForValidation123456',
-    VITE_FIREBASE_AUTH_DOMAIN: 'dormex-test.firebaseapp.com',
-    VITE_FIREBASE_PROJECT_ID: 'dormex-test',
-    VITE_FIREBASE_APP_ID: '1:1234567890:web:abcdef123456',
+    FIREBASE_API_KEY: 'AIzaSyFakeClientKeyForValidation123456',
+    FIREBASE_PROJECT_ID: 'dormex-test',
+    FIREBASE_APP_ID: '1:1234567890:web:abcdef123456',
     SESSION_SECRET: 'changeme_placeholder_secret_value_123456',
     APP_URL: 'https://dormex.example.edu',
   });
@@ -1283,10 +1282,9 @@ test('12. Environment Variable & Secret Management Policy: Every Configured Vari
 
   const validProdResult = validateStartupConfiguration({
     NODE_ENV: 'production',
-    VITE_FIREBASE_API_KEY: 'AIzaSyFakeClientKeyForValidation123456',
-    VITE_FIREBASE_AUTH_DOMAIN: 'dormex-prod.firebaseapp.com',
-    VITE_FIREBASE_PROJECT_ID: 'dormex-prod',
-    VITE_FIREBASE_APP_ID: '1:1234567890:web:abcdef123456',
+    FIREBASE_API_KEY: 'AIzaSyFakeClientKeyForValidation123456',
+    FIREBASE_PROJECT_ID: 'dormex-prod',
+    FIREBASE_APP_ID: '1:1234567890:web:abcdef123456',
     SESSION_SECRET: 'a9f4c28e7b110d5e83a91c4f62d8e0b7a3c1f94d8e2b5a6c',
     APP_URL: 'https://accommodation.example.edu',
   });
@@ -3630,13 +3628,13 @@ test('20. Distributed Jobs, Retries, Scheduled Policy Activation, Cron Secret, F
   const isolationCollision = validateEnvironmentIsolation(
     {
       APP_URL: 'https://api.dormex.example.edu',
-      VITE_FIREBASE_PROJECT_ID: 'dormex-shared',
+      FIREBASE_PROJECT_ID: 'dormex-shared',
       FIREBASE_ADMIN_PROJECT_ID: 'dormex-shared',
       SESSION_SECRET: 'shared_secret_32_characters_minimum_0001',
     },
     {
       APP_URL: 'https://api.dormex.example.edu',
-      VITE_FIREBASE_PROJECT_ID: 'dormex-shared',
+      FIREBASE_PROJECT_ID: 'dormex-shared',
       FIREBASE_ADMIN_PROJECT_ID: 'dormex-shared',
       SESSION_SECRET: 'shared_secret_32_characters_minimum_0001',
     }
@@ -3647,13 +3645,13 @@ test('20. Distributed Jobs, Retries, Scheduled Policy Activation, Cron Secret, F
   const isolationClean = validateEnvironmentIsolation(
     {
       APP_URL: 'https://staging-api.dormex.example.edu',
-      VITE_FIREBASE_PROJECT_ID: 'dormex-staging',
+      FIREBASE_PROJECT_ID: 'dormex-staging',
       FIREBASE_ADMIN_PROJECT_ID: 'dormex-staging',
       SESSION_SECRET: 'staging_secret_32_characters_minimum_0001',
     },
     {
       APP_URL: 'https://api.dormex.example.edu',
-      VITE_FIREBASE_PROJECT_ID: 'dormex-prod',
+      FIREBASE_PROJECT_ID: 'dormex-prod',
       FIREBASE_ADMIN_PROJECT_ID: 'dormex-prod',
       SESSION_SECRET: 'production_secret_32_characters_minimum_0002',
     }

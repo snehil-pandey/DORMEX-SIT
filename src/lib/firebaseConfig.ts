@@ -2,13 +2,14 @@
  * @license
  * SPDX-License-Identifier: Apache-2.0
  *
- * Centralized Public Firebase Web Configuration Loader & Validator.
+ * Runtime Public Firebase Web Configuration Loader & Validator.
  *
- * Security Invariants:
- * - Reads ONLY public `VITE_FIREBASE_*` client identifiers from `import.meta.env`.
+ * Zero VITE_* Policy:
+ * - Reads zero VITE_* build-time variables from `import.meta.env`.
+ * - Fetches ONLY public Firebase Web SDK identifiers at runtime from `/api/firebase-config`
+ *   (backed by server-side non-VITE_* env vars).
  * - NEVER accepts or exposes service-account JSON, private keys, or Admin SDK secrets.
- * - Fails safely to `configured: false` when running in isolated local dev/test mode
- *   without live Firebase credentials.
+ * - Fails safely to `configured: false` when running in isolated local dev/test mode.
  */
 
 export interface FirebasePublicConfig {
@@ -27,71 +28,77 @@ export interface FirebaseConfigStatus {
   config: FirebasePublicConfig | null;
 }
 
+const DEFAULT_UNCONFIGURED_STATUS: FirebaseConfigStatus = {
+  configured: false,
+  useEmulators: false,
+  emulatorHost: '127.0.0.1',
+  missingFields: ['FIREBASE_API_KEY', 'FIREBASE_PROJECT_ID', 'FIREBASE_APP_ID'],
+  config: null,
+};
+
+let runtimeStatus: FirebaseConfigStatus | null = null;
+let pendingLoad: Promise<FirebaseConfigStatus> | null = null;
+
+export function setRuntimeFirebaseConfig(status: FirebaseConfigStatus | null): void {
+  runtimeStatus = status;
+  pendingLoad = null;
+}
+
 export function getFirebaseConfigStatus(): FirebaseConfigStatus {
-  const hasMetaEnv = typeof import.meta !== 'undefined' && Boolean(import.meta.env);
-  const apiKey = String(hasMetaEnv ? import.meta.env.VITE_FIREBASE_API_KEY || '' : '').trim();
-  const authDomain = String(hasMetaEnv ? import.meta.env.VITE_FIREBASE_AUTH_DOMAIN || '' : '').trim();
-  const databaseURL = String(hasMetaEnv ? import.meta.env.VITE_FIREBASE_DATABASE_URL || '' : '').trim();
-  const projectId = String(hasMetaEnv ? import.meta.env.VITE_FIREBASE_PROJECT_ID || '' : '').trim();
-  const appId = String(hasMetaEnv ? import.meta.env.VITE_FIREBASE_APP_ID || '' : '').trim();
+  return runtimeStatus ?? DEFAULT_UNCONFIGURED_STATUS;
+}
 
-  const useEmulators =
-    String(hasMetaEnv ? import.meta.env.VITE_USE_FIREBASE_EMULATORS || '' : '')
-      .trim()
-      .toLowerCase() === 'true';
-  const emulatorHost =
-    String(hasMetaEnv ? import.meta.env.VITE_FIREBASE_EMULATOR_HOST || '' : '').trim() ||
-    '127.0.0.1';
+export async function loadRuntimeFirebaseConfig(
+  fetchImpl: typeof fetch = fetch
+): Promise<FirebaseConfigStatus> {
+  if (runtimeStatus) return runtimeStatus;
+  if (pendingLoad) return pendingLoad;
 
-  const requiredEntries: Array<[string, string]> = [
-    ['VITE_FIREBASE_API_KEY', apiKey],
-    ['VITE_FIREBASE_AUTH_DOMAIN', authDomain],
-    ['VITE_FIREBASE_PROJECT_ID', projectId],
-    ['VITE_FIREBASE_APP_ID', appId],
-  ];
+  pendingLoad = (async () => {
+    try {
+      const response = await fetchImpl('/api/firebase-config', {
+        method: 'GET',
+        headers: { Accept: 'application/json' },
+        cache: 'no-store',
+      });
+      if (!response.ok) {
+        runtimeStatus = DEFAULT_UNCONFIGURED_STATUS;
+        return runtimeStatus;
+      }
+      const payload = (await response.json()) as Partial<FirebaseConfigStatus>;
+      if (payload.configured && payload.config?.apiKey && payload.config?.projectId && payload.config?.appId) {
+        runtimeStatus = {
+          configured: true,
+          useEmulators: Boolean(payload.useEmulators),
+          emulatorHost: payload.emulatorHost || '127.0.0.1',
+          missingFields: [],
+          config: {
+            apiKey: payload.config.apiKey,
+            authDomain: payload.config.authDomain || `${payload.config.projectId}.firebaseapp.com`,
+            databaseURL: payload.config.databaseURL || '',
+            projectId: payload.config.projectId,
+            appId: payload.config.appId,
+          },
+        };
+      } else {
+        runtimeStatus = {
+          configured: false,
+          useEmulators: Boolean(payload.useEmulators),
+          emulatorHost: payload.emulatorHost || '127.0.0.1',
+          missingFields: Array.isArray(payload.missingFields)
+            ? payload.missingFields
+            : DEFAULT_UNCONFIGURED_STATUS.missingFields,
+          config: null,
+        };
+      }
+      return runtimeStatus;
+    } catch {
+      runtimeStatus = DEFAULT_UNCONFIGURED_STATUS;
+      return runtimeStatus;
+    } finally {
+      pendingLoad = null;
+    }
+  })();
 
-  // Realtime Database URL is strongly recommended for live waiting-room feeds
-  const missingFields = requiredEntries
-    .filter(([, value]) => !value || /^your[-_]/i.test(value))
-    .map(([name]) => name);
-
-  if (useEmulators && projectId && !/^your[-_]/i.test(projectId)) {
-    return {
-      configured: true,
-      useEmulators: true,
-      emulatorHost,
-      missingFields: [],
-      config: {
-        apiKey: apiKey || 'demo-emulator-api-key',
-        authDomain: authDomain || `${projectId}.firebaseapp.com`,
-        databaseURL: databaseURL || `http://${emulatorHost}:9000?ns=${projectId}-default-rtdb`,
-        projectId,
-        appId: appId || `1:000000000000:web:${projectId}`,
-      },
-    };
-  }
-
-  if (missingFields.length > 0) {
-    return {
-      configured: false,
-      useEmulators,
-      emulatorHost,
-      missingFields,
-      config: null,
-    };
-  }
-
-  return {
-    configured: true,
-    useEmulators: false,
-    emulatorHost,
-    missingFields: [],
-    config: {
-      apiKey,
-      authDomain,
-      databaseURL,
-      projectId,
-      appId,
-    },
-  };
+  return pendingLoad;
 }

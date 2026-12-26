@@ -82,77 +82,66 @@ export const AUTHORITATIVE_ENV_REGISTRY: readonly EnvVarDefinition[] = [
     requiredEnvironments: 'Vercel Preview/Production',
   },
   {
-    name: 'VITE_FIREBASE_API_KEY',
-    scope: 'PUBLIC_FRONTEND',
-    purpose: 'Public Firebase Web API key (access enforced by Auth and Security Rules).',
+    name: 'FIREBASE_API_KEY',
+    scope: 'SERVER_CONFIG',
+    purpose: 'Public Firebase Web API key served at runtime via GET /api/firebase-config (zero VITE_* prefix).',
     requirement: 'REQUIRED_IN_PRODUCTION',
-    consumers: ['src/domain/envConfig.ts', 'src/lib/firebaseConfig.ts'],
+    consumers: ['src/domain/envConfig.ts', 'src/server/vercelAuthAndHttp.ts', 'api/firebase-config.ts'],
     isSecret: false,
     expectedFormat: 'Firebase Web API key string',
-    missingBehavior: 'Firebase client initializes only when all 4 core VITE_FIREBASE_* values are set.',
+    missingBehavior: 'Firebase client initializes only when FIREBASE_API_KEY, FIREBASE_PROJECT_ID, and FIREBASE_APP_ID are set.',
     requiredEnvironments: 'Vercel Preview/Production and local Firebase dev',
   },
   {
-    name: 'VITE_FIREBASE_AUTH_DOMAIN',
-    scope: 'PUBLIC_FRONTEND',
-    purpose: 'Public Firebase Authentication domain (<project-id>.firebaseapp.com).',
+    name: 'FIREBASE_PROJECT_ID',
+    scope: 'SERVER_CONFIG',
+    purpose: 'Firebase project ID shared by Auth, Cloud Firestore, and RTDB (served via /api/firebase-config; authDomain derived as <project-id>.firebaseapp.com).',
     requirement: 'REQUIRED_IN_PRODUCTION',
-    consumers: ['src/domain/envConfig.ts', 'src/lib/firebaseConfig.ts'],
-    isSecret: false,
-    expectedFormat: 'Hostname (e.g. dormex-app.firebaseapp.com)',
-    missingBehavior: 'Firebase Auth client disabled until configured.',
-    requiredEnvironments: 'Vercel Preview/Production and local Firebase dev',
-  },
-  {
-    name: 'VITE_FIREBASE_PROJECT_ID',
-    scope: 'PUBLIC_FRONTEND',
-    purpose: 'Public Firebase project ID shared by Auth, Cloud Firestore, and Realtime Database.',
-    requirement: 'REQUIRED_IN_PRODUCTION',
-    consumers: ['src/domain/envConfig.ts', 'src/lib/firebaseConfig.ts', 'src/domain/firebaseStorageAdapter.ts'],
+    consumers: ['src/domain/envConfig.ts', 'src/server/vercelAuthAndHttp.ts', 'src/domain/firebaseStorageAdapter.ts'],
     isSecret: false,
     expectedFormat: 'Lowercase Firebase project ID slug',
-    missingBehavior: 'Runs in isolated local mode when unset.',
+    missingBehavior: 'Falls back to FIREBASE_ADMIN_PROJECT_ID if set; otherwise runs in isolated local mode.',
     requiredEnvironments: 'Vercel Preview/Production and local Firebase dev',
   },
   {
-    name: 'VITE_FIREBASE_APP_ID',
-    scope: 'PUBLIC_FRONTEND',
-    purpose: 'Public Firebase Web App identifier registered in Firebase Console.',
+    name: 'FIREBASE_APP_ID',
+    scope: 'SERVER_CONFIG',
+    purpose: 'Firebase Web App identifier served at runtime via GET /api/firebase-config (zero VITE_* prefix).',
     requirement: 'REQUIRED_IN_PRODUCTION',
-    consumers: ['src/domain/envConfig.ts', 'src/lib/firebaseConfig.ts'],
+    consumers: ['src/domain/envConfig.ts', 'src/server/vercelAuthAndHttp.ts', 'api/firebase-config.ts'],
     isSecret: false,
     expectedFormat: '1:<number>:web:<hex>',
     missingBehavior: 'Firebase SDK initialization skipped until configured.',
     requiredEnvironments: 'Vercel Preview/Production and local Firebase dev',
   },
   {
-    name: 'VITE_FIREBASE_DATABASE_URL',
-    scope: 'PUBLIC_FRONTEND',
-    purpose: 'Public Firebase Realtime Database URL for live pool snapshots and ephemeral presence.',
+    name: 'FIREBASE_DATABASE_URL',
+    scope: 'SERVER_CONFIG',
+    purpose: 'Firebase Realtime Database URL served via GET /api/firebase-config for live pool snapshots and presence.',
     requirement: 'OPTIONAL',
-    consumers: ['src/domain/envConfig.ts', 'src/lib/firebaseConfig.ts'],
+    consumers: ['src/domain/envConfig.ts', 'src/server/vercelAuthAndHttp.ts', 'api/firebase-config.ts'],
     isSecret: false,
     expectedFormat: 'Valid https:// Realtime Database URL',
-    missingBehavior: 'RTDB listeners remain disabled until configured.',
+    missingBehavior: 'Falls back to FIREBASE_ADMIN_DATABASE_URL if set; otherwise RTDB listeners stay disabled.',
     requiredEnvironments: 'Vercel Preview/Production (for live RTDB state)',
   },
   {
-    name: 'VITE_USE_FIREBASE_EMULATORS',
-    scope: 'PUBLIC_FRONTEND',
+    name: 'USE_FIREBASE_EMULATORS',
+    scope: 'SERVER_CONFIG',
     purpose: 'Connects Firebase SDKs to the local Firebase Emulator Suite (Auth 9099, Firestore 8080, RTDB 9000).',
     requirement: 'OPTIONAL',
-    consumers: ['src/domain/envConfig.ts', 'src/lib/firebaseConfig.ts', 'src/domain/firebaseStorageAdapter.ts'],
+    consumers: ['src/domain/envConfig.ts', 'src/server/vercelAuthAndHttp.ts', 'src/domain/firebaseStorageAdapter.ts'],
     isSecret: false,
     expectedFormat: 'true | false',
     missingBehavior: 'Defaults to false.',
     requiredEnvironments: 'Local dev and CI only (unset in Vercel)',
   },
   {
-    name: 'VITE_FIREBASE_EMULATOR_HOST',
-    scope: 'PUBLIC_FRONTEND',
-    purpose: 'Host interface used when VITE_USE_FIREBASE_EMULATORS=true.',
+    name: 'FIREBASE_EMULATOR_HOST',
+    scope: 'SERVER_CONFIG',
+    purpose: 'Host interface used when USE_FIREBASE_EMULATORS=true.',
     requirement: 'OPTIONAL',
-    consumers: ['src/domain/envConfig.ts', 'src/lib/firebaseConfig.ts'],
+    consumers: ['src/domain/envConfig.ts', 'src/server/vercelAuthAndHttp.ts'],
     isSecret: false,
     expectedFormat: 'Hostname or loopback IP (default 127.0.0.1)',
     missingBehavior: 'Defaults to 127.0.0.1.',
@@ -317,59 +306,57 @@ export function validateStartupConfiguration(
     }
   }
 
-  // 2. Firebase Public Client Configuration
-  const firebaseApiKey = (env.VITE_FIREBASE_API_KEY || '').trim();
-  const firebaseAuthDomain = (env.VITE_FIREBASE_AUTH_DOMAIN || '').trim();
-  const firebaseProjectId = (env.VITE_FIREBASE_PROJECT_ID || '').trim();
-  const firebaseDatabaseUrl = (env.VITE_FIREBASE_DATABASE_URL || '').trim();
-  const firebaseAppId = (env.VITE_FIREBASE_APP_ID || '').trim();
+  // 2. Firebase Web Client Configuration (served via GET /api/firebase-config; zero VITE_* vars)
+  const firebaseApiKey = (env.FIREBASE_API_KEY || '').trim();
+  const firebaseProjectId = (env.FIREBASE_PROJECT_ID || env.FIREBASE_ADMIN_PROJECT_ID || '').trim();
+  const firebaseDatabaseUrl = (env.FIREBASE_DATABASE_URL || env.FIREBASE_ADMIN_DATABASE_URL || '').trim();
+  const firebaseAppId = (env.FIREBASE_APP_ID || '').trim();
   const missingFb = [
-    !firebaseApiKey ? 'VITE_FIREBASE_API_KEY' : null,
-    !firebaseAuthDomain ? 'VITE_FIREBASE_AUTH_DOMAIN' : null,
-    !firebaseProjectId ? 'VITE_FIREBASE_PROJECT_ID' : null,
-    !firebaseAppId ? 'VITE_FIREBASE_APP_ID' : null,
+    !firebaseApiKey ? 'FIREBASE_API_KEY' : null,
+    !firebaseProjectId ? 'FIREBASE_PROJECT_ID' : null,
+    !firebaseAppId ? 'FIREBASE_APP_ID' : null,
   ].filter(Boolean) as string[];
   const firebaseConfigured = missingFb.length === 0;
 
   if (isProd && !firebaseConfigured) {
     errors.push({
-      variable: missingFb[0] || 'VITE_FIREBASE_PROJECT_ID',
+      variable: missingFb[0] || 'FIREBASE_PROJECT_ID',
       severity: 'ERROR',
       code: 'MISSING_REQUIRED_PRODUCTION_VAR',
       message: `Firebase web configuration is required in production. Missing: ${missingFb.join(', ')}.`,
     });
-  } else if (missingFb.length > 0 && missingFb.length < 4) {
+  } else if (missingFb.length > 0 && missingFb.length < 3) {
     errors.push({
       variable: missingFb[0],
       severity: 'ERROR',
       code: 'PARTIAL_FIREBASE_CONFIG',
-      message: `Firebase web configuration is partially set. Missing: ${missingFb.join(', ')}. Configure all 4 core VITE_FIREBASE_* values or leave all unset.`,
+      message: `Firebase web configuration is partially set. Missing: ${missingFb.join(', ')}. Configure FIREBASE_API_KEY, FIREBASE_PROJECT_ID, and FIREBASE_APP_ID or leave all unset.`,
     });
   }
 
   if (firebaseDatabaseUrl && !isValidHttpUrl(firebaseDatabaseUrl)) {
     errors.push({
-      variable: 'VITE_FIREBASE_DATABASE_URL',
+      variable: 'FIREBASE_DATABASE_URL',
       severity: 'ERROR',
       code: 'INVALID_URL',
-      message: 'VITE_FIREBASE_DATABASE_URL must be a valid https:// (or local http:// emulator) URL.',
+      message: 'FIREBASE_DATABASE_URL must be a valid https:// (or local http:// emulator) URL.',
     });
   }
 
-  const useEmulatorsFlag = (env.VITE_USE_FIREBASE_EMULATORS || '').trim().toLowerCase();
+  const useEmulatorsFlag = (env.USE_FIREBASE_EMULATORS || '').trim().toLowerCase();
   if (useEmulatorsFlag && useEmulatorsFlag !== 'true' && useEmulatorsFlag !== 'false') {
     errors.push({
-      variable: 'VITE_USE_FIREBASE_EMULATORS',
+      variable: 'USE_FIREBASE_EMULATORS',
       severity: 'ERROR',
       code: 'INVALID_BOOLEAN_FLAG',
-      message: 'VITE_USE_FIREBASE_EMULATORS must be "true" or "false" when set.',
+      message: 'USE_FIREBASE_EMULATORS must be "true" or "false" when set.',
     });
   } else if (isProd && useEmulatorsFlag === 'true') {
     errors.push({
-      variable: 'VITE_USE_FIREBASE_EMULATORS',
+      variable: 'USE_FIREBASE_EMULATORS',
       severity: 'ERROR',
       code: 'EMULATOR_FORBIDDEN_IN_PRODUCTION',
-      message: 'VITE_USE_FIREBASE_EMULATORS must not be enabled in production.',
+      message: 'USE_FIREBASE_EMULATORS must not be enabled in production.',
     });
   }
 
@@ -497,8 +484,16 @@ export function validateStartupConfiguration(
     FRONTEND_URL: 'Removed — consolidated into APP_URL.',
     ADDITIONAL_ALLOWED_ORIGINS: 'Removed — consolidated into APP_URL and same-host origin check.',
     VITE_API_BASE_URL: 'Removed — frontend uses same-origin relative /api/* paths.',
+    VITE_FIREBASE_API_KEY: 'Replaced by non-VITE_ FIREBASE_API_KEY served via GET /api/firebase-config.',
+    VITE_FIREBASE_AUTH_DOMAIN: 'Removed — derived automatically as <project-id>.firebaseapp.com.',
+    VITE_FIREBASE_PROJECT_ID: 'Replaced by non-VITE_ FIREBASE_PROJECT_ID.',
+    VITE_FIREBASE_APP_ID: 'Replaced by non-VITE_ FIREBASE_APP_ID.',
+    VITE_FIREBASE_DATABASE_URL: 'Replaced by non-VITE_ FIREBASE_DATABASE_URL.',
+    VITE_USE_FIREBASE_EMULATORS: 'Replaced by non-VITE_ USE_FIREBASE_EMULATORS.',
+    VITE_FIREBASE_EMULATOR_HOST: 'Replaced by non-VITE_ FIREBASE_EMULATOR_HOST.',
     VITE_FIREBASE_MESSAGING_SENDER_ID: 'Removed — unused FCM metadata.',
     VITE_FIREBASE_STORAGE_BUCKET: 'Removed — Firebase Storage requires Blaze billing.',
+    FIREBASE_AUTH_DOMAIN: 'Optional/unused — authDomain is derived automatically as <project-id>.firebaseapp.com.',
     APP_ENV: 'Removed — use standard NODE_ENV.',
     K_SERVICE: 'Retired — Google Cloud Run is not used.',
     CSRF_SECRET: 'Removed — derived automatically from SESSION_SECRET.',
@@ -537,7 +532,13 @@ export function validateStartupConfiguration(
     errors,
     warnings,
     configuredVariables,
-    firebaseConfigured: firebaseConfigured && !errors.some((e) => e.variable.startsWith('VITE_FIREBASE_')),
+    firebaseConfigured:
+      firebaseConfigured &&
+      !errors.some((e) =>
+        ['FIREBASE_API_KEY', 'FIREBASE_PROJECT_ID', 'FIREBASE_APP_ID', 'FIREBASE_DATABASE_URL'].includes(
+          e.variable
+        )
+      ),
     firebaseAdminConfigured:
       firebaseAdminConfigured && !errors.some((e) => e.variable.startsWith('FIREBASE_ADMIN_')),
     cronSecretConfigured: cronSecretConfigured && !errors.some((e) => e.variable === 'CRON_SECRET'),
@@ -592,7 +593,7 @@ export function validateEnvironmentIsolation(
     });
   }
 
-  for (const secretVar of ['VITE_FIREBASE_PROJECT_ID', 'FIREBASE_ADMIN_PROJECT_ID', 'SESSION_SECRET', 'CRON_SECRET'] as const) {
+  for (const secretVar of ['FIREBASE_PROJECT_ID', 'FIREBASE_ADMIN_PROJECT_ID', 'SESSION_SECRET', 'CRON_SECRET'] as const) {
     const stg = (stagingEnv[secretVar] || '').trim();
     const prd = (productionEnv[secretVar] || '').trim();
     if (stg && prd && stg === prd) {

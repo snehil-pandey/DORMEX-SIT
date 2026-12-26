@@ -69,7 +69,7 @@ if (missingProd.valid) {
     'validateStartupConfiguration accepted empty NODE_ENV=production config instead of failing fast'
   );
 }
-for (const requiredVar of ['VITE_FIREBASE_API_KEY', 'SESSION_SECRET', 'APP_URL']) {
+for (const requiredVar of ['FIREBASE_API_KEY', 'SESSION_SECRET', 'APP_URL']) {
   if (!missingProd.errors.some((e) => e.variable === requiredVar)) {
     fail(`NODE_ENV=production validation did not emit error for missing ${requiredVar}`);
   }
@@ -77,10 +77,9 @@ for (const requiredVar of ['VITE_FIREBASE_API_KEY', 'SESSION_SECRET', 'APP_URL']
 
 const retiredVarCheck = validateStartupConfiguration({
   NODE_ENV: 'production',
-  VITE_FIREBASE_API_KEY: 'AIzaSyFakeClientKeyForValidation123456',
-  VITE_FIREBASE_AUTH_DOMAIN: 'dormex-ci.firebaseapp.com',
-  VITE_FIREBASE_PROJECT_ID: 'dormex-ci',
-  VITE_FIREBASE_APP_ID: '1:1234567890:web:abcdef123456',
+  FIREBASE_API_KEY: 'AIzaSyFakeClientKeyForValidation123456',
+  FIREBASE_PROJECT_ID: 'dormex-ci',
+  FIREBASE_APP_ID: '1:1234567890:web:abcdef123456',
   SESSION_SECRET: 'a_very_strong_random_session_secret_value_64_chars_long_123456',
   APP_URL: 'https://dormex.example.edu',
   DATABASE_URL: 'postgresql://legacy:invalid@localhost/dormex',
@@ -98,10 +97,9 @@ for (const retired of ['DATABASE_URL', 'MONGODB_URI']) {
 
 const validProd = validateStartupConfiguration({
   NODE_ENV: 'production',
-  VITE_FIREBASE_API_KEY: 'AIzaSyFakeClientKeyForValidation123456',
-  VITE_FIREBASE_AUTH_DOMAIN: 'dormex-ci.firebaseapp.com',
-  VITE_FIREBASE_PROJECT_ID: 'dormex-ci',
-  VITE_FIREBASE_APP_ID: '1:1234567890:web:abcdef123456',
+  FIREBASE_API_KEY: 'AIzaSyFakeClientKeyForValidation123456',
+  FIREBASE_PROJECT_ID: 'dormex-ci',
+  FIREBASE_APP_ID: '1:1234567890:web:abcdef123456',
   SESSION_SECRET: 'a_very_strong_random_session_secret_value_64_chars_long_123456',
   APP_URL: 'https://dormex.example.edu',
 });

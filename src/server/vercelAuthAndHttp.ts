@@ -81,6 +81,103 @@ export function getFirebaseAdminEnvConfig(): {
   };
 }
 
+/**
+ * Reads public Firebase Web SDK identifiers strictly from server-side non-VITE_*
+ * environment variables so zero VITE_* variables are required in Vercel or builds.
+ * Never returns private keys, service-account emails, or CRON_SECRET.
+ */
+export function getPublicFirebaseWebEnvConfig(
+  envOverride?: Record<string, string | undefined>
+): {
+  configured: boolean;
+  useEmulators: boolean;
+  emulatorHost: string;
+  missingFields: string[];
+  config: {
+    apiKey: string;
+    authDomain: string;
+    projectId: string;
+    appId: string;
+    databaseURL: string;
+  } | null;
+} {
+  const apiKey = (
+    (envOverride ? envOverride.FIREBASE_API_KEY : process.env.FIREBASE_API_KEY) || ''
+  ).trim();
+  const projectId = (
+    (envOverride
+      ? envOverride.FIREBASE_PROJECT_ID || envOverride.FIREBASE_ADMIN_PROJECT_ID
+      : process.env.FIREBASE_PROJECT_ID || process.env.FIREBASE_ADMIN_PROJECT_ID) || ''
+  ).trim();
+  const appId = (
+    (envOverride ? envOverride.FIREBASE_APP_ID : process.env.FIREBASE_APP_ID) || ''
+  ).trim();
+  const databaseURL = (
+    (envOverride
+      ? envOverride.FIREBASE_DATABASE_URL || envOverride.FIREBASE_ADMIN_DATABASE_URL
+      : process.env.FIREBASE_DATABASE_URL || process.env.FIREBASE_ADMIN_DATABASE_URL) || ''
+  ).trim();
+  const isProd =
+    ((envOverride ? envOverride.NODE_ENV : process.env.NODE_ENV) || '')
+      .trim()
+      .toLowerCase() === 'production';
+  const useEmulators =
+    !isProd &&
+    ((envOverride ? envOverride.USE_FIREBASE_EMULATORS : process.env.USE_FIREBASE_EMULATORS) || '')
+      .trim()
+      .toLowerCase() === 'true';
+  const emulatorHost =
+    ((envOverride ? envOverride.FIREBASE_EMULATOR_HOST : process.env.FIREBASE_EMULATOR_HOST) || '')
+      .trim() || '127.0.0.1';
+
+  const isPlaceholder = (v: string) => !v || /^your[-_]/i.test(v);
+
+  if (useEmulators && !isPlaceholder(projectId)) {
+    return {
+      configured: true,
+      useEmulators: true,
+      emulatorHost,
+      missingFields: [],
+      config: {
+        apiKey: apiKey || 'demo-emulator-api-key',
+        authDomain: `${projectId}.firebaseapp.com`,
+        projectId,
+        appId: appId || `1:000000000000:web:${projectId}`,
+        databaseURL: databaseURL || `http://${emulatorHost}:9000?ns=${projectId}-default-rtdb`,
+      },
+    };
+  }
+
+  const missingFields: string[] = [];
+  if (isPlaceholder(apiKey)) missingFields.push('FIREBASE_API_KEY');
+  if (isPlaceholder(projectId)) missingFields.push('FIREBASE_PROJECT_ID');
+  if (isPlaceholder(appId)) missingFields.push('FIREBASE_APP_ID');
+
+  if (missingFields.length > 0) {
+    return {
+      configured: false,
+      useEmulators: false,
+      emulatorHost,
+      missingFields,
+      config: null,
+    };
+  }
+
+  return {
+    configured: true,
+    useEmulators: false,
+    emulatorHost,
+    missingFields: [],
+    config: {
+      apiKey,
+      authDomain: `${projectId}.firebaseapp.com`,
+      projectId,
+      appId,
+      databaseURL,
+    },
+  };
+}
+
 export function sendJson(
   res: VercelLikeResponse,
   statusCode: number,

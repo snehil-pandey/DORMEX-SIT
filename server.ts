@@ -65,6 +65,7 @@ import {
 } from './src/domain/sessionAuth';
 import { registerV1ApiRoutes, V1AuthenticatedRequest } from './src/server/v1Routes';
 import { rejectNoSqlInjectionMiddleware } from './src/server/inputSanitizer';
+import { getPublicFirebaseWebEnvConfig } from './src/server/vercelAuthAndHttp';
 import { assertValidStartupConfiguration } from './src/domain/envConfig';
 import { ObjectStorageService } from './src/domain/objectStorage';
 import { BackgroundJobType, DistributedJobQueueService } from './src/domain/jobQueue';
@@ -486,6 +487,20 @@ export async function createDormexServer(options?: {
       appliedMigrationsCount: repository.getAppliedMigrations().length,
       connectedRealtimeClients: connectedClients.size,
       timestamp: new Date().toISOString(),
+    });
+  });
+
+  // Public Firebase Web SDK Config (Non-VITE_ runtime endpoint; zero secrets exposed)
+  app.get('/api/firebase-config', (_req: Request, res: Response) => {
+    const publicCfg = getPublicFirebaseWebEnvConfig();
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+    res.status(200).json({
+      ok: true,
+      configured: publicCfg.configured,
+      useEmulators: publicCfg.useEmulators,
+      emulatorHost: publicCfg.emulatorHost,
+      missingFields: publicCfg.missingFields,
+      config: publicCfg.config,
     });
   });
 

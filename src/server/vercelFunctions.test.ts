@@ -37,6 +37,7 @@ import {
   type DocRecord,
 } from './firebaseAdminAllocation';
 import {
+  getPublicFirebaseWebEnvConfig,
   timingSafeEqualString,
   type VerifiedActor,
 } from './vercelAuthAndHttp';
@@ -578,4 +579,29 @@ test('9. Frontend source never imports local_transactional, firebase-admin, or A
   };
   checkDir(path.resolve(process.cwd(), 'src/components'));
   checkDir(path.resolve(process.cwd(), 'src/lib'));
+});
+
+test('10. Non-VITE_ runtime /api/firebase-config loader derives authDomain and never leaks secrets', () => {
+  const cfg = getPublicFirebaseWebEnvConfig({
+    NODE_ENV: 'production',
+    FIREBASE_API_KEY: 'AIzaSyTestPublicKeyOnly',
+    FIREBASE_APP_ID: '1:999:web:abc123',
+    FIREBASE_ADMIN_PROJECT_ID: 'dormex-runtime-test',
+    FIREBASE_ADMIN_DATABASE_URL: 'https://dormex-runtime-test-default-rtdb.firebaseio.com',
+    FIREBASE_ADMIN_CLIENT_EMAIL: 'svc@dormex-runtime-test.iam.gserviceaccount.com',
+    FIREBASE_ADMIN_PRIVATE_KEY: '-----BEGIN PRIVATE KEY-----\nSECRET\n-----END PRIVATE KEY-----',
+    CRON_SECRET: 'super_secret_cron_value_123456',
+    USE_FIREBASE_EMULATORS: 'true',
+  });
+
+  assert.equal(cfg.configured, true);
+  assert.equal(cfg.useEmulators, false, 'Emulators must stay disabled in production');
+  assert.equal(cfg.config?.projectId, 'dormex-runtime-test');
+  assert.equal(cfg.config?.authDomain, 'dormex-runtime-test.firebaseapp.com');
+  assert.equal(cfg.config?.databaseURL, 'https://dormex-runtime-test-default-rtdb.firebaseio.com');
+
+  const serialized = JSON.stringify(cfg);
+  assert.equal(serialized.includes('BEGIN PRIVATE KEY'), false);
+  assert.equal(serialized.includes('iam.gserviceaccount.com'), false);
+  assert.equal(serialized.includes('super_secret_cron_value_123456'), false);
 });

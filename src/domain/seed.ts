@@ -507,7 +507,7 @@ export function buildRuntimeStorageCapabilities(runtimeStatus?: {
   firebaseProjectIdRedacted?: string | null;
   usingEmulators?: boolean;
 }): StorageCapabilityContract[] {
-  const projectId = getRuntimeEnvVar('VITE_FIREBASE_PROJECT_ID');
+  const projectId = getRuntimeEnvVar('FIREBASE_PROJECT_ID') || getRuntimeEnvVar('FIREBASE_ADMIN_PROJECT_ID');
   const firebaseConfigured =
     typeof runtimeStatus?.firebaseConfigured === 'boolean'
       ? runtimeStatus.firebaseConfigured
@@ -528,7 +528,7 @@ export function buildRuntimeStorageCapabilities(runtimeStatus?: {
         ? runtimeStatus?.usingEmulators
           ? 'firebase-emulator-suite'
           : `firebase-spark (${runtimeStatus?.firebaseProjectIdRedacted || 'configured'})`
-        : 'VITE_FIREBASE_* not configured',
+        : 'FIREBASE_* not configured',
       schemaVersion: '20261222_005',
     },
     {
@@ -757,7 +757,8 @@ export function createDefaultTenantConfig(params: {
  * Starts with zero fabricated operational records.
  */
 export function createCleanSystemConfigurationState(): PlatformStateSnapshot {
-  const firebaseProjectId = getRuntimeEnvVar('VITE_FIREBASE_PROJECT_ID');
+  const firebaseProjectId =
+    getRuntimeEnvVar('FIREBASE_PROJECT_ID') || getRuntimeEnvVar('FIREBASE_ADMIN_PROJECT_ID');
   const hasFirebaseEnv = Boolean(firebaseProjectId && !/^your[-_]/i.test(firebaseProjectId));
   const nowIso = new Date().toISOString();
 

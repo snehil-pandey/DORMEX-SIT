@@ -6,7 +6,7 @@
  *
  * Includes:
  * - Lazy single initialization guarded by `getApps()` to avoid duplicate instances.
- * - Automatic Emulator Suite attachment when `VITE_USE_FIREBASE_EMULATORS=true`.
+ * - Automatic Emulator Suite attachment when `USE_FIREBASE_EMULATORS=true` (local dev only).
  * - Structured `OperationType` + `handleFirestoreError()` context logger.
  * - Explicit startup connectivity check (`testConnection()`).
  */
@@ -25,7 +25,11 @@ import {
   connectDatabaseEmulator,
   type Database,
 } from 'firebase/database';
-import { getFirebaseConfigStatus } from './firebaseConfig';
+import {
+  getFirebaseConfigStatus,
+  loadRuntimeFirebaseConfig,
+  type FirebaseConfigStatus,
+} from './firebaseConfig';
 
 export enum OperationType {
   CREATE = 'create',
@@ -60,10 +64,7 @@ export interface FirebaseServices {
 let cachedServices: FirebaseServices | null = null;
 let emulatorsConnected = false;
 
-export function getFirebaseServices(): FirebaseServices | null {
-  if (cachedServices) return cachedServices;
-
-  const status = getFirebaseConfigStatus();
+function initializeServicesFromStatus(status: FirebaseConfigStatus): FirebaseServices | null {
   if (!status.configured || !status.config) {
     return null;
   }
@@ -90,6 +91,19 @@ export function getFirebaseServices(): FirebaseServices | null {
     usingEmulators: status.useEmulators,
   };
   return cachedServices;
+}
+
+export function getFirebaseServices(): FirebaseServices | null {
+  if (cachedServices) return cachedServices;
+  return initializeServicesFromStatus(getFirebaseConfigStatus());
+}
+
+export async function ensureFirebaseServices(
+  fetchImpl?: typeof fetch
+): Promise<FirebaseServices | null> {
+  if (cachedServices) return cachedServices;
+  const status = await loadRuntimeFirebaseConfig(fetchImpl);
+  return initializeServicesFromStatus(status);
 }
 
 export function handleFirestoreError(
@@ -120,7 +134,7 @@ export function handleFirestoreError(
  * Intended to run once on startup when Firebase is configured.
  */
 export async function testConnection(): Promise<{ ok: boolean; reason?: string }> {
-  const services = getFirebaseServices();
+  const services = await ensureFirebaseServices();
   if (!services) {
     return { ok: false, reason: 'FIREBASE_NOT_CONFIGURED' };
   }

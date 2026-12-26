@@ -132,8 +132,8 @@ export interface FirebaseConnectionDiagnostics {
 }
 
 export function buildFirebaseDiagnostics(): FirebaseConnectionDiagnostics {
-  const projectId = (process.env.VITE_FIREBASE_PROJECT_ID || '').trim();
-  const useEmulators = (process.env.VITE_USE_FIREBASE_EMULATORS || '').trim().toLowerCase() === 'true';
+  const projectId = (process.env.FIREBASE_PROJECT_ID || process.env.FIREBASE_ADMIN_PROJECT_ID || '').trim();
+  const useEmulators = (process.env.USE_FIREBASE_EMULATORS || '').trim().toLowerCase() === 'true';
   const configured = Boolean(projectId && !/^your[-_]/i.test(projectId));
 
   return {
@@ -148,7 +148,7 @@ export function buildFirebaseDiagnostics(): FirebaseConnectionDiagnostics {
     })),
     lastError: configured
       ? null
-      : 'Firebase web config (VITE_FIREBASE_*) not set; running in isolated local verification mode.',
+      : 'Firebase config (FIREBASE_*) not set; running in isolated local verification mode.',
     sparkLimitations: [
       'No Cloud Functions on Spark plan (scheduled turn expiry & authoritative seat-claim mutations require trusted server execution).',
       'No Cloud Storage bucket without Blaze (5 MiB binary uploads require Blaze Storage or external S3-compatible bucket).',
