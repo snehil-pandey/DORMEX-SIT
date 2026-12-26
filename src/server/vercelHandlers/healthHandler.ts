@@ -33,9 +33,11 @@ export async function handleHealth(
     provider: 'firebase',
     firebaseAdminConfigured: adminCfg.configured,
     missingAdminVariables: adminCfg.missingFields,
+    firebaseAdminPrivateKeyFormat: adminCfg.privateKeyFormat,
     firebaseAdminPrivateKeyIssue: adminCfg.privateKeyIssue,
     firebaseAdminDatabaseUrlConfigured: Boolean(adminCfg.databaseURL),
     firebaseAdminDatabaseUrlInvalid: adminCfg.databaseURLInvalid,
+    firebaseAdminConfigIssues: adminCfg.issues,
     cronSecretConfigured: (process.env.CRON_SECRET || '').trim().length >= 16,
     constraints: {
       maxRequestBodyBytes: 4_500_000,

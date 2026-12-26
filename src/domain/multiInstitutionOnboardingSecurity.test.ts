@@ -244,11 +244,12 @@ test('Malformed FIREBASE_ADMIN_PRIVATE_KEY returns structured 503 diagnostics (n
     assert.equal(healthJson.res.statusCode, 200);
     const h = healthJson.getJson();
     assert.equal(h.firebaseAdminConfigured, false);
+    assert.equal(h.firebaseAdminPrivateKeyFormat, 'JSON_OBJECT');
     assert.equal(h.firebaseAdminPrivateKeyIssue, 'JSON_OBJECT_INSTEAD_OF_PEM');
     assert.equal(h.firebaseAdminDatabaseUrlInvalid, true);
     assert.equal(JSON.stringify(h).includes('service_account'), false);
 
-    // 2. Syntactically PEM-shaped but cryptographically invalid key -> 503 FIREBASE_ADMIN_INIT_FAILED (not 500)
+    // 2. Trailing comma / escaped newlines -> flagged at ENV_VALIDATION as 503 UNCONFIGURED with variable name & code
     process.env.FIREBASE_ADMIN_PRIVATE_KEY =
       '"-----BEGIN PRIVATE KEY-----\\\\nNOT_A_REAL_KEY\\\\n-----END PRIVATE KEY-----\\\\n",';
 
@@ -263,7 +264,30 @@ test('Malformed FIREBASE_ADMIN_PRIVATE_KEY returns structured 503 diagnostics (n
     };
     await publicRouter(badKeyPost.req, badKeyPost.res);
     assert.equal(badKeyPost.res.statusCode, 503);
-    assert.equal(badKeyPost.getJson()?.error?.code, 'FIREBASE_ADMIN_INIT_FAILED');
+    assert.equal(badKeyPost.getJson()?.error?.code, 'FIREBASE_ADMIN_UNCONFIGURED');
+    assert.match(String(badKeyPost.getJson()?.error?.message), /FIREBASE_ADMIN_PRIVATE_KEY \(TRAILING_COMMA\)/);
+
+    // 3. Valid Format A multiline PEM headers but corrupted key data -> caught safely as INVALID_PEM_KEY_DATA
+    process.env.FIREBASE_ADMIN_PRIVATE_KEY = [
+      '-----BEGIN PRIVATE KEY-----',
+      'NOT_A_REAL_PRIVATE_KEY_BODY',
+      '-----END PRIVATE KEY-----',
+    ].join('\n');
+
+    const corruptPemPost = makeMockReqRes('POST', '/api/v1/institution-requests', {
+      __route: '/api/v1/institution-requests',
+    });
+    (corruptPemPost.req as any).body = {
+      institutionName: 'Sample Engineering College',
+      requestedSlug: 'sample-eng',
+      officialEmail: 'registrar@sample-eng.edu',
+      contactFullName: 'Registrar Name',
+    };
+    await publicRouter(corruptPemPost.req, corruptPemPost.res);
+    assert.equal(corruptPemPost.res.statusCode, 503);
+    assert.equal(corruptPemPost.getJson()?.error?.code, 'FIREBASE_ADMIN_UNCONFIGURED');
+    assert.match(String(corruptPemPost.getJson()?.error?.message), /INVALID_PEM_KEY_DATA/);
+    assert.equal(JSON.stringify(corruptPemPost.getJson()).includes('NOT_A_REAL_PRIVATE_KEY_BODY'), false);
 
     // Public read endpoints remain 200 JSON even with broken Admin key
     const pubCtx = makeMockReqRes('GET', '/api/auth/public-context', { __route: '/api/auth/public-context' });

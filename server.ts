@@ -4031,9 +4031,35 @@ if (isDirectRun) {
   const port = resolveServerPort();
   createDormexServer()
     .then(({ httpServer, gracefulShutdown }) => {
-      httpServer.listen(port, '0.0.0.0', () => {
-        console.log(`DORMEX Platform Server listening on port ${port}`);
-      });
+      let retriedOnDefaultPort = false;
+      const startListening = (targetPort: number) => {
+        const onListening = () => {
+          console.log(`DORMEX Platform Server listening on port ${targetPort}`);
+        };
+        const onError = (err: NodeJS.ErrnoException) => {
+          httpServer.removeListener('listening', onListening);
+          if (
+            err.code === 'EADDRINUSE' &&
+            !retriedOnDefaultPort &&
+            targetPort !== 3000 &&
+            process.env.NODE_ENV !== 'production'
+          ) {
+            retriedOnDefaultPort = true;
+            console.warn(
+              `[DORMEX] Port ${targetPort} is already in use; starting dev server on port 3000.`
+            );
+            startListening(3000);
+            return;
+          }
+          console.error(`[DORMEX] Failed to bind port ${targetPort}: ${err.message}`);
+          process.exit(1);
+        };
+        httpServer.once('error', onError);
+        httpServer.once('listening', onListening);
+        httpServer.listen(targetPort, '0.0.0.0');
+      };
+
+      startListening(port);
 
       const handleSignal = (sig: string) => {
         console.log(`[DORMEX] Received ${sig}; draining connections and shutting down cleanly...`);

@@ -30,17 +30,21 @@ import {
   closePriorityWindowAuthoritative,
   confirmSeatAllocationAuthoritative,
   createInMemoryTransactionalStore,
+  getFirebaseAdminRuntime,
   joinWaitingRoomAuthoritative,
+  resetFirebaseAdminCacheForTests,
   runScheduledTurnExpirySweep,
   setCustomClaimsAuthoritative,
   type AdminAuthAdapter,
   type DocRecord,
 } from './firebaseAdminAllocation';
 import {
+  getFirebaseAdminEnvConfig,
   getPublicFirebaseWebEnvConfig,
   timingSafeEqualString,
   type VerifiedActor,
 } from './vercelAuthAndHttp';
+import { validateStartupConfiguration } from '../domain/envConfig';
 import { createRealtimeEventDeduper } from '../lib/firebaseRealtime';
 
 const TENANT = 'tenant_sit_01';
@@ -604,4 +608,196 @@ test('10. Non-VITE_ runtime /api/firebase-config loader derives authDomain and n
   assert.equal(serialized.includes('BEGIN PRIVATE KEY'), false);
   assert.equal(serialized.includes('iam.gserviceaccount.com'), false);
   assert.equal(serialized.includes('super_secret_cron_value_123456'), false);
+});
+
+test('11. Firebase Admin env validator preserves Format A multiline PEM verbatim and diagnoses every malformed case safely', () => {
+  const { privateKey: validPem } = crypto.generateKeyPairSync('rsa', {
+    modulusLength: 2048,
+    privateKeyEncoding: { type: 'pkcs8', format: 'pem' },
+    publicKeyEncoding: { type: 'spki', format: 'pem' },
+  });
+
+  // Valid Format A multiline PEM with optional RTDB URL
+  const valid = getFirebaseAdminEnvConfig({
+    NODE_ENV: 'production',
+    FIREBASE_ADMIN_PROJECT_ID: 'dormex-unit-test',
+    FIREBASE_ADMIN_CLIENT_EMAIL: 'firebase-adminsdk-test@dormex-unit-test.iam.gserviceaccount.com',
+    FIREBASE_ADMIN_PRIVATE_KEY: validPem,
+    FIREBASE_ADMIN_DATABASE_URL: 'https://dormex-unit-test-default-rtdb.firebaseio.com',
+  });
+  assert.equal(valid.configured, true);
+  assert.equal(valid.privateKeyFormat, 'MULTILINE_PEM');
+  assert.equal(valid.privateKey, validPem, 'Format A multiline PEM must be preserved byte-for-byte');
+  assert.equal(valid.databaseURLInvalid, false);
+  assert.equal(valid.issues.length, 0);
+
+  // Startup validator agrees with Format A multiline PEM
+  const startupOk = validateStartupConfiguration({
+    NODE_ENV: 'development',
+    FIREBASE_ADMIN_PROJECT_ID: 'dormex-unit-test',
+    FIREBASE_ADMIN_CLIENT_EMAIL: 'firebase-adminsdk-test@dormex-unit-test.iam.gserviceaccount.com',
+    FIREBASE_ADMIN_PRIVATE_KEY: validPem,
+  });
+  assert.equal(startupOk.firebaseAdminConfigured, true);
+
+  // Missing variables
+  const missingAll = getFirebaseAdminEnvConfig({});
+  assert.equal(missingAll.configured, false);
+  assert.deepEqual(missingAll.missingFields, [
+    'FIREBASE_ADMIN_PROJECT_ID',
+    'FIREBASE_ADMIN_CLIENT_EMAIL',
+    'FIREBASE_ADMIN_PRIVATE_KEY',
+  ]);
+  assert.equal(missingAll.privateKeyFormat, 'MISSING');
+
+  // Malformed project ID & client email & non-HTTPS DB URL in production
+  const badMeta = getFirebaseAdminEnvConfig({
+    NODE_ENV: 'production',
+    FIREBASE_ADMIN_PROJECT_ID: 'Invalid Project ID!',
+    FIREBASE_ADMIN_CLIENT_EMAIL: 'not-an-email',
+    FIREBASE_ADMIN_PRIVATE_KEY: validPem,
+    FIREBASE_ADMIN_DATABASE_URL: 'http://insecure-db.example.com',
+  });
+  assert.equal(badMeta.configured, false);
+  assert.equal(badMeta.databaseURLInvalid, true);
+  assert.ok(badMeta.issues.some((i) => i.variable === 'FIREBASE_ADMIN_PROJECT_ID' && i.code === 'INVALID_PROJECT_ID_FORMAT'));
+  assert.ok(badMeta.issues.some((i) => i.variable === 'FIREBASE_ADMIN_CLIENT_EMAIL' && i.code === 'INVALID_EMAIL_FORMAT'));
+  assert.ok(badMeta.issues.some((i) => i.variable === 'FIREBASE_ADMIN_DATABASE_URL' && i.code === 'INVALID_DATABASE_URL'));
+
+  // Malformed private key cases
+  const badKeyCases: Array<{ label: string; value: string; expectedCode: string; expectedFormat: string }> = [
+    {
+      label: 'JSON object',
+      value: '{"type":"service_account","project_id":"demo","private_key":"-----BEGIN PRIVATE KEY-----\\nabc\\n-----END PRIVATE KEY-----"}',
+      expectedCode: 'JSON_OBJECT_INSTEAD_OF_PEM',
+      expectedFormat: 'JSON_OBJECT',
+    },
+    {
+      label: 'wrapping quotes',
+      value: `"${validPem}"`,
+      expectedCode: 'WRAPPED_IN_QUOTES',
+      expectedFormat: 'WRAPPED_QUOTES',
+    },
+    {
+      label: 'trailing comma',
+      value: `${validPem},`,
+      expectedCode: 'TRAILING_COMMA',
+      expectedFormat: 'TRAILING_COMMA',
+    },
+    {
+      label: 'missing boundaries',
+      value: 'not-a-pem-at-all\nline-two',
+      expectedCode: 'INVALID_PEM_BOUNDARIES',
+      expectedFormat: 'INVALID_PEM_BOUNDARIES',
+    },
+    {
+      label: 'escaped newlines only',
+      value: validPem.replace(/\n/g, '\\n'),
+      expectedCode: 'ESCAPED_NEWLINES_NOT_MULTILINE',
+      expectedFormat: 'ESCAPED_NEWLINE_PEM',
+    },
+    {
+      label: 'single-line missing newlines',
+      value: validPem.replace(/\n/g, ' '),
+      expectedCode: 'MISSING_NEWLINES_IN_PEM',
+      expectedFormat: 'MISSING_NEWLINES',
+    },
+    {
+      label: 'mixed real and literal escaped newlines',
+      value: `${validPem}\\n`,
+      expectedCode: 'MIXED_NEWLINE_FORMAT',
+      expectedFormat: 'MIXED_NEWLINES',
+    },
+    {
+      label: 'valid headers with corrupted PEM bytes',
+      value: '-----BEGIN PRIVATE KEY-----\nCORRUPTED_SECRET_MARKER_XYZ\n-----END PRIVATE KEY-----',
+      expectedCode: 'INVALID_PEM_KEY_DATA',
+      expectedFormat: 'INVALID_PEM_DATA',
+    },
+  ];
+
+  for (const tc of badKeyCases) {
+    const res = getFirebaseAdminEnvConfig({
+      FIREBASE_ADMIN_PROJECT_ID: 'dormex-unit-test',
+      FIREBASE_ADMIN_CLIENT_EMAIL: 'svc@dormex-unit-test.iam.gserviceaccount.com',
+      FIREBASE_ADMIN_PRIVATE_KEY: tc.value,
+    });
+    assert.equal(res.configured, false, `${tc.label} must fail validation`);
+    assert.equal(res.privateKeyFormat, tc.expectedFormat, `${tc.label} format mismatch`);
+    assert.ok(
+      res.issues.some((i) => i.variable === 'FIREBASE_ADMIN_PRIVATE_KEY' && i.code === tc.expectedCode),
+      `${tc.label} expected code ${tc.expectedCode}`
+    );
+    const dumped = JSON.stringify(res.issues);
+    assert.equal(dumped.includes('CORRUPTED_SECRET_MARKER_XYZ'), false, 'Secrets must never appear in diagnostics');
+    assert.equal(dumped.includes('MIIE'), false, 'PEM key bytes must never appear in diagnostics');
+    assert.equal(dumped.includes('service_account'), false, 'JSON contents must never appear in diagnostics');
+  }
+
+  // Startup validator also rejects escaped-newline single-line key
+  const startupEscaped = validateStartupConfiguration({
+    NODE_ENV: 'development',
+    FIREBASE_ADMIN_PROJECT_ID: 'dormex-unit-test',
+    FIREBASE_ADMIN_CLIENT_EMAIL: 'svc@dormex-unit-test.iam.gserviceaccount.com',
+    FIREBASE_ADMIN_PRIVATE_KEY: validPem.replace(/\n/g, '\\n'),
+  });
+  assert.equal(startupEscaped.firebaseAdminConfigured, false);
+});
+
+test('12. Firebase Admin singleton initializes cleanly with Format A PEM, coalesces concurrent calls, and blocks project mismatch', async () => {
+  const { privateKey: validPem } = crypto.generateKeyPairSync('rsa', {
+    modulusLength: 2048,
+    privateKeyEncoding: { type: 'pkcs8', format: 'pem' },
+    publicKeyEncoding: { type: 'spki', format: 'pem' },
+  });
+
+  const { getApps, deleteApp } = await import('firebase-admin/app');
+  resetFirebaseAdminCacheForTests();
+  await Promise.all(getApps().map((a) => deleteApp(a)));
+
+  const envA = {
+    NODE_ENV: 'production',
+    FIREBASE_ADMIN_PROJECT_ID: 'dormex-singleton-test',
+    FIREBASE_ADMIN_CLIENT_EMAIL: 'firebase-adminsdk@dormex-singleton-test.iam.gserviceaccount.com',
+    FIREBASE_ADMIN_PRIVATE_KEY: validPem,
+    FIREBASE_ADMIN_DATABASE_URL: 'https://dormex-singleton-test-default-rtdb.firebaseio.com',
+  };
+
+  try {
+    // Concurrent cold-start calls must coalesce cleanly onto a single [DEFAULT] app
+    const [r1, r2] = await Promise.all([
+      getFirebaseAdminRuntime(envA),
+      getFirebaseAdminRuntime(envA),
+    ]);
+    assert.equal(r1.store, r2.store, 'Concurrent calls must share the same transactional store singleton');
+    assert.equal(r1.auth, r2.auth, 'Concurrent calls must share the same auth adapter singleton');
+    assert.equal(getApps().filter((a) => a.name === '[DEFAULT]').length, 1);
+
+    // Subsequent warm call reuses singleton
+    const r3 = await getFirebaseAdminRuntime(envA);
+    assert.equal(r3.store, r1.store);
+
+    // Reset cache only (leaving [DEFAULT] app alive) to verify safe existing-app reuse & mismatch guard
+    resetFirebaseAdminCacheForTests();
+    const r4 = await getFirebaseAdminRuntime(envA);
+    assert.ok(r4.store && r4.auth, 'Must reuse existing [DEFAULT] app for matching projectId');
+    assert.equal(getApps().filter((a) => a.name === '[DEFAULT]').length, 1);
+
+    // Different projectId against existing [DEFAULT] app must fail closed at APP_INIT
+    await assert.rejects(
+      () =>
+        getFirebaseAdminRuntime({
+          ...envA,
+          FIREBASE_ADMIN_PROJECT_ID: 'different-project-id',
+          FIREBASE_ADMIN_CLIENT_EMAIL: 'svc@different-project-id.iam.gserviceaccount.com',
+        }),
+      (err: any) =>
+        err?.code === 'FIREBASE_ADMIN_INIT_FAILED' &&
+        err?.status === 503 &&
+        String(err?.message).includes('APP_INIT (PROJECT_ID_MISMATCH)')
+    );
+  } finally {
+    resetFirebaseAdminCacheForTests();
+    await Promise.all(getApps().map((a) => deleteApp(a)));
+  }
 });

@@ -50,21 +50,29 @@ export class ServerlessHttpError extends Error {
   }
 }
 
-function stripWrappingQuotes(value: string): string {
-  let cleaned = value.trim();
-  if (cleaned.endsWith(',')) {
-    cleaned = cleaned.slice(0, -1).trim();
-  }
-  if (
-    (cleaned.startsWith('"') && cleaned.endsWith('"')) ||
-    (cleaned.startsWith("'") && cleaned.endsWith("'"))
-  ) {
-    cleaned = cleaned.slice(1, -1).trim();
-  }
-  return cleaned;
+export type FirebaseAdminPrivateKeyFormat =
+  | 'MISSING'
+  | 'MULTILINE_PEM'
+  | 'ESCAPED_NEWLINE_PEM'
+  | 'JSON_OBJECT'
+  | 'WRAPPED_QUOTES'
+  | 'TRAILING_COMMA'
+  | 'MISSING_NEWLINES'
+  | 'MIXED_NEWLINES'
+  | 'INVALID_PEM_BOUNDARIES'
+  | 'INVALID_PEM_DATA';
+
+export interface FirebaseAdminConfigIssue {
+  variable:
+    | 'FIREBASE_ADMIN_PROJECT_ID'
+    | 'FIREBASE_ADMIN_CLIENT_EMAIL'
+    | 'FIREBASE_ADMIN_PRIVATE_KEY'
+    | 'FIREBASE_ADMIN_DATABASE_URL';
+  code: string;
+  message: string;
 }
 
-export function getFirebaseAdminEnvConfig(): {
+export interface FirebaseAdminEnvConfig {
   configured: boolean;
   projectId: string | null;
   clientEmail: string | null;
@@ -72,45 +80,255 @@ export function getFirebaseAdminEnvConfig(): {
   databaseURL: string | null;
   missingFields: string[];
   privateKeyIssue: string | null;
+  privateKeyFormat: FirebaseAdminPrivateKeyFormat;
   databaseURLInvalid: boolean;
-} {
-  const projectId = stripWrappingQuotes(process.env.FIREBASE_ADMIN_PROJECT_ID || '') || null;
-  const clientEmail = stripWrappingQuotes(process.env.FIREBASE_ADMIN_CLIENT_EMAIL || '') || null;
-  const rawKey = stripWrappingQuotes(process.env.FIREBASE_ADMIN_PRIVATE_KEY || '');
-  const normalizedKey = rawKey
-    ? rawKey
-        .replace(/\r\n/g, '\n')
-        .replace(/\r/g, '\n')
-        .replace(/\\\\n/g, '\n')
-        .replace(/\\n/g, '\n')
-        .trim()
-    : null;
+  issues: FirebaseAdminConfigIssue[];
+}
 
-  let privateKey: string | null = null;
-  let privateKeyIssue: string | null = null;
-  if (!normalizedKey) {
-    privateKeyIssue = 'MISSING';
-  } else if (normalizedKey.startsWith('{')) {
-    privateKeyIssue = 'JSON_OBJECT_INSTEAD_OF_PEM';
-  } else if (
-    !normalizedKey.includes('-----BEGIN') ||
-    !normalizedKey.includes('-----END') ||
-    !normalizedKey.includes('PRIVATE KEY')
-  ) {
-    privateKeyIssue = 'INVALID_PEM_BOUNDARIES';
+function hasWrappingQuotes(value: string): boolean {
+  return (
+    (value.startsWith('"') && value.endsWith('"')) ||
+    (value.startsWith("'") && value.endsWith("'"))
+  );
+}
+
+/**
+ * Validates split server-only Firebase Admin environment variables WITHOUT
+ * mutating a valid multiline PEM private key (Format A) and WITHOUT ever
+ * printing or returning credential values.
+ */
+export function getFirebaseAdminEnvConfig(
+  envOverride?: Record<string, string | undefined>
+): FirebaseAdminEnvConfig {
+  const env = envOverride ?? process.env;
+  const issues: FirebaseAdminConfigIssue[] = [];
+  const missingFields: string[] = [];
+
+  // 1. FIREBASE_ADMIN_PROJECT_ID
+  const rawProjectId = env.FIREBASE_ADMIN_PROJECT_ID ?? '';
+  const trimmedProjectId = rawProjectId.trim();
+  let projectId: string | null = null;
+  if (!trimmedProjectId) {
+    missingFields.push('FIREBASE_ADMIN_PROJECT_ID');
+    issues.push({
+      variable: 'FIREBASE_ADMIN_PROJECT_ID',
+      code: 'MISSING',
+      message: 'FIREBASE_ADMIN_PROJECT_ID is not set.',
+    });
+  } else if (trimmedProjectId.endsWith(',')) {
+    missingFields.push('FIREBASE_ADMIN_PROJECT_ID');
+    issues.push({
+      variable: 'FIREBASE_ADMIN_PROJECT_ID',
+      code: 'TRAILING_COMMA',
+      message: 'Remove the trailing comma from FIREBASE_ADMIN_PROJECT_ID.',
+    });
+  } else if (hasWrappingQuotes(trimmedProjectId)) {
+    missingFields.push('FIREBASE_ADMIN_PROJECT_ID');
+    issues.push({
+      variable: 'FIREBASE_ADMIN_PROJECT_ID',
+      code: 'WRAPPED_IN_QUOTES',
+      message: 'Remove surrounding quotes from FIREBASE_ADMIN_PROJECT_ID.',
+    });
+  } else if (!/^[a-z0-9][a-z0-9-]{3,62}$/.test(trimmedProjectId)) {
+    missingFields.push('FIREBASE_ADMIN_PROJECT_ID');
+    issues.push({
+      variable: 'FIREBASE_ADMIN_PROJECT_ID',
+      code: 'INVALID_PROJECT_ID_FORMAT',
+      message:
+        'FIREBASE_ADMIN_PROJECT_ID must be a lowercase Firebase project ID (letters, digits, hyphens; no spaces, URLs, or JSON).',
+    });
   } else {
-    privateKey = normalizedKey;
+    projectId = trimmedProjectId;
   }
 
-  const rawDbUrl = stripWrappingQuotes(process.env.FIREBASE_ADMIN_DATABASE_URL || '');
-  const databaseURLInvalid =
-    Boolean(rawDbUrl) && !/^https?:\/\/\S+$/i.test(rawDbUrl);
-  const databaseURL = rawDbUrl && !databaseURLInvalid ? rawDbUrl : null;
+  // 2. FIREBASE_ADMIN_CLIENT_EMAIL
+  const rawClientEmail = env.FIREBASE_ADMIN_CLIENT_EMAIL ?? '';
+  const trimmedClientEmail = rawClientEmail.trim();
+  let clientEmail: string | null = null;
+  if (!trimmedClientEmail) {
+    missingFields.push('FIREBASE_ADMIN_CLIENT_EMAIL');
+    issues.push({
+      variable: 'FIREBASE_ADMIN_CLIENT_EMAIL',
+      code: 'MISSING',
+      message: 'FIREBASE_ADMIN_CLIENT_EMAIL is not set.',
+    });
+  } else if (trimmedClientEmail.endsWith(',')) {
+    missingFields.push('FIREBASE_ADMIN_CLIENT_EMAIL');
+    issues.push({
+      variable: 'FIREBASE_ADMIN_CLIENT_EMAIL',
+      code: 'TRAILING_COMMA',
+      message: 'Remove the trailing comma from FIREBASE_ADMIN_CLIENT_EMAIL.',
+    });
+  } else if (hasWrappingQuotes(trimmedClientEmail)) {
+    missingFields.push('FIREBASE_ADMIN_CLIENT_EMAIL');
+    issues.push({
+      variable: 'FIREBASE_ADMIN_CLIENT_EMAIL',
+      code: 'WRAPPED_IN_QUOTES',
+      message: 'Remove surrounding quotes from FIREBASE_ADMIN_CLIENT_EMAIL.',
+    });
+  } else if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedClientEmail)) {
+    missingFields.push('FIREBASE_ADMIN_CLIENT_EMAIL');
+    issues.push({
+      variable: 'FIREBASE_ADMIN_CLIENT_EMAIL',
+      code: 'INVALID_EMAIL_FORMAT',
+      message: 'FIREBASE_ADMIN_CLIENT_EMAIL must be a valid service-account email address.',
+    });
+  } else {
+    clientEmail = trimmedClientEmail;
+  }
 
-  const missingFields: string[] = [];
-  if (!projectId) missingFields.push('FIREBASE_ADMIN_PROJECT_ID');
-  if (!clientEmail) missingFields.push('FIREBASE_ADMIN_CLIENT_EMAIL');
-  if (!privateKey) missingFields.push('FIREBASE_ADMIN_PRIVATE_KEY');
+  // 3. FIREBASE_ADMIN_PRIVATE_KEY (Format A: normal multiline PEM, preserved verbatim)
+  const rawKey = env.FIREBASE_ADMIN_PRIVATE_KEY ?? '';
+  const trimmedKey = rawKey.trim();
+  let privateKey: string | null = null;
+  let privateKeyIssue: string | null = null;
+  let privateKeyFormat: FirebaseAdminPrivateKeyFormat = 'MISSING';
+
+  if (!trimmedKey) {
+    privateKeyIssue = 'MISSING';
+    privateKeyFormat = 'MISSING';
+    issues.push({
+      variable: 'FIREBASE_ADMIN_PRIVATE_KEY',
+      code: 'MISSING',
+      message: 'FIREBASE_ADMIN_PRIVATE_KEY is not set.',
+    });
+  } else if (trimmedKey.startsWith('{')) {
+    privateKeyIssue = 'JSON_OBJECT_INSTEAD_OF_PEM';
+    privateKeyFormat = 'JSON_OBJECT';
+    issues.push({
+      variable: 'FIREBASE_ADMIN_PRIVATE_KEY',
+      code: 'JSON_OBJECT_INSTEAD_OF_PEM',
+      message:
+        'FIREBASE_ADMIN_PRIVATE_KEY contains a JSON object. Paste only the multiline PEM private_key value (standard PKCS#8 BEGIN/END headers).',
+    });
+  } else if (trimmedKey.endsWith(',')) {
+    privateKeyIssue = 'TRAILING_COMMA';
+    privateKeyFormat = 'TRAILING_COMMA';
+    issues.push({
+      variable: 'FIREBASE_ADMIN_PRIVATE_KEY',
+      code: 'TRAILING_COMMA',
+      message: 'Remove the trailing comma copied from JSON at the end of FIREBASE_ADMIN_PRIVATE_KEY.',
+    });
+  } else if (hasWrappingQuotes(trimmedKey)) {
+    privateKeyIssue = 'WRAPPED_IN_QUOTES';
+    privateKeyFormat = 'WRAPPED_QUOTES';
+    issues.push({
+      variable: 'FIREBASE_ADMIN_PRIVATE_KEY',
+      code: 'WRAPPED_IN_QUOTES',
+      message:
+        'Remove surrounding quotes from FIREBASE_ADMIN_PRIVATE_KEY so the value begins directly with the PEM BEGIN header.',
+    });
+  } else {
+    const hasBegin = /-----BEGIN (?:RSA |EC )?PRIVATE KEY-----/.test(trimmedKey);
+    const hasEnd = /-----END (?:RSA |EC )?PRIVATE KEY-----/.test(trimmedKey);
+    const hasRealNewlines = rawKey.includes('\n') || rawKey.includes('\r');
+    const hasEscapedNewlines = rawKey.includes('\\n');
+
+    if (!hasBegin || !hasEnd) {
+      privateKeyIssue = 'INVALID_PEM_BOUNDARIES';
+      privateKeyFormat = 'INVALID_PEM_BOUNDARIES';
+      issues.push({
+        variable: 'FIREBASE_ADMIN_PRIVATE_KEY',
+        code: 'INVALID_PEM_BOUNDARIES',
+        message:
+          'FIREBASE_ADMIN_PRIVATE_KEY must include standard PEM BEGIN and END PRIVATE KEY boundary lines.',
+      });
+    } else if (!hasRealNewlines && hasEscapedNewlines) {
+      privateKeyIssue = 'ESCAPED_NEWLINES_NOT_MULTILINE';
+      privateKeyFormat = 'ESCAPED_NEWLINE_PEM';
+      issues.push({
+        variable: 'FIREBASE_ADMIN_PRIVATE_KEY',
+        code: 'ESCAPED_NEWLINES_NOT_MULTILINE',
+        message:
+          'FIREBASE_ADMIN_PRIVATE_KEY uses literal \\n escapes instead of real line breaks. Paste the multiline PEM key directly (Format A).',
+      });
+    } else if (!hasRealNewlines) {
+      privateKeyIssue = 'MISSING_NEWLINES_IN_PEM';
+      privateKeyFormat = 'MISSING_NEWLINES';
+      issues.push({
+        variable: 'FIREBASE_ADMIN_PRIVATE_KEY',
+        code: 'MISSING_NEWLINES_IN_PEM',
+        message:
+          'FIREBASE_ADMIN_PRIVATE_KEY is missing line breaks between PEM header, body, and footer. Paste the multiline PEM key directly (Format A).',
+      });
+    } else if (hasEscapedNewlines) {
+      privateKeyIssue = 'MIXED_NEWLINE_FORMAT';
+      privateKeyFormat = 'MIXED_NEWLINES';
+      issues.push({
+        variable: 'FIREBASE_ADMIN_PRIVATE_KEY',
+        code: 'MIXED_NEWLINE_FORMAT',
+        message:
+          'FIREBASE_ADMIN_PRIVATE_KEY mixes real line breaks with literal \\n text. Re-paste the clean multiline PEM key (Format A).',
+      });
+    } else {
+      // Valid Format A multiline PEM — do NOT alter newlines or key bytes.
+      try {
+        crypto.createPrivateKey(rawKey);
+        privateKey = rawKey;
+        privateKeyFormat = 'MULTILINE_PEM';
+      } catch (err) {
+        const errCode =
+          err && typeof err === 'object' && typeof (err as { code?: unknown }).code === 'string'
+            ? (err as { code: string }).code
+            : 'PARSE_ERROR';
+        privateKeyIssue = `INVALID_PEM_KEY_DATA:${errCode}`;
+        privateKeyFormat = 'INVALID_PEM_DATA';
+        issues.push({
+          variable: 'FIREBASE_ADMIN_PRIVATE_KEY',
+          code: 'INVALID_PEM_KEY_DATA',
+          message: `FIREBASE_ADMIN_PRIVATE_KEY has valid PEM headers but could not be parsed as a private key (${errCode}). Re-copy the full multiline key from the service account file.`,
+        });
+      }
+    }
+  }
+
+  if (!privateKey) {
+    missingFields.push('FIREBASE_ADMIN_PRIVATE_KEY');
+  }
+
+  // 4. FIREBASE_ADMIN_DATABASE_URL (optional for Firestore-only routes; validated when set)
+  const rawDbUrl = env.FIREBASE_ADMIN_DATABASE_URL ?? '';
+  const trimmedDbUrl = rawDbUrl.trim();
+  const isProd = (env.NODE_ENV ?? '').trim().toLowerCase() === 'production';
+  let databaseURL: string | null = null;
+  let databaseURLInvalid = false;
+
+  if (trimmedDbUrl) {
+    if (trimmedDbUrl.endsWith(',') || hasWrappingQuotes(trimmedDbUrl)) {
+      databaseURLInvalid = true;
+      issues.push({
+        variable: 'FIREBASE_ADMIN_DATABASE_URL',
+        code: trimmedDbUrl.endsWith(',') ? 'TRAILING_COMMA' : 'WRAPPED_IN_QUOTES',
+        message: 'Remove surrounding quotes or trailing comma from FIREBASE_ADMIN_DATABASE_URL.',
+      });
+    } else {
+      try {
+        const parsed = new URL(trimmedDbUrl);
+        const allowedProtocol = isProd
+          ? parsed.protocol === 'https:'
+          : parsed.protocol === 'https:' || parsed.protocol === 'http:';
+        if (!allowedProtocol || !parsed.hostname) {
+          databaseURLInvalid = true;
+          issues.push({
+            variable: 'FIREBASE_ADMIN_DATABASE_URL',
+            code: 'INVALID_DATABASE_URL',
+            message: isProd
+              ? 'FIREBASE_ADMIN_DATABASE_URL must be a valid https:// URL in production.'
+              : 'FIREBASE_ADMIN_DATABASE_URL must be a valid https:// (or local http://) URL.',
+          });
+        } else {
+          databaseURL = trimmedDbUrl;
+        }
+      } catch {
+        databaseURLInvalid = true;
+        issues.push({
+          variable: 'FIREBASE_ADMIN_DATABASE_URL',
+          code: 'INVALID_DATABASE_URL',
+          message: 'FIREBASE_ADMIN_DATABASE_URL is not a valid URL.',
+        });
+      }
+    }
+  }
 
   return {
     configured: missingFields.length === 0,
@@ -120,7 +338,9 @@ export function getFirebaseAdminEnvConfig(): {
     databaseURL,
     missingFields,
     privateKeyIssue,
+    privateKeyFormat,
     databaseURLInvalid,
+    issues,
   };
 }
 

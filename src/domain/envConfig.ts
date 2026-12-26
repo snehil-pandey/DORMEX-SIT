@@ -86,7 +86,7 @@ export const AUTHORITATIVE_ENV_REGISTRY: readonly EnvVarDefinition[] = [
     scope: 'SERVER_CONFIG',
     purpose: 'Public Firebase Web API key served at runtime via GET /api/firebase-config (zero VITE_* prefix).',
     requirement: 'REQUIRED_IN_PRODUCTION',
-    consumers: ['src/domain/envConfig.ts', 'src/server/vercelAuthAndHttp.ts', 'api/firebase-config.ts'],
+    consumers: ['src/domain/envConfig.ts', 'src/server/vercelAuthAndHttp.ts', 'src/server/vercelHandlers/firebaseConfigHandler.ts'],
     isSecret: false,
     expectedFormat: 'Firebase Web API key string',
     missingBehavior: 'Firebase client initializes only when FIREBASE_API_KEY, FIREBASE_PROJECT_ID, and FIREBASE_APP_ID are set.',
@@ -108,7 +108,7 @@ export const AUTHORITATIVE_ENV_REGISTRY: readonly EnvVarDefinition[] = [
     scope: 'SERVER_CONFIG',
     purpose: 'Firebase Web App identifier served at runtime via GET /api/firebase-config (zero VITE_* prefix).',
     requirement: 'REQUIRED_IN_PRODUCTION',
-    consumers: ['src/domain/envConfig.ts', 'src/server/vercelAuthAndHttp.ts', 'api/firebase-config.ts'],
+    consumers: ['src/domain/envConfig.ts', 'src/server/vercelAuthAndHttp.ts', 'src/server/vercelHandlers/firebaseConfigHandler.ts'],
     isSecret: false,
     expectedFormat: '1:<number>:web:<hex>',
     missingBehavior: 'Firebase SDK initialization skipped until configured.',
@@ -119,7 +119,7 @@ export const AUTHORITATIVE_ENV_REGISTRY: readonly EnvVarDefinition[] = [
     scope: 'SERVER_CONFIG',
     purpose: 'Firebase Realtime Database URL served via GET /api/firebase-config for live pool snapshots and presence.',
     requirement: 'OPTIONAL',
-    consumers: ['src/domain/envConfig.ts', 'src/server/vercelAuthAndHttp.ts', 'api/firebase-config.ts'],
+    consumers: ['src/domain/envConfig.ts', 'src/server/vercelAuthAndHttp.ts', 'src/server/vercelHandlers/firebaseConfigHandler.ts'],
     isSecret: false,
     expectedFormat: 'Valid https:// Realtime Database URL',
     missingBehavior: 'Falls back to FIREBASE_ADMIN_DATABASE_URL if set; otherwise RTDB listeners stay disabled.',
@@ -176,7 +176,7 @@ export const AUTHORITATIVE_ENV_REGISTRY: readonly EnvVarDefinition[] = [
     requirement: 'CONDITIONAL_FIREBASE_ADMIN',
     consumers: ['src/domain/envConfig.ts', 'src/server/vercelAuthAndHttp.ts'],
     isSecret: true,
-    expectedFormat: 'PEM private key (escaped \\n supported)',
+    expectedFormat: 'Multiline PEM private key (Format A — raw newlines, no quotes, no trailing comma, not full JSON)',
     missingBehavior: 'Vercel Admin SDK functions fail closed with 503.',
     requiredEnvironments: 'Vercel Preview/Production (server secret only)',
   },
@@ -196,7 +196,7 @@ export const AUTHORITATIVE_ENV_REGISTRY: readonly EnvVarDefinition[] = [
     scope: 'SERVER_SECRET',
     purpose: 'Shared bearer secret protecting /api/cron/expire-turns via timing-safe comparison.',
     requirement: 'OPTIONAL',
-    consumers: ['src/domain/envConfig.ts', 'src/server/vercelAuthAndHttp.ts', 'api/health.ts', 'server.ts'],
+    consumers: ['src/domain/envConfig.ts', 'src/server/vercelAuthAndHttp.ts', 'src/server/vercelHandlers/healthHandler.ts', 'server.ts'],
     isSecret: true,
     expectedFormat: 'High-entropy string, minimum 16 characters',
     missingBehavior: 'HTTP cron endpoint fails closed with 503; lazy turn expiry remains active.',
@@ -256,11 +256,19 @@ function isValidHttpUrl(raw: string): boolean {
 }
 
 function isValidPemPrivateKey(raw: string): boolean {
-  const normalized = raw.trim().replace(/^["']|["']$/g, '').replace(/\\n/g, '\n');
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.startsWith('{') || trimmed.endsWith(',')) return false;
+  if (
+    (trimmed.startsWith('"') && trimmed.endsWith('"')) ||
+    (trimmed.startsWith("'") && trimmed.endsWith("'"))
+  ) {
+    return false;
+  }
+  const hasRealNewlines = raw.includes('\n') || raw.includes('\r');
+  if (!hasRealNewlines || raw.includes('\\n')) return false;
   return (
-    normalized.includes('-----BEGIN') &&
-    normalized.includes('PRIVATE KEY-----') &&
-    normalized.includes('-----END')
+    /-----BEGIN (?:RSA |EC )?PRIVATE KEY-----/.test(trimmed) &&
+    /-----END (?:RSA |EC )?PRIVATE KEY-----/.test(trimmed)
   );
 }
 

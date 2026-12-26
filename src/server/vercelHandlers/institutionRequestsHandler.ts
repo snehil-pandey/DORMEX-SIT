@@ -123,10 +123,15 @@ export async function handleSubmitInstitutionRequest(
     );
   }
 
-  if (!getFirebaseAdminEnvConfig().configured) {
+  const adminCfg = getFirebaseAdminEnvConfig();
+  if (!adminCfg.configured) {
+    const issueSummary = adminCfg.issues
+      .filter((i) => i.variable !== 'FIREBASE_ADMIN_DATABASE_URL')
+      .map((i) => `${i.variable} (${i.code})`)
+      .join(', ');
     throw new ServerlessHttpError(
       'FIREBASE_ADMIN_UNCONFIGURED',
-      'Institutional access requests require Firebase Admin credentials configured on the server.',
+      `Institutional access requests require valid Firebase Admin credentials on the server: ${issueSummary || adminCfg.missingFields.join(', ')}.`,
       503
     );
   }
@@ -255,10 +260,15 @@ export async function handleGetInstitutionRequestStatus(
     );
   }
 
-  if (!getFirebaseAdminEnvConfig().configured) {
+  const adminCfg = getFirebaseAdminEnvConfig();
+  if (!adminCfg.configured) {
+    const issueSummary = adminCfg.issues
+      .filter((i) => i.variable !== 'FIREBASE_ADMIN_DATABASE_URL')
+      .map((i) => `${i.variable} (${i.code})`)
+      .join(', ');
     throw new ServerlessHttpError(
       'FIREBASE_ADMIN_UNCONFIGURED',
-      'Request status lookup requires Firebase Admin credentials configured on the server.',
+      `Request status lookup requires valid Firebase Admin credentials on the server: ${issueSummary || adminCfg.missingFields.join(', ')}.`,
       503
     );
   }

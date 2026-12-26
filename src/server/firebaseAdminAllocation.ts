@@ -104,10 +104,48 @@ const ALLOWED_PLATFORM_ROLES = new Set([
   'PLATFORM_AUDITOR',
 ]);
 
-let cachedAdminBundle: {
+export type FirebaseAdminInitStage =
+  | 'ENV_VALIDATION'
+  | 'SDK_IMPORT'
+  | 'CERT_PARSE'
+  | 'APP_INIT'
+  | 'FIRESTORE_INIT'
+  | 'AUTH_INIT'
+  | 'RTDB_INIT';
+
+interface CachedAdminBundle {
+  projectId: string;
   store: TransactionalStore;
   auth: AdminAuthAdapter;
-} | null = null;
+}
+
+let cachedAdminBundle: CachedAdminBundle | null = null;
+let pendingAdminInit: Promise<CachedAdminBundle> | null = null;
+
+/**
+ * Resets cached Firebase Admin singleton references. Intended exclusively for isolated unit tests.
+ */
+export function resetFirebaseAdminCacheForTests(): void {
+  cachedAdminBundle = null;
+  pendingAdminInit = null;
+}
+
+function logAndThrowStageError(stage: FirebaseAdminInitStage, err: unknown): never {
+  if (err instanceof ServerlessHttpError) throw err;
+  const safe = describeSafeServerError(err);
+  console.error('[firebase-admin]', {
+    stage,
+    name: safe.name,
+    code: safe.code,
+    message: safe.message,
+  });
+  const codeTag = safe.code ? ` (${safe.code})` : '';
+  throw new ServerlessHttpError(
+    'FIREBASE_ADMIN_INIT_FAILED',
+    `Firebase Admin initialization failed at stage ${stage}${codeTag}. Check FIREBASE_ADMIN_* formatting and Vercel runtime logs.`,
+    503
+  );
+}
 
 function applyOp(actual: unknown, op: FirestoreQueryFilter['op'], expected: unknown): boolean {
   if (op === '==') return actual === expected;
@@ -128,134 +166,230 @@ function applyOp(actual: unknown, op: FirestoreQueryFilter['op'], expected: unkn
 
 /**
  * Lazily initializes the official Firebase Admin SDK from split server-only env vars.
- * Fails closed with HTTP 503 when Admin credentials are not configured in Vercel.
+ * Uses an in-flight singleton promise so concurrent serverless requests never race initializeApp(),
+ * reuses an existing [DEFAULT] app only when its projectId matches, and reports the exact failed
+ * initialization stage without exposing credentials.
  */
-export async function getFirebaseAdminRuntime(): Promise<{
+export async function getFirebaseAdminRuntime(
+  envOverride?: Record<string, string | undefined>
+): Promise<{
   store: TransactionalStore;
   auth: AdminAuthAdapter;
 }> {
-  if (cachedAdminBundle) return cachedAdminBundle;
-
-  const cfg = getFirebaseAdminEnvConfig();
+  const cfg = getFirebaseAdminEnvConfig(envOverride);
   if (!cfg.configured || !cfg.projectId || !cfg.clientEmail || !cfg.privateKey) {
+    const issueSummary = cfg.issues
+      .filter((i) => i.variable !== 'FIREBASE_ADMIN_DATABASE_URL')
+      .map((i) => `${i.variable} (${i.code})`)
+      .join(', ');
+    console.error('[firebase-admin]', {
+      stage: 'ENV_VALIDATION',
+      issues: cfg.issues.map((i) => ({ variable: i.variable, code: i.code })),
+    });
     throw new ServerlessHttpError(
       'FIREBASE_ADMIN_NOT_CONFIGURED',
-      `Server-side Firebase Admin credentials missing: ${cfg.missingFields.join(', ')}. Configure split FIREBASE_ADMIN_* variables in Vercel server environment.`,
+      `Server-side Firebase Admin configuration invalid or missing: ${issueSummary || cfg.missingFields.join(', ')}.`,
       503
     );
   }
 
-  let db: ReturnType<Awaited<typeof import('firebase-admin/firestore')>['getFirestore']>;
-  let adminAuth: ReturnType<Awaited<typeof import('firebase-admin/auth')>['getAuth']>;
-  interface RtdbRef {
-    set: (v: unknown) => Promise<void>;
-    remove: () => Promise<void>;
+  if (cachedAdminBundle && cachedAdminBundle.projectId === cfg.projectId) {
+    return { store: cachedAdminBundle.store, auth: cachedAdminBundle.auth };
   }
-  interface RtdbMirror {
-    ref: (p: string) => RtdbRef;
+
+  if (pendingAdminInit) {
+    const resolved = await pendingAdminInit;
+    if (resolved.projectId !== cfg.projectId) {
+      throw new ServerlessHttpError(
+        'FIREBASE_ADMIN_INIT_FAILED',
+        'Firebase Admin initialization failed at stage APP_INIT (PROJECT_ID_MISMATCH): active singleton targets a different project.',
+        503
+      );
+    }
+    return { store: resolved.store, auth: resolved.auth };
   }
-  let rtdb: RtdbMirror | null = null;
 
-  try {
-    const { initializeApp, getApps, getApp, cert } = await import('firebase-admin/app');
-    const { getFirestore } = await import('firebase-admin/firestore');
-    const { getAuth } = await import('firebase-admin/auth');
+  const targetProjectId = cfg.projectId;
+  const targetClientEmail = cfg.clientEmail;
+  const targetPrivateKey = cfg.privateKey;
+  const targetDatabaseURL = cfg.databaseURL;
 
-    const app =
-      getApps().length > 0
-        ? getApp()
-        : initializeApp({
-            credential: cert({
-              projectId: cfg.projectId,
-              clientEmail: cfg.clientEmail,
-              privateKey: cfg.privateKey,
-            }),
-            databaseURL: cfg.databaseURL || undefined,
-          });
+  const initPromise = (async (): Promise<CachedAdminBundle> => {
+    let appModule: typeof import('firebase-admin/app');
+    let firestoreModule: typeof import('firebase-admin/firestore');
+    let authModule: typeof import('firebase-admin/auth');
 
-    db = getFirestore(app);
-    adminAuth = getAuth(app);
+    // Stage 1: Dynamic SDK imports
+    try {
+      [appModule, firestoreModule, authModule] = await Promise.all([
+        import('firebase-admin/app'),
+        import('firebase-admin/firestore'),
+        import('firebase-admin/auth'),
+      ]);
+    } catch (err) {
+      logAndThrowStageError('SDK_IMPORT', err);
+    }
 
-    if (cfg.databaseURL) {
+    const { initializeApp, getApps, cert } = appModule;
+    const { getFirestore } = firestoreModule;
+    const { getAuth } = authModule;
+
+    // Stage 2: Reuse existing [DEFAULT] app safely or parse cert() & initializeApp()
+    const defaultApp = getApps().find((a) => a.name === '[DEFAULT]');
+    let app: ReturnType<typeof initializeApp>;
+
+    if (defaultApp) {
+      const existingProjectId =
+        defaultApp.options && typeof defaultApp.options.projectId === 'string'
+          ? defaultApp.options.projectId.trim()
+          : '';
+      if (existingProjectId && existingProjectId !== targetProjectId) {
+        console.error('[firebase-admin]', {
+          stage: 'APP_INIT',
+          code: 'PROJECT_ID_MISMATCH',
+          message: 'Existing [DEFAULT] Firebase app projectId does not match FIREBASE_ADMIN_PROJECT_ID.',
+        });
+        throw new ServerlessHttpError(
+          'FIREBASE_ADMIN_INIT_FAILED',
+          'Firebase Admin initialization failed at stage APP_INIT (PROJECT_ID_MISMATCH): existing default app targets a different project.',
+          503
+        );
+      }
+      app = defaultApp;
+    } else {
+      let credential: ReturnType<typeof cert>;
+      try {
+        credential = cert({
+          projectId: targetProjectId,
+          clientEmail: targetClientEmail,
+          privateKey: targetPrivateKey,
+        });
+      } catch (err) {
+        logAndThrowStageError('CERT_PARSE', err);
+      }
+
+      try {
+        app = initializeApp({
+          credential,
+          projectId: targetProjectId,
+          databaseURL: targetDatabaseURL || undefined,
+        });
+      } catch (err) {
+        logAndThrowStageError('APP_INIT', err);
+      }
+    }
+
+    // Stage 3: Firestore initialization
+    let db: ReturnType<typeof getFirestore>;
+    try {
+      db = getFirestore(app);
+    } catch (err) {
+      logAndThrowStageError('FIRESTORE_INIT', err);
+    }
+
+    // Stage 4: Auth initialization
+    let adminAuth: ReturnType<typeof getAuth>;
+    try {
+      adminAuth = getAuth(app);
+    } catch (err) {
+      logAndThrowStageError('AUTH_INIT', err);
+    }
+
+    // Stage 5: Optional RTDB mirror initialization (isolated; never blocks Firestore)
+    interface RtdbRef {
+      set: (v: unknown) => Promise<void>;
+      remove: () => Promise<void>;
+    }
+    interface RtdbMirror {
+      ref: (p: string) => RtdbRef;
+    }
+    let rtdb: RtdbMirror | null = null;
+    if (targetDatabaseURL) {
       try {
         rtdb = (await import('firebase-admin/database')).getDatabase(app) as unknown as RtdbMirror;
       } catch (rtdbErr) {
         const safe = describeSafeServerError(rtdbErr);
-        console.warn('[firebase-admin] RTDB mirror disabled:', safe.code || safe.name, safe.message);
+        console.warn('[firebase-admin]', {
+          stage: 'RTDB_INIT',
+          name: safe.name,
+          code: safe.code,
+          message: safe.message,
+        });
         rtdb = null;
       }
     }
-  } catch (err) {
-    const safe = describeSafeServerError(err);
-    console.error('[firebase-admin] init failed:', safe.name, safe.code || '', safe.message);
-    throw new ServerlessHttpError(
-      'FIREBASE_ADMIN_INIT_FAILED',
-      'Firebase Admin could not initialize from the configured server credentials. Check FIREBASE_ADMIN_* formatting and Vercel runtime logs.',
-      503
-    );
+
+    const store: TransactionalStore = {
+      async runTransaction<T>(fn: (tx: FirestoreTx) => Promise<T>): Promise<T> {
+        return await db.runTransaction(async (rawTx) => {
+          const tx: FirestoreTx = {
+            async get(docPath: string) {
+              const snap = await rawTx.get(db.doc(docPath));
+              return snap.exists ? (snap.data() as DocRecord) : null;
+            },
+            async list(collectionPath: string, filters: FirestoreQueryFilter[] = []) {
+              let ref: FirebaseFirestore.Query = db.collection(collectionPath);
+              for (const f of filters) {
+                ref = ref.where(f.field, f.op, f.value);
+              }
+              const snap = await rawTx.get(ref);
+              return snap.docs.map((d) => ({ id: d.id, data: d.data() as DocRecord }));
+            },
+            set(docPath: string, data: DocRecord) {
+              rawTx.set(db.doc(docPath), data);
+            },
+            update(docPath: string, patch: DocRecord) {
+              rawTx.update(db.doc(docPath), patch);
+            },
+            delete(docPath: string) {
+              rawTx.delete(db.doc(docPath));
+            },
+          };
+          return await fn(tx);
+        });
+      },
+      async mirrorLiveState(paths: Record<string, DocRecord | null>) {
+        const rtdbMirror = rtdb;
+        if (!rtdbMirror) return;
+        await Promise.all(
+          Object.entries(paths).map(async ([p, value]) => {
+            try {
+              if (value === null) {
+                await rtdbMirror.ref(p).remove();
+              } else {
+                await rtdbMirror.ref(p).set(value);
+              }
+            } catch (err) {
+              const safe = describeSafeServerError(err);
+              console.warn('[rtdb-mirror]', p, safe.code || safe.name, safe.message);
+            }
+          })
+        );
+      },
+    };
+
+    const auth: AdminAuthAdapter = {
+      verifyIdToken: async (idToken: string, checkRevoked = true) =>
+        (await adminAuth.verifyIdToken(idToken, checkRevoked)) as unknown as Record<string, unknown>,
+      setCustomUserClaims: async (uid: string, claims: Record<string, unknown>) => {
+        await adminAuth.setCustomUserClaims(uid, claims);
+      },
+      revokeRefreshTokens: async (uid: string) => {
+        await adminAuth.revokeRefreshTokens(uid);
+      },
+    };
+
+    return { projectId: targetProjectId, store, auth };
+  })();
+
+  pendingAdminInit = initPromise;
+  try {
+    const bundle = await initPromise;
+    cachedAdminBundle = bundle;
+    return { store: bundle.store, auth: bundle.auth };
+  } finally {
+    pendingAdminInit = null;
   }
-
-  const store: TransactionalStore = {
-    async runTransaction<T>(fn: (tx: FirestoreTx) => Promise<T>): Promise<T> {
-      return await db.runTransaction(async (rawTx) => {
-        const tx: FirestoreTx = {
-          async get(docPath: string) {
-            const snap = await rawTx.get(db.doc(docPath));
-            return snap.exists ? (snap.data() as DocRecord) : null;
-          },
-          async list(collectionPath: string, filters: FirestoreQueryFilter[] = []) {
-            let ref: FirebaseFirestore.Query = db.collection(collectionPath);
-            for (const f of filters) {
-              ref = ref.where(f.field, f.op, f.value);
-            }
-            const snap = await rawTx.get(ref);
-            return snap.docs.map((d) => ({ id: d.id, data: d.data() as DocRecord }));
-          },
-          set(docPath: string, data: DocRecord) {
-            rawTx.set(db.doc(docPath), data);
-          },
-          update(docPath: string, patch: DocRecord) {
-            rawTx.update(db.doc(docPath), patch);
-          },
-          delete(docPath: string) {
-            rawTx.delete(db.doc(docPath));
-          },
-        };
-        return await fn(tx);
-      });
-    },
-    async mirrorLiveState(paths: Record<string, DocRecord | null>) {
-      const rtdbMirror = rtdb;
-      if (!rtdbMirror) return;
-      await Promise.all(
-        Object.entries(paths).map(async ([p, value]) => {
-          try {
-            if (value === null) {
-              await rtdbMirror.ref(p).remove();
-            } else {
-              await rtdbMirror.ref(p).set(value);
-            }
-          } catch (err) {
-            console.warn('[rtdb-mirror]', p, err instanceof Error ? err.message : String(err));
-          }
-        })
-      );
-    },
-  };
-
-  const auth: AdminAuthAdapter = {
-    verifyIdToken: async (idToken: string, checkRevoked = true) =>
-      (await adminAuth.verifyIdToken(idToken, checkRevoked)) as unknown as Record<string, unknown>,
-    setCustomUserClaims: async (uid: string, claims: Record<string, unknown>) => {
-      await adminAuth.setCustomUserClaims(uid, claims);
-    },
-    revokeRefreshTokens: async (uid: string) => {
-      await adminAuth.revokeRefreshTokens(uid);
-    },
-  };
-
-  cachedAdminBundle = { store, auth };
-  return cachedAdminBundle;
 }
 
 export async function authenticateBearerActor(

@@ -108,12 +108,17 @@ export async function handlePublicInstitutionBySlug(
     return;
   }
 
-  if (!getFirebaseAdminEnvConfig().configured) {
+  const adminCfg = getFirebaseAdminEnvConfig();
+  if (!adminCfg.configured) {
+    const issueSummary = adminCfg.issues
+      .filter((i) => i.variable !== 'FIREBASE_ADMIN_DATABASE_URL')
+      .map((i) => `${i.variable} (${i.code})`)
+      .join(', ');
     sendJson(res, 503, {
       ok: false,
       error: {
         code: 'FIREBASE_ADMIN_UNCONFIGURED',
-        message: 'Public institution lookup requires Firebase Admin credentials on the server.',
+        message: `Public institution lookup requires valid Firebase Admin credentials on the server: ${issueSummary || adminCfg.missingFields.join(', ')}.`,
       },
     });
     return;
