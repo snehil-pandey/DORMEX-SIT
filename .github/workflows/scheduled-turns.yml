@@ -1,10 +1,8 @@
 name: Scheduled Turn Expiry Sweep
 
 on:
-  schedule:
-    # Best-effort 15-minute sweep (GitHub Actions schedule has jitter; lazy expiry inside
-    # /api/allocation/* remains the authoritative real-time safeguard).
-    - cron: '*/15 * * * *'
+  # Manual dispatch only — automatic schedule disabled until a dedicated production
+  # backend URL (not Vercel staging) and CRON_SECRET are explicitly configured.
   workflow_dispatch:
 
 permissions: {}

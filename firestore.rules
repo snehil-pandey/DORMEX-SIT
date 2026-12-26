@@ -194,6 +194,8 @@ service cloud.firestore {
           && request.resource.data.keys().hasOnly(['id', 'tenantId', 'studentId', 'category', 'title', 'description', 'status', 'createdAt'])
           && request.resource.data.tenantId == tenantId
           && request.resource.data.status == 'OPEN'
+          && (!('id' in request.resource.data) || isBoundedString(request.resource.data.id, 1, 128))
+          && (!('category' in request.resource.data) || isBoundedString(request.resource.data.category, 2, 60))
           && isBoundedString(request.resource.data.title, 3, 140)
           && isBoundedString(request.resource.data.description, 5, 2000)
           && isBoundedString(request.resource.data.createdAt, 10, 40);

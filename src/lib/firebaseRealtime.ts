@@ -244,6 +244,14 @@ export function subscribeStudentQueueEntry(
   );
 }
 
+export function assertSafeRtdbSegment(label: string, value: string): string {
+  const cleaned = String(value || '').trim();
+  if (!cleaned || !/^[A-Za-z0-9_:-]{1,128}$/.test(cleaned)) {
+    throw new Error(`Invalid RTDB path segment for ${label}.`);
+  }
+  return cleaned;
+}
+
 /**
  * Registers ephemeral office-staff editor presence in RTDB with automatic disconnect cleanup.
  * Keeps high-churn heartbeats completely off Firestore's daily write quota.
@@ -258,14 +266,19 @@ export async function publishEditorPresence(
   if (!services?.rtdb) {
     return async () => undefined;
   }
-  const safeName = String(displayName || 'Staff').slice(0, 120);
-  const presenceRef = ref(services.rtdb, `presence/${tenantId}/${scope}/${uid}`);
-  await onDisconnect(presenceRef).remove();
+  const safeTenantId = assertSafeRtdbSegment('tenantId', tenantId);
+  const safeScope = assertSafeRtdbSegment('scope', scope);
+  const safeUid = assertSafeRtdbSegment('uid', uid);
+  const safeName = String(displayName || '').trim().slice(0, 120) || 'Staff';
+  const presenceRef = ref(services.rtdb, `presence/${safeTenantId}/${safeScope}/${safeUid}`);
+  const disconnectHandle = onDisconnect(presenceRef);
+  await disconnectHandle.remove();
   await set(presenceRef, {
     displayName: safeName,
     updatedAt: serverTimestamp(),
   });
   return async () => {
+    await disconnectHandle.cancel().catch(() => undefined);
     await remove(presenceRef);
   };
 }

@@ -5,7 +5,7 @@
     "livePools": {
       "$tenantId": {
         "$poolId": {
-          ".read": "auth != null && auth.token.tenantId == $tenantId",
+          ".read": "auth != null && auth.uid != null && auth.token.tenantId == $tenantId",
           ".write": false
         }
       }
@@ -13,7 +13,7 @@
     "liveSeats": {
       "$tenantId": {
         "$buildingId": {
-          ".read": "auth != null && auth.token.tenantId == $tenantId",
+          ".read": "auth != null && auth.uid != null && auth.token.tenantId == $tenantId",
           ".write": false
         }
       }
@@ -22,9 +22,18 @@
       "$tenantId": {
         "$scope": {
           "$uid": {
-            ".read": "auth != null && auth.token.tenantId == $tenantId && auth.token.accountCategory == 'OFFICE_PERSONNEL'",
-            ".write": "auth != null && auth.uid == $uid && auth.token.tenantId == $tenantId && auth.token.accountCategory == 'OFFICE_PERSONNEL'",
-            ".validate": "newData.hasChildren(['displayName', 'updatedAt']) && newData.child('displayName').isString() && newData.child('displayName').val().length > 0 && newData.child('displayName').val().length <= 120 && newData.child('updatedAt').val() == now"
+            ".read": "auth != null && auth.uid != null && auth.token.tenantId == $tenantId && auth.token.accountCategory == 'OFFICE_PERSONNEL' && (auth.token.canonicalRole == 'CHIEF_WARDEN' || auth.token.canonicalRole == 'WARDEN' || auth.token.canonicalRole == 'DEPUTY_WARDEN' || auth.token.canonicalRole == 'HOSTEL_OFFICE')",
+            ".write": "auth != null && auth.uid != null && auth.uid == $uid && auth.token.tenantId == $tenantId && auth.token.accountCategory == 'OFFICE_PERSONNEL' && (auth.token.canonicalRole == 'CHIEF_WARDEN' || auth.token.canonicalRole == 'WARDEN' || auth.token.canonicalRole == 'DEPUTY_WARDEN' || auth.token.canonicalRole == 'HOSTEL_OFFICE')",
+            ".validate": "newData.hasChildren(['displayName', 'updatedAt']) && newData.child('displayName').isString() && newData.child('displayName').val().length >= 1 && newData.child('displayName').val().length <= 120 && !newData.child('displayName').val().matches(/^\\s*$/) && newData.child('updatedAt').isNumber() && newData.child('updatedAt').val() == now",
+            "displayName": {
+              ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 120 && !newData.val().matches(/^\\s*$/)"
+            },
+            "updatedAt": {
+              ".validate": "newData.isNumber() && newData.val() == now"
+            },
+            "$other": {
+              ".validate": false
+            }
           }
         }
       }
@@ -32,7 +41,7 @@
     "userSignals": {
       "$tenantId": {
         "$uid": {
-          ".read": "auth != null && auth.uid == $uid && auth.token.tenantId == $tenantId",
+          ".read": "auth != null && auth.uid != null && auth.uid == $uid && auth.token.tenantId == $tenantId",
           ".write": false
         }
       }

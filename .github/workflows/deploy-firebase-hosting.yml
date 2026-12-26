@@ -1,0 +1,133 @@
+name: Firebase Hosting Preview & Production
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      channel:
+        description: 'Hosting target channel (preview or live)'
+        required: false
+        type: choice
+        options:
+          - preview
+          - live
+        default: preview
+
+permissions: {}
+
+concurrency:
+  group: firebase-hosting-${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  deploy-preview:
+    name: Firebase Hosting Preview Channel (PR)
+    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '22'
+          cache: npm
+
+      - name: Deterministic dependency install
+        run: npm ci --no-audit --no-fund
+
+      - name: Validate SIT seed, config integrity, and rules suite
+        run: npm run seed:dry-run && npm run test:sit-qa && npm run test:firebase-rules
+
+      - name: Build static frontend bundle (dist/)
+        run: npm run build:frontend
+
+      - name: Verify zero server secrets inside dist/ bundle
+        run: npm run check:integrity:bundle
+
+      - name: Deploy PR Preview Channel to Firebase Hosting
+        env:
+          FIREBASE_SA_JSON: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_DORMEX_SIT }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          if [ -z "$FIREBASE_SA_JSON" ]; then
+            echo "FIREBASE_SERVICE_ACCOUNT_DORMEX_SIT secret is not configured; skipping live preview upload (build & validation succeeded)." >> "$GITHUB_STEP_SUMMARY"
+            echo "::notice::Skipping Firebase Hosting preview upload because FIREBASE_SERVICE_ACCOUNT_DORMEX_SIT secret is not configured."
+            exit 0
+          fi
+          CRED_FILE="$(mktemp)"
+          trap 'rm -f "$CRED_FILE"' EXIT
+          chmod 600 "$CRED_FILE"
+          printf '%s' "$FIREBASE_SA_JSON" > "$CRED_FILE"
+          export GOOGLE_APPLICATION_CREDENTIALS="$CRED_FILE"
+          npm install --no-save firebase-tools
+          CHANNEL_ID="pr-${PR_NUMBER}"
+          DEPLOY_OUT="$(npx firebase-tools hosting:channel:deploy "$CHANNEL_ID" --project dormex-sit --expires 7d --non-interactive --json)"
+          PREVIEW_URL="$(node -e 'const d = JSON.parse(process.argv[1]); const first = Object.values(d.result || {})[0]; console.log(first?.url || "");' "$DEPLOY_OUT")"
+          {
+            echo "### Firebase Hosting Preview Deployed"
+            printf -- '- Channel: `%s` (expires in 7d)\n' "$CHANNEL_ID"
+            printf -- '- Preview URL: %s\n' "${PREVIEW_URL:-see workflow log}"
+            echo '- Note: Firebase Hosting Spark serves static assets only. Server `/api/*` endpoints remain on Vercel.'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  deploy-production:
+    name: Firebase Hosting Production (main)
+    if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'workflow_dispatch' && inputs.channel == 'live')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    environment:
+      name: production
+      url: https://dormex-sit.web.app
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '22'
+          cache: npm
+
+      - name: Deterministic dependency install
+        run: npm ci --no-audit --no-fund
+
+      - name: Build static frontend bundle (dist/)
+        run: npm run build:frontend
+
+      - name: Verify zero server secrets inside dist/ bundle
+        run: npm run check:integrity:bundle
+
+      - name: Deploy production static site to Firebase Hosting
+        env:
+          FIREBASE_SA_JSON: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_DORMEX_SIT }}
+        run: |
+          if [ -z "$FIREBASE_SA_JSON" ]; then
+            echo "FIREBASE_SERVICE_ACCOUNT_DORMEX_SIT secret is not configured; skipping production Firebase Hosting upload." >> "$GITHUB_STEP_SUMMARY"
+            echo "::notice::Skipping Firebase Hosting production deploy because FIREBASE_SERVICE_ACCOUNT_DORMEX_SIT secret is not configured."
+            exit 0
+          fi
+          CRED_FILE="$(mktemp)"
+          trap 'rm -f "$CRED_FILE"' EXIT
+          chmod 600 "$CRED_FILE"
+          printf '%s' "$FIREBASE_SA_JSON" > "$CRED_FILE"
+          export GOOGLE_APPLICATION_CREDENTIALS="$CRED_FILE"
+          npm install --no-save firebase-tools
+          npx firebase-tools deploy --only hosting --project dormex-sit --non-interactive
+          HTTP_STATUS="$(curl -sS -o /dev/null -w '%{http_code}' https://dormex-sit.web.app || true)"
+          {
+            echo "### Firebase Hosting Production Deployment"
+            echo '- URL: https://dormex-sit.web.app'
+            printf -- '- Smoke check HTTP status: `%s`\n' "$HTTP_STATUS"
+            echo '- Note: Server `/api/*` endpoints run on Vercel (`https://dormex-sit-five.vercel.app`).'
+          } >> "$GITHUB_STEP_SUMMARY"
+          test "$HTTP_STATUS" -ge 200 -a "$HTTP_STATUS" -lt 400

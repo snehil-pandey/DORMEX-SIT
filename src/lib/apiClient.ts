@@ -212,16 +212,40 @@ export const apiClient = {
  * protection, and transient GET retries.
  */
 export function installGovernedApiFetchAdapter(): void {
-  if (adapterInstalled || typeof window === 'undefined') return;
+  if (adapterInstalled || typeof window === 'undefined' || typeof window.fetch !== 'function') {
+    return;
+  }
   adapterInstalled = true;
   nativeFetchRef = window.fetch.bind(window);
 
-  window.fetch = (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+  const wrappedFetch: typeof fetch = (
+    input: RequestInfo | URL,
+    init?: RequestInit
+  ): Promise<Response> => {
     if (typeof input === 'string' && input.startsWith('/api/')) {
       return fetchWithPolicy(input, init);
     }
     return nativeFetchRef!(input, init);
   };
+
+  try {
+    const ownDescriptor = Object.getOwnPropertyDescriptor(window, 'fetch');
+    if (ownDescriptor?.writable) {
+      window.fetch = wrappedFetch;
+      return;
+    }
+    if (!ownDescriptor || ownDescriptor.configurable) {
+      Object.defineProperty(window, 'fetch', {
+        value: wrappedFetch,
+        writable: true,
+        configurable: true,
+        enumerable: ownDescriptor?.enumerable ?? true,
+      });
+    }
+  } catch {
+    // Host environment locks window.fetch as getter-only; skip global monkey-patching
+    // rather than crashing bootstrap. Governed helpers (apiFetch / apiJson) remain active.
+  }
 }
 
 /**

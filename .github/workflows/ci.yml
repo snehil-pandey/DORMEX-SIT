@@ -170,6 +170,7 @@ jobs:
             src/domain/adversarialSecurity.test.ts \
             src/domain/allocationLoadBenchmark.test.ts \
             src/firebase/firebaseSecurityRules.test.ts \
+            src/firebase/sitSeedAndRules.test.ts \
             src/server/vercelFunctions.test.ts
 
       - name: Upload JUnit test report
@@ -178,53 +179,6 @@ jobs:
         with:
           name: core-test-reports-${{ github.run_id }}
           path: test-results/core-junit.xml
-          retention-days: 14
-
-  firebase-emulator-and-rules:
-    name: Firebase Emulator Suite (Auth, Firestore, RTDB) & Rules Tests
-    needs: repo-validation
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    permissions:
-      contents: read
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
-
-      - name: Setup Node.js 22
-        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: '22'
-          cache: npm
-
-      - name: Setup Java 21 (Required by Firebase Emulator Suite)
-        uses: actions/setup-java@c5195efecf7bdfc987ee8bae7a71cb8b11521c00 # v4.7.1
-        with:
-          distribution: 'temurin'
-          java-version: '21'
-
-      - name: Deterministic dependency install
-        run: npm ci --no-audit --no-fund
-
-      - name: Install Firebase CLI for local Emulator Suite
-        run: npm install --no-save firebase-tools
-
-      - name: Run Auth, Firestore & RTDB Security Rules suite inside Firebase Emulator Suite
-        env:
-          NODE_ENV: test
-        run: |
-          mkdir -p test-results
-          npx firebase emulators:exec \
-            --project demo-dormex-rules-test \
-            --only auth,firestore,database \
-            "npx tsx --test --test-reporter=spec --test-reporter-destination=stdout --test-reporter=junit --test-reporter-destination=test-results/firebase-rules-junit.xml src/firebase/firebaseSecurityRules.test.ts"
-
-      - name: Upload Firebase rules emulator test report
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: firebase-rules-test-reports-${{ github.run_id }}
-          path: test-results/firebase-rules-junit.xml
           retention-days: 14
 
   db-compatibility:
@@ -391,7 +345,6 @@ jobs:
       - static-quality
       - config-api-integrity
       - unit-and-security-tests
-      - firebase-emulator-and-rules
       - db-compatibility
       - security-audit
       - production-build

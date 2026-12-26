@@ -267,7 +267,6 @@ if (!fs.existsSync(workflowsDir)) {
           'static-quality',
           'config-api-integrity',
           'unit-and-security-tests',
-          'firebase-emulator-and-rules',
           'db-compatibility',
           'security-audit',
           'production-build',

@@ -107,6 +107,9 @@ nav:
       - Environment Config (Architecture): architecture/ENVIRONMENT_CONFIGURATION.md
   - Testing & CI/CD:
       - Testing Guide: TESTING.md
+      - Testing Plan: TESTING_PLAN.md
+      - Test Results: TEST_RESULTS.md
+      - CI/CD Workflows: CI_CD.md
       - CI/CD Architecture: CI_CD_ARCHITECTURE.md
       - CI/CD Audit: CI_CD_AUDIT.md
       - CI/CD Operations Runbook: CI_CD_OPERATIONS_RUNBOOK.md
@@ -114,6 +117,7 @@ nav:
       - Release Process: RELEASE_PROCESS.md
   - Deployment:
       - Documentation & App Hosting: DEPLOYMENT.md
+      - Database Seeding (SIT 300): DATABASE_SEEDING.md
       - Cloud Run Production Plan: deployment/CLOUD_RUN_PRODUCTION_PLAN.md
       - Firebase Spark Migration Plan: deployment/FIREBASE_SPARK_MIGRATION_PLAN.md
       - Deployment Architecture Audit: deployment/DEPLOYMENT_ARCHITECTURE.md
@@ -123,6 +127,11 @@ nav:
       - Deployment Checklist: deployment/DEPLOYMENT_CHECKLIST.md
       - Hosting & Operations Runbook: deployment/HOSTING_AND_DEPLOYMENT.md
   - Audits & Planning:
+      - Repository Audit: REPOSITORY_AUDIT.md
+      - Feature Inventory: FEATURE_INVENTORY.md
+      - Database Audit: DATABASE_AUDIT.md
+      - Security Audit: SECURITY_AUDIT.md
+      - Known Issues & Blockers: KNOWN_ISSUES.md
       - Requirements Register: REQUIREMENTS_REGISTER.md
       - Product Roadmap: PRODUCT_ROADMAP.md
       - Backend Implementation Audit: reports/BACKEND_IMPLEMENTATION_AUDIT.md
