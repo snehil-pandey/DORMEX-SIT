@@ -263,10 +263,9 @@ async function signInWithFirebasePasswordServerSide(
 
   const data = (await response.json().catch(() => null)) as Record<string, unknown> | null;
   if (!response.ok || typeof data?.idToken !== 'string') {
+    const rawError = data?.error as { message?: unknown } | undefined;
     const errMessage =
-      typeof (data?.error as { message?: unknown } | undefined)?.message === 'string'
-        ? String((data?.error as { message: string }).message)
-        : 'INVALID_LOGIN_CREDENTIALS';
+      typeof rawError?.message === 'string' ? rawError.message : 'INVALID_LOGIN_CREDENTIALS';
     if (/TOO_MANY_ATTEMPTS/i.test(errMessage)) {
       throw new ServerlessHttpError(
         'RATE_LIMITED',
