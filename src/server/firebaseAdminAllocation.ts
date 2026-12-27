@@ -588,6 +588,49 @@ function sortWaitingEntries(entries: WaitingRoomDoc[]): WaitingRoomDoc[] {
   });
 }
 
+export const PLATFORM_FIRESTORE_TENANT_ID = 'platform';
+
+/**
+ * Maps logical trust-boundary tenant IDs to Firestore-safe document IDs.
+ * Cloud Firestore reserves all document/collection IDs matching `__.*__`, so
+ * the logical platform claim identifier `'__PLATFORM__'` is persisted under
+ * `tenants/platform/...` while custom claims and audit payloads retain `'__PLATFORM__'`.
+ */
+export function toFirestoreTenantDocId(tenantId: string): string {
+  const clean = (tenantId || '').trim();
+  if (clean === '__PLATFORM__') return PLATFORM_FIRESTORE_TENANT_ID;
+  return clean;
+}
+
+function assertValidFirestorePath(p: string, kind: 'doc' | 'collection'): void {
+  const trimmed = p.trim();
+  if (!trimmed || trimmed.startsWith('/') || trimmed.endsWith('/')) {
+    throw Object.assign(new Error(`Invalid Firestore ${kind} path: "${p}"`), { code: 3 });
+  }
+  const segments = trimmed.split('/');
+  if (kind === 'doc' && segments.length % 2 !== 0) {
+    throw Object.assign(new Error(`Firestore document path must have even segment count: "${p}"`), {
+      code: 3,
+    });
+  }
+  if (kind === 'collection' && segments.length % 2 !== 1) {
+    throw Object.assign(
+      new Error(`Firestore collection path must have odd segment count: "${p}"`),
+      { code: 3 }
+    );
+  }
+  for (const seg of segments) {
+    if (!seg || seg === '.' || seg === '..' || /^__.*__$/.test(seg)) {
+      throw Object.assign(
+        new Error(
+          `Invalid Firestore path segment "${seg}" in "${p}" (reserved pattern __.*__ or invalid ID).`
+        ),
+        { code: 3 }
+      );
+    }
+  }
+}
+
 interface AuditHeadSnapshot {
   metaPath: string;
   prevSeq: number;
@@ -595,7 +638,8 @@ interface AuditHeadSnapshot {
 }
 
 async function readAuditHead(tx: FirestoreTx, tenantId: string): Promise<AuditHeadSnapshot> {
-  const metaPath = `tenants/${tenantId}/auditMeta/head`;
+  const storageTenantId = toFirestoreTenantDocId(tenantId);
+  const metaPath = `tenants/${storageTenantId}/auditMeta/head`;
   const head = await tx.get(metaPath);
   return {
     metaPath,
@@ -638,7 +682,8 @@ function writeHashChainedAudit(
     .update(JSON.stringify(eventData))
     .digest('hex');
 
-  tx.set(`tenants/${tenantId}/auditEvents/${String(seq).padStart(10, '0')}`, {
+  const storageTenantId = toFirestoreTenantDocId(tenantId);
+  tx.set(`tenants/${storageTenantId}/auditEvents/${String(seq).padStart(10, '0')}`, {
     ...eventData,
     hash,
   });
@@ -1611,8 +1656,9 @@ export async function setCustomClaimsAuthoritative(
   const nowIso = new Date().toISOString();
   await store.runTransaction(async (tx) => {
     const auditTenant = normalizedTenant === '__PLATFORM__' ? params.tenantId || '__PLATFORM__' : normalizedTenant;
+    const storageTenantId = toFirestoreTenantDocId(auditTenant);
     const auditHead = await readAuditHead(tx, auditTenant);
-    tx.set(`tenants/${auditTenant}/users/${params.targetUid}`, {
+    tx.set(`tenants/${storageTenantId}/users/${params.targetUid}`, {
       uid: params.targetUid,
       ...claims,
       claimsUpdatedAt: nowIso,
@@ -1926,7 +1972,7 @@ export async function claimPlatformOwnerAuthoritative(
       version: 1,
     });
 
-    tx.set(`tenants/__PLATFORM__/users/${uid}`, {
+    tx.set(`tenants/${PLATFORM_FIRESTORE_TENANT_ID}/users/${uid}`, {
       uid,
       email,
       name: cleanName,
@@ -2079,10 +2125,12 @@ export function createInMemoryTransactionalStore(
 
         const tx: FirestoreTx = {
           async get(p) {
+            assertValidFirestorePath(p, 'doc');
             assertReadBeforeWrite();
             return readDoc(p);
           },
           async list(collectionPath, filters = []) {
+            assertValidFirestorePath(collectionPath, 'collection');
             assertReadBeforeWrite();
             const prefix = collectionPath.endsWith('/') ? collectionPath : `${collectionPath}/`;
             const keys = new Set<string>();
@@ -2103,16 +2151,19 @@ export function createInMemoryTransactionalStore(
             return out;
           },
           set(p, data) {
+            assertValidFirestorePath(p, 'doc');
             hasWritten = true;
             staging.set(p, structuredClone(data));
           },
           update(p, patch) {
+            assertValidFirestorePath(p, 'doc');
             const cur = readDoc(p);
             if (!cur) throw new Error(`Document does not exist: ${p}`);
             hasWritten = true;
             staging.set(p, { ...cur, ...structuredClone(patch) });
           },
           delete(p) {
+            assertValidFirestorePath(p, 'doc');
             hasWritten = true;
             staging.set(p, null);
           },

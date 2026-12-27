@@ -45,6 +45,7 @@ import {
   claimPlatformOwnerAuthoritative,
   getFirebaseAdminRuntime,
   getPlatformOwnerBootstrapPolicy,
+  PLATFORM_FIRESTORE_TENANT_ID,
   type AdminAuthAdapter,
   type DocRecord,
 } from '../firebaseAdminAllocation.js';
@@ -638,9 +639,14 @@ export async function handleDeveloperOverview(
       tx.list('institutionAccessRequests'),
     ]);
     return {
-      institutionsCount: tenants.filter((t) => t.id !== '__PLATFORM__').length,
+      institutionsCount: tenants.filter(
+        (t) => t.id !== '__PLATFORM__' && t.id !== PLATFORM_FIRESTORE_TENANT_ID
+      ).length,
       activeInstitutionsCount: tenants.filter(
-        (t) => t.id !== '__PLATFORM__' && t.data.lifecycleState === 'ACTIVE'
+        (t) =>
+          t.id !== '__PLATFORM__' &&
+          t.id !== PLATFORM_FIRESTORE_TENANT_ID &&
+          t.data.lifecycleState === 'ACTIVE'
       ).length,
       pendingAccessRequestsCount: accessReqs.filter(
         (r) => r.data.status === 'REQUESTED' || r.data.status === 'UNDER_REVIEW'
@@ -703,7 +709,7 @@ export async function handleDeveloperInstitutionsList(
   sendJson(res, 200, {
     ok: true,
     institutions: tenants
-      .filter((t) => t.id !== '__PLATFORM__')
+      .filter((t) => t.id !== '__PLATFORM__' && t.id !== PLATFORM_FIRESTORE_TENANT_ID)
       .map((t) => ({ tenantId: t.id, ...t.data })),
   });
 }
@@ -748,7 +754,9 @@ export async function handleDeveloperAuditList(
     return;
   }
   const { store } = await requirePlatformStaffRequest(req, res);
-  const events = await store.runTransaction((tx) => tx.list('tenants/__PLATFORM__/auditEvents'));
+  const events = await store.runTransaction((tx) =>
+    tx.list(`tenants/${PLATFORM_FIRESTORE_TENANT_ID}/auditEvents`)
+  );
   const sorted = events
     .map((e) => ({ id: e.id, ...e.data }))
     .sort((a, b) => Number((b as DocRecord).seq || 0) - Number((a as DocRecord).seq || 0))

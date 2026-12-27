@@ -1307,11 +1307,22 @@ test('16. claimPlatformOwnerAuthoritative strictly executes all Firestore reads 
   assert.equal(claimed.ownerUid, 'uid_owner_strict');
   assert.equal(assignedClaims.uid_owner_strict.canonicalRole, 'PLATFORM_OWNER');
   assert.ok(dump()['platform/owner']);
-  assert.ok(dump()['tenants/__PLATFORM__/auditMeta/head']);
-  assert.ok(dump()['tenants/__PLATFORM__/auditEvents/0000000001']);
+  assert.ok(dump()['tenants/platform/auditMeta/head']);
+  assert.ok(dump()['tenants/platform/auditEvents/0000000001']);
+  assert.ok(dump()['tenants/platform/users/uid_owner_strict']);
+  assert.equal(dump()['tenants/platform/auditEvents/0000000001'].tenantId, '__PLATFORM__');
+  assert.equal(dump()['tenants/platform/users/uid_owner_strict'].tenantId, '__PLATFORM__');
   assert.ok(
     Buffer.byteLength(JSON.stringify(assignedClaims.uid_owner_strict), 'utf8') < 1000,
     'Custom claims must fit inside Firebase Auth 1,000-byte limit'
+  );
+  await assert.rejects(
+    () => store.runTransaction((tx) => tx.get('tenants/__PLATFORM__/auditMeta/head')),
+    (err: unknown) =>
+      typeof err === 'object' &&
+      err !== null &&
+      (err as { code?: number }).code === 3 &&
+      /reserved pattern __\.\*__/.test(String((err as Error).message))
   );
 });
 
