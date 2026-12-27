@@ -1126,7 +1126,7 @@ test('15. Canonical URL resolution, Vercel developer auth JSON routing, and secu
         projectId: 'dormex-sit',
         envOverride: { PLATFORM_OWNER_EMAIL: 'owner@dormex.edu' },
       }),
-    (err: any) => err?.code === 'OWNER_EMAIL_NOT_AUTHORIZED' && err?.status === 403
+    (err: any) => err?.code === 'UNAUTHORIZED_DEVELOPER' && err?.status === 403
   );
 
   // Unverified email rejected
@@ -1152,7 +1152,7 @@ test('15. Canonical URL resolution, Vercel developer auth JSON routing, and secu
           PLATFORM_OWNER_BOOTSTRAP_SECRET: 'super-secret-bootstrap-token-9999',
         },
       }),
-    (err: any) => err?.code === 'INVALID_BOOTSTRAP_SECRET' && err?.status === 403
+    (err: any) => err?.code === 'UNAUTHORIZED_DEVELOPER' && err?.status === 403
   );
 
   // Valid verified claim succeeds atomically and sets custom claims WITHOUT revoking own refresh token
@@ -1187,7 +1187,7 @@ test('15. Canonical URL resolution, Vercel developer auth JSON routing, and secu
           PLATFORM_OWNER_BOOTSTRAP_SECRET: 'super-secret-bootstrap-token-9999',
         },
       }),
-    (err: any) => err?.code === 'DEVELOPER_OWNER_ALREADY_CLAIMED' && err?.status === 409
+    (err: any) => err?.code === 'BOOTSTRAP_ALREADY_CLAIMED' && err?.status === 409
   );
 
   // 3. Vercel api/auth.ts and api/admin.ts return valid JSON (never HTML 404) for developer auth routes
@@ -1244,7 +1244,7 @@ test('15. Canonical URL resolution, Vercel developer auth JSON routing, and secu
   });
   assert.equal(unauthClaimResp.statusCode, 401);
   assert.equal(unauthClaimResp.json.ok, false);
-  assert.equal(unauthClaimResp.json.error.code, 'FIREBASE_AUTH_REQUIRED');
+  assert.equal(unauthClaimResp.json.error.code, 'AUTH_REQUIRED');
 
   const badLoginResp = await invoke(authHandler, 'POST', '/api/v1/developer/auth/login', {
     email: 'not-an-email',
@@ -1467,7 +1467,12 @@ test('18. handleServerlessError classifies Firestore/Auth failures, attaches cor
   const expiredErr = Object.assign(new Error('expired'), { code: 'auth/id-token-expired' });
   const expiredOut = invokeErr(expiredErr);
   assert.equal(expiredOut.statusCode, 401);
-  assert.equal(expiredOut.json.error.category, 'INVALID_AUTH_TOKEN');
+  assert.equal(expiredOut.json.error.category, 'INVALID_ID_TOKEN');
+
+  const audErr = new Error('Firebase ID token has incorrect "aud" (audience) claim.');
+  const audOut = invokeErr(audErr);
+  assert.equal(audOut.statusCode, 401);
+  assert.equal(audOut.json.error.category, 'TOKEN_PROJECT_MISMATCH');
 
   const unknownOut = invokeErr(new Error('boom -----BEGIN PRIVATE KEY-----\nSECRET_BYTES\n-----END PRIVATE KEY-----'));
   assert.equal(unknownOut.statusCode, 500);
@@ -1477,3 +1482,115 @@ test('18. handleServerlessError classifies Firestore/Auth failures, attaches cor
   assert.equal(JSON.stringify(unknownOut.json).includes('BEGIN PRIVATE KEY'), false);
 });
 
+test('19. claim-owner enforces strict Bearer auth header, rejects body-only tokens, and detects cross-project ID tokens', async () => {
+  const { store } = createInMemoryTransactionalStore(undefined, { strictReadBeforeWrite: true });
+  const encodeSeg = (obj: Record<string, unknown>) =>
+    Buffer.from(JSON.stringify(obj)).toString('base64url');
+  const fakeWrongProjectJwt = `${encodeSeg({ alg: 'RS256', typ: 'JWT' })}.${encodeSeg({
+    aud: 'spheric-freehold-9drm3',
+    iss: 'https://securetoken.google.com/spheric-freehold-9drm3',
+  })}.sig`;
+
+  const fakeAuth: AdminAuthAdapter = {
+    async verifyIdToken(token: string) {
+      if (token === 'verified-wrong-aud') {
+        return {
+          uid: 'uid_wrong_proj',
+          email: 'owner@dormex.dev',
+          email_verified: true,
+          aud: 'spheric-freehold-9drm3',
+          iss: 'https://securetoken.google.com/spheric-freehold-9drm3',
+        };
+      }
+      throw new Error('Firebase ID token verification failed');
+    },
+    async setCustomUserClaims() {},
+    async revokeRefreshTokens() {},
+  };
+
+  // Cross-project JWT rejected inside verifyIdToken catch -> TOKEN_PROJECT_MISMATCH
+  await assert.rejects(
+    () =>
+      claimPlatformOwnerAuthoritative(store, fakeAuth, {
+        idToken: fakeWrongProjectJwt,
+        projectId: 'dormex-sit',
+        envOverride: { PLATFORM_OWNER_EMAIL: 'owner@dormex.dev' },
+      }),
+    (err: any) =>
+      err?.code === 'TOKEN_PROJECT_MISMATCH' &&
+      err?.status === 401 &&
+      typeof err?.correlationId === 'string'
+  );
+
+  // Defense-in-depth aud/iss mismatch after verifyIdToken returns -> TOKEN_PROJECT_MISMATCH
+  await assert.rejects(
+    () =>
+      claimPlatformOwnerAuthoritative(store, fakeAuth, {
+        idToken: 'verified-wrong-aud',
+        projectId: 'dormex-sit',
+        envOverride: { PLATFORM_OWNER_EMAIL: 'owner@dormex.dev' },
+      }),
+    (err: any) => err?.code === 'TOKEN_PROJECT_MISMATCH' && err?.status === 401
+  );
+
+  // Arbitrary invalid token -> INVALID_ID_TOKEN
+  await assert.rejects(
+    () =>
+      claimPlatformOwnerAuthoritative(store, fakeAuth, {
+        idToken: 'not-a-valid-jwt',
+        projectId: 'dormex-sit',
+        envOverride: { PLATFORM_OWNER_EMAIL: 'owner@dormex.dev' },
+      }),
+    (err: any) => err?.code === 'INVALID_ID_TOKEN' && err?.status === 401
+  );
+
+  // Handler rejects body-only idToken and malformed Authorization headers with 401 AUTH_REQUIRED
+  const authHandler = (await import('../../api/auth')).default;
+  const callClaim = async (authHeader?: string, body?: Record<string, unknown>) => {
+    let statusCode = 200;
+    let payload = '';
+    const headers: Record<string, string> = { host: 'dormex-sit-five.vercel.app' };
+    if (authHeader !== undefined) headers.authorization = authHeader;
+    const req: any = {
+      method: 'POST',
+      url: '/api/v1/developer/auth/claim-owner',
+      query: { __route: '/api/v1/developer/auth/claim-owner' },
+      headers,
+      body: body ?? {},
+    };
+    const res: any = {
+      setHeader() {},
+      getHeader() {
+        return undefined;
+      },
+      status(code: number) {
+        statusCode = code;
+        return res;
+      },
+      json(obj: unknown) {
+        payload = JSON.stringify(obj);
+      },
+      end(chunk?: string) {
+        if (chunk) payload += chunk;
+      },
+    };
+    await authHandler(req, res);
+    return { statusCode, json: JSON.parse(payload) };
+  };
+
+  const bodyOnlyRes = await callClaim(undefined, { idToken: 'body-only-token' });
+  assert.equal(bodyOnlyRes.statusCode, 401);
+  assert.equal(bodyOnlyRes.json.error.code, 'AUTH_REQUIRED');
+
+  const basicHeaderRes = await callClaim('Basic abcdef', {});
+  assert.equal(basicHeaderRes.statusCode, 401);
+  assert.equal(basicHeaderRes.json.error.code, 'AUTH_REQUIRED');
+
+  const emptyBearerRes = await callClaim('Bearer   ', {});
+  assert.equal(emptyBearerRes.statusCode, 401);
+  assert.equal(emptyBearerRes.json.error.code, 'AUTH_REQUIRED');
+
+  const spacedBearerRes = await callClaim('Bearer tok1 tok2', {});
+  assert.equal(spacedBearerRes.statusCode, 401);
+  assert.equal(spacedBearerRes.json.error.code, 'AUTH_REQUIRED');
+});

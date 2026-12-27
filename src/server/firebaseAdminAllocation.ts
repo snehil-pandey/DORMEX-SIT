@@ -19,7 +19,9 @@ import crypto from 'node:crypto';
 import {
   classifyInfrastructureError,
   describeSafeServerError,
+  extractUnverifiedJwtProjectClaims,
   getFirebaseAdminEnvConfig,
+  matchesFirebaseTokenIssuer,
   ServerlessHttpError,
   claimsToActor,
   type ThreeTierCategory,
@@ -1721,38 +1723,91 @@ export async function claimPlatformOwnerAuthoritative(
   auditHash: string;
   resumedPartialClaim: boolean;
 }> {
+  const corrId = `req_${crypto.randomBytes(6).toString('hex')}`;
   const env = params.envOverride ?? process.env;
   const policy = getPlatformOwnerBootstrapPolicy(env);
   if (!policy.configured) {
     throw new ServerlessHttpError(
       'BOOTSTRAP_NOT_CONFIGURED',
-      'Platform Owner bootstrap is locked. Configure PLATFORM_OWNER_EMAIL and/or PLATFORM_OWNER_BOOTSTRAP_SECRET in Vercel environment variables before claiming ownership.',
-      503
+      'Platform Owner bootstrap is locked. Configure PLATFORM_OWNER_EMAIL and/or PLATFORM_OWNER_BOOTSTRAP_SECRET before claiming ownership.',
+      503,
+      { category: 'BOOTSTRAP_NOT_CONFIGURED', correlationId: corrId }
     );
   }
 
   const cleanToken = (params.idToken || '').trim();
   if (!cleanToken) {
     throw new ServerlessHttpError(
-      'FIREBASE_AUTH_REQUIRED',
-      'Sign in or verify your email with Firebase Authentication before claiming Platform Ownership.',
-      401
+      'AUTH_REQUIRED',
+      'Sign in with Firebase Authentication and submit a verified ID token to claim Platform Ownership.',
+      401,
+      { category: 'AUTH_REQUIRED', correlationId: corrId }
     );
   }
+
+  const expectedProjectId =
+    typeof params.projectId === 'string' && params.projectId.trim()
+      ? params.projectId.trim()
+      : null;
 
   let decoded: Record<string, unknown>;
   try {
     decoded = await auth.verifyIdToken(cleanToken, true);
   } catch (err) {
-    const corrId = `req_${crypto.randomBytes(6).toString('hex')}`;
     const safe = describeSafeServerError(err);
-    console.warn('[claim-owner:verifyIdToken]', { correlationId: corrId, code: safe.code });
-    throw new ServerlessHttpError(
-      'INVALID_AUTH_TOKEN',
-      'Firebase ID token is invalid, expired, or revoked.',
-      401,
-      { category: 'INVALID_AUTH_TOKEN', correlationId: corrId }
+    const unverified = expectedProjectId ? extractUnverifiedJwtProjectClaims(cleanToken) : null;
+    const hasProjectMismatch = Boolean(
+      expectedProjectId &&
+        unverified &&
+        ((unverified.aud && unverified.aud !== expectedProjectId) ||
+          (unverified.iss && !matchesFirebaseTokenIssuer(unverified.iss, expectedProjectId)))
     );
+    const msgIndicatesProjectMismatch =
+      /incorrect ["']?aud["']?|incorrect ["']?iss["']?|wrong audience|wrong issuer/i.test(
+        safe.message
+      );
+    console.warn('[claim-owner:verifyIdToken]', {
+      correlationId: corrId,
+      code: safe.code,
+      expectedProjectId,
+      projectMismatch: hasProjectMismatch || msgIndicatesProjectMismatch,
+    });
+    if (hasProjectMismatch || msgIndicatesProjectMismatch) {
+      throw new ServerlessHttpError(
+        'TOKEN_PROJECT_MISMATCH',
+        'Firebase ID token was issued for a different Firebase project than this server expects.',
+        401,
+        { category: 'TOKEN_PROJECT_MISMATCH', correlationId: corrId }
+      );
+    }
+    throw new ServerlessHttpError(
+      'INVALID_ID_TOKEN',
+      'Firebase ID token is invalid, expired, or revoked. Sign in again and retry.',
+      401,
+      { category: 'INVALID_ID_TOKEN', correlationId: corrId }
+    );
+  }
+
+  // Defense-in-depth: validate verified token audience and issuer against the expected project.
+  if (expectedProjectId) {
+    const tokenAud = typeof decoded.aud === 'string' && decoded.aud.trim() ? decoded.aud.trim() : null;
+    const tokenIss = typeof decoded.iss === 'string' && decoded.iss.trim() ? decoded.iss.trim() : null;
+    const audMismatch = Boolean(tokenAud && tokenAud !== expectedProjectId);
+    const issMismatch = Boolean(tokenIss && !matchesFirebaseTokenIssuer(tokenIss, expectedProjectId));
+    if (audMismatch || issMismatch) {
+      console.warn('[claim-owner:projectMismatch]', {
+        correlationId: corrId,
+        expectedProjectId,
+        tokenAudMatches: tokenAud ? !audMismatch : null,
+        tokenIssMatches: tokenIss ? !issMismatch : null,
+      });
+      throw new ServerlessHttpError(
+        'TOKEN_PROJECT_MISMATCH',
+        'Firebase ID token was issued for a different Firebase project than this server expects.',
+        401,
+        { category: 'TOKEN_PROJECT_MISMATCH', correlationId: corrId }
+      );
+    }
   }
 
   const uid = typeof decoded.uid === 'string' ? decoded.uid.trim() : '';
@@ -1760,9 +1815,10 @@ export async function claimPlatformOwnerAuthoritative(
   const emailVerified = decoded.email_verified === true;
   if (!uid || !email) {
     throw new ServerlessHttpError(
-      'INVALID_IDENTITY',
-      'Verified Firebase account must include a UID and email address.',
-      400
+      'INVALID_ID_TOKEN',
+      'Verified Firebase ID token must include a UID and email address.',
+      401,
+      { category: 'INVALID_ID_TOKEN', correlationId: corrId }
     );
   }
 
@@ -1773,16 +1829,18 @@ export async function claimPlatformOwnerAuthoritative(
     const emailMatches = a.length === b.length && crypto.timingSafeEqual(a, b);
     if (!emailMatches) {
       throw new ServerlessHttpError(
-        'OWNER_EMAIL_NOT_AUTHORIZED',
+        'UNAUTHORIZED_DEVELOPER',
         'This Firebase account is not authorized to claim Platform Ownership.',
-        403
+        403,
+        { category: 'UNAUTHORIZED_DEVELOPER', correlationId: corrId }
       );
     }
     if (!emailVerified) {
       throw new ServerlessHttpError(
         'EMAIL_NOT_VERIFIED',
         'Verify your email address in Firebase Authentication before claiming Platform Ownership.',
-        403
+        403,
+        { category: 'EMAIL_NOT_VERIFIED', correlationId: corrId }
       );
     }
   }
@@ -1795,9 +1853,10 @@ export async function claimPlatformOwnerAuthoritative(
     const secretMatches = providedSecret.length > 0 && a.length === b.length && crypto.timingSafeEqual(a, b);
     if (!secretMatches) {
       throw new ServerlessHttpError(
-        'INVALID_BOOTSTRAP_SECRET',
+        'UNAUTHORIZED_DEVELOPER',
         'A valid one-time bootstrap secret is required to claim Platform Ownership.',
-        403
+        403,
+        { category: 'UNAUTHORIZED_DEVELOPER', correlationId: corrId }
       );
     }
   }
@@ -1836,10 +1895,10 @@ export async function claimPlatformOwnerAuthoritative(
         };
       }
       throw new ServerlessHttpError(
-        'DEVELOPER_OWNER_ALREADY_CLAIMED',
+        'BOOTSTRAP_ALREADY_CLAIMED',
         'Platform developer ownership has already been claimed. Sign in with your Platform Owner credentials.',
         409,
-        { category: 'BOOTSTRAP_ALREADY_CLAIMED' }
+        { category: 'BOOTSTRAP_ALREADY_CLAIMED', correlationId: corrId }
       );
     }
 

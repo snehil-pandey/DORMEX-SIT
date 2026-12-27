@@ -31,6 +31,7 @@ import {
   extractBearerToken,
   getFirebaseAdminEnvConfig,
   getPublicFirebaseWebEnvConfig,
+  inspectBearerHeader,
   readJsonBody,
   resolveCanonicalAppUrl,
   sendJson,
@@ -392,25 +393,35 @@ export async function handleDeveloperAuthClaimOwner(
     throw new ServerlessHttpError('ORIGIN_NOT_ALLOWED', 'Cross-origin request rejected.', 403);
   }
 
-  const body = await readJsonBody<Record<string, unknown>>(req, 16 * 1024);
-  const bearer = extractBearerToken(req);
-  const bodyToken = typeof body.idToken === 'string' ? body.idToken.trim() : '';
-  const idToken = bearer || bodyToken;
-
-  if (!idToken) {
+  const { token: bearerToken, malformed } = inspectBearerHeader(req);
+  if (malformed || !bearerToken) {
     throw new ServerlessHttpError(
-      'FIREBASE_AUTH_REQUIRED',
-      'Sign in with Firebase Authentication and submit a verified ID token to claim Platform Ownership.',
-      401
+      'AUTH_REQUIRED',
+      malformed
+        ? 'Malformed Authorization header. Expected Authorization: Bearer <Firebase ID token>.'
+        : 'Sign in with Firebase Authentication and submit a verified ID token to claim Platform Ownership.',
+      401,
+      { category: 'AUTH_REQUIRED' }
+    );
+  }
+
+  const body = await readJsonBody<Record<string, unknown>>(req, 16 * 1024);
+  const webCfg = getPublicFirebaseWebEnvConfig();
+  const adminCfg = getFirebaseAdminEnvConfig();
+
+  if (webCfg.projectMismatch) {
+    throw new ServerlessHttpError(
+      'FIREBASE_ADMIN_CONFIGURATION_ERROR',
+      'Client FIREBASE_PROJECT_ID and server FIREBASE_ADMIN_PROJECT_ID do not match.',
+      503,
+      { category: 'FIREBASE_ADMIN_CONFIGURATION_ERROR' }
     );
   }
 
   const { store, auth } = await getFirebaseAdminRuntime();
-  const webCfg = getPublicFirebaseWebEnvConfig();
-  const adminCfg = getFirebaseAdminEnvConfig();
 
   const claimed = await claimPlatformOwnerAuthoritative(store, auth, {
-    idToken,
+    idToken: bearerToken,
     displayName: typeof body.name === 'string' ? body.name : undefined,
     bootstrapSecret:
       typeof body.bootstrapSecret === 'string' ? body.bootstrapSecret : undefined,
@@ -489,9 +500,10 @@ export async function handleDeveloperAuthLogin(
     decoded = await auth.verifyIdToken(idToken, true);
   } catch {
     throw new ServerlessHttpError(
-      'INVALID_AUTH_TOKEN',
+      'INVALID_ID_TOKEN',
       'Firebase ID token is invalid, expired, or revoked.',
-      401
+      401,
+      { category: 'INVALID_ID_TOKEN' }
     );
   }
 

@@ -398,15 +398,21 @@ export const DeveloperControlPlane: React.FC<DeveloperControlPlaneProps> = ({
     const headers: Record<string, string> = { 'Content-Type': 'application/json' };
     const bodyPayload: Record<string, unknown> = {
       name: claimName.trim() || 'Platform Owner',
-      email: claimEmail.trim(),
     };
     if (claimBootstrapSecret.trim()) {
       bodyPayload.bootstrapSecret = claimBootstrapSecret.trim();
     }
-    if (idToken) {
-      headers.Authorization = `Bearer ${idToken}`;
-      bodyPayload.idToken = idToken;
+    if (authMode === 'firebase_auth') {
+      const cleanToken = typeof idToken === 'string' ? idToken.trim() : '';
+      if (!cleanToken) {
+        setAuthError('Firebase Authentication did not return a valid ID token. Sign in and retry.');
+        return false;
+      }
+      // Strictly pass the verified Firebase ID token via Authorization Bearer header.
+      // Never send password, untrusted email, or duplicate idToken in the JSON body.
+      headers.Authorization = `Bearer ${cleanToken}`;
     } else {
+      bodyPayload.email = claimEmail.trim();
       bodyPayload.password = claimPassword;
     }
 
@@ -432,30 +438,59 @@ export const DeveloperControlPlane: React.FC<DeveloperControlPlaneProps> = ({
       );
       return false;
     }
+
     let finalAuth = data.auth;
     if (authMode === 'firebase_auth' && data.requiresTokenRefresh) {
       const services = await ensureFirebaseServices();
-      if (services?.auth.currentUser) {
-        const freshToken = await services.auth.currentUser.getIdToken(true).catch(() => null);
-        if (freshToken) {
-          const loginRes = await fetch('/api/v1/developer/auth/login', {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-              Authorization: `Bearer ${freshToken}`,
-            },
-            credentials: 'include',
-            body: JSON.stringify({ idToken: freshToken }),
-          }).catch(() => null);
-          if (loginRes) {
-            const loginData = await parseApiJsonSafe(loginRes);
-            if (loginRes.ok && loginData?.ok && loginData.auth) {
-              finalAuth = loginData.auth;
-            }
-          }
-        }
+      const activeUser = services?.auth.currentUser;
+      if (!activeUser) {
+        setAuthError(
+          'Ownership was claimed, but no active Firebase Auth session was found to refresh claims. Sign in again to open the Control Plane.'
+        );
+        return false;
       }
+      const freshToken = await activeUser.getIdToken(true).catch(() => null);
+      if (typeof freshToken !== 'string' || !freshToken.trim()) {
+        setAuthError(
+          'Ownership was claimed, but refreshing your Firebase ID token failed. Sign in again to open the Control Plane.'
+        );
+        return false;
+      }
+      const loginRes = await fetch('/api/v1/developer/auth/login', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${freshToken.trim()}`,
+        },
+        credentials: 'include',
+        body: JSON.stringify({}),
+      }).catch(() => null);
+      if (!loginRes) {
+        setAuthError(
+          'Ownership was claimed, but establishing your verified Platform Owner session failed due to a network error. Sign in again.'
+        );
+        return false;
+      }
+      const loginData = await parseApiJsonSafe(loginRes);
+      if (
+        !loginRes.ok ||
+        !loginData?.ok ||
+        loginData.trustBoundary !== 'PLATFORM_DEVELOPER' ||
+        !loginData.auth
+      ) {
+        const msg =
+          loginData?.error?.message ||
+          'Ownership was claimed, but the server could not verify your refreshed Platform Owner session. Sign in again.';
+        const refId =
+          typeof loginData?.error?.correlationId === 'string'
+            ? loginData.error.correlationId
+            : '';
+        setAuthError(refId && !msg.includes(refId) ? `${msg} (Ref: ${refId})` : msg);
+        return false;
+      }
+      finalAuth = loginData.auth;
     }
+
     setPendingVerificationEmail(null);
     setAuthInfo(null);
     onDeveloperAuthenticated(finalAuth);
@@ -523,6 +558,10 @@ export const DeveloperControlPlane: React.FC<DeveloperControlPlaneProps> = ({
         return;
       }
       const idToken = await user.getIdToken(true);
+      if (typeof idToken !== 'string' || !idToken.trim()) {
+        setAuthError('Firebase Authentication did not return a valid ID token. Sign in again and retry.');
+        return;
+      }
       await submitOwnerClaimRequest(idToken);
     } catch (err: any) {
       setAuthError(err?.message || 'Unable to check verification status.');
@@ -602,15 +641,24 @@ export const DeveloperControlPlane: React.FC<DeveloperControlPlaneProps> = ({
           }
         }
 
-        await user.reload().catch(() => {});
-        if (needsVerifiedEmail && !user.emailVerified) {
-          setPendingVerificationEmail(user.email || normalizedEmail);
+        const activeUser = services.auth.currentUser || user;
+        if (!activeUser) {
+          setAuthError('Sign in with Firebase Authentication first before claiming ownership.');
+          return;
+        }
+        await activeUser.reload().catch(() => {});
+        if (needsVerifiedEmail && !activeUser.emailVerified) {
+          setPendingVerificationEmail(activeUser.email || normalizedEmail);
           setAuthInfo(
             'Your email address has not been confirmed yet. Open the link in your confirmation email, then press "Check Verification & Claim".'
           );
           return;
         }
-        const idToken = await user.getIdToken(true);
+        const idToken = await activeUser.getIdToken(true);
+        if (typeof idToken !== 'string' || !idToken.trim()) {
+          setAuthError('Firebase Authentication did not return a valid ID token. Sign in again and retry.');
+          return;
+        }
         await submitOwnerClaimRequest(idToken);
         return;
       }

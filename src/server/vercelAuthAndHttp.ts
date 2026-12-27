@@ -68,13 +68,18 @@ function deriveErrorCategory(code: string): string {
     case 'DEVELOPER_OWNER_ALREADY_CLAIMED':
     case 'BOOTSTRAP_ALREADY_CLAIMED':
       return 'BOOTSTRAP_ALREADY_CLAIMED';
+    case 'AUTH_REQUIRED':
     case 'FIREBASE_AUTH_REQUIRED':
+      return 'AUTH_REQUIRED';
     case 'INVALID_AUTH_TOKEN':
     case 'INVALID_ID_TOKEN':
-      return 'INVALID_AUTH_TOKEN';
+      return 'INVALID_ID_TOKEN';
+    case 'TOKEN_PROJECT_MISMATCH':
+      return 'TOKEN_PROJECT_MISMATCH';
+    case 'EMAIL_NOT_VERIFIED':
+      return 'EMAIL_NOT_VERIFIED';
     case 'OWNER_EMAIL_NOT_AUTHORIZED':
     case 'INVALID_BOOTSTRAP_SECRET':
-    case 'EMAIL_NOT_VERIFIED':
     case 'FORBIDDEN_TRUST_BOUNDARY':
     case 'UNAUTHORIZED_DEVELOPER':
       return 'UNAUTHORIZED_DEVELOPER';
@@ -725,11 +730,68 @@ export function applyCorsAndCheckOrigin(
   return false;
 }
 
+export function inspectBearerHeader(req: VercelLikeRequest): {
+  token: string | null;
+  malformed: boolean;
+} {
+  const rawHeader = req.headers?.authorization;
+  if (rawHeader === undefined || rawHeader === null) {
+    return { token: null, malformed: false };
+  }
+  const header = String(rawHeader).trim();
+  if (!header) {
+    return { token: null, malformed: false };
+  }
+  const match = /^Bearer\s+(\S+)$/i.exec(header);
+  if (!match || !match[1]) {
+    return { token: null, malformed: true };
+  }
+  return { token: match[1].trim(), malformed: false };
+}
+
 export function extractBearerToken(req: VercelLikeRequest): string | null {
-  const header = String(req.headers?.authorization || '').trim();
-  if (!header.toLowerCase().startsWith('bearer ')) return null;
-  const token = header.slice(7).trim();
-  return token.length > 0 ? token : null;
+  return inspectBearerHeader(req).token;
+}
+
+/**
+ * Safely decodes unverified JWT audience/issuer fields strictly for error classification
+ * (e.g. distinguishing TOKEN_PROJECT_MISMATCH after verifyIdToken() rejects a token).
+ * NEVER use this output for authentication or authorization.
+ */
+export function extractUnverifiedJwtProjectClaims(
+  token: string
+): { aud: string | null; iss: string | null } | null {
+  const parts = token.split('.');
+  if (parts.length !== 3 || !parts[1]) return null;
+  try {
+    const padded = parts[1].replace(/-/g, '+').replace(/_/g, '/');
+    const padLen = (4 - (padded.length % 4)) % 4;
+    const decoded = JSON.parse(
+      Buffer.from(padded + '='.repeat(padLen), 'base64').toString('utf8')
+    ) as Record<string, unknown>;
+    return {
+      aud: typeof decoded.aud === 'string' && decoded.aud.trim() ? decoded.aud.trim() : null,
+      iss: typeof decoded.iss === 'string' && decoded.iss.trim() ? decoded.iss.trim() : null,
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function matchesFirebaseTokenIssuer(iss: string, expectedProjectId: string): boolean {
+  try {
+    const parsed = new URL(iss);
+    return (
+      parsed.protocol === 'https:' &&
+      parsed.hostname === 'securetoken.google.com' &&
+      !parsed.port &&
+      !parsed.search &&
+      !parsed.hash &&
+      parsed.pathname === `/${expectedProjectId}`
+    );
+  } catch {
+    return false;
+  }
 }
 
 export function timingSafeEqualString(actual: string, expected: string): boolean {
@@ -928,12 +990,27 @@ export function classifyInfrastructureError(
       { category: 'FIREBASE_ADMIN_CONFIGURATION_ERROR', correlationId }
     );
   }
-  if (/^AUTH\/(ID-TOKEN-EXPIRED|ID-TOKEN-REVOKED|INVALID-ID-TOKEN|SESSION-COOKIE-EXPIRED)/i.test(codeStr)) {
+  if (
+    /incorrect ["']?aud["']?|incorrect ["']?iss["']?|wrong audience|wrong issuer/i.test(msg)
+  ) {
     return new ServerlessHttpError(
-      'INVALID_AUTH_TOKEN',
+      'TOKEN_PROJECT_MISMATCH',
+      'Firebase ID token was issued for a different Firebase project than this server expects.',
+      401,
+      { category: 'TOKEN_PROJECT_MISMATCH', correlationId }
+    );
+  }
+  if (
+    /^AUTH\/(ID-TOKEN-EXPIRED|ID-TOKEN-REVOKED|INVALID-ID-TOKEN|SESSION-COOKIE-EXPIRED|ARGUMENT-ERROR)/i.test(
+      codeStr
+    ) ||
+    /Decoding Firebase ID token failed/i.test(msg)
+  ) {
+    return new ServerlessHttpError(
+      'INVALID_ID_TOKEN',
       'Firebase ID token is invalid, expired, or revoked. Sign in again and retry.',
       401,
-      { category: 'INVALID_AUTH_TOKEN', correlationId }
+      { category: 'INVALID_ID_TOKEN', correlationId }
     );
   }
   return null;
