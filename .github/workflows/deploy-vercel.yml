@@ -1,0 +1,132 @@
+name: Vercel Preview & Production Deployment
+
+# DEPLOYMENT MECHANISM NOTE:
+# Choose ONE deployment mechanism for Vercel so commits on `main` do not double-deploy:
+#   Option A (Recommended): Vercel Git Integration
+#     - Production Branch: `main`
+#     - Auto-assign Custom Production Domains: ENABLED
+#     - Domain `dormex-sit-five.vercel.app` assigned to Production environment
+#     - Leave VERCEL_TOKEN / VERCEL_ORG_ID / VERCEL_PROJECT_ID unset in GitHub Secrets so this workflow skips cleanly.
+#   Option B: GitHub Actions CLI Deployment (this workflow)
+#     - Disable Vercel automatic Git deployments for the project to prevent duplicate builds.
+#     - Set GitHub Secrets from the EXISTING Vercel project (never create a new project):
+#       VERCEL_TOKEN, VERCEL_ORG_ID, VERCEL_PROJECT_ID.
+#     - Production deploys explicitly run `vercel deploy --prebuilt --prod` from `main` only.
+#     - Never uses `vercel alias` as a workaround.
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      target:
+        description: 'Deployment target (production requires ref=main)'
+        required: false
+        type: choice
+        options:
+          - preview
+          - production
+        default: preview
+
+permissions: {}
+
+concurrency:
+  group: vercel-deploy-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  deploy-preview:
+    name: Vercel Preview Deployment (PR)
+    if: >-
+      (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) ||
+      (github.event_name == 'workflow_dispatch' && inputs.target == 'preview')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    environment:
+      name: preview
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '22'
+          cache: npm
+
+      - name: Deploy Preview build to existing Vercel project
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+          VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
+          VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
+        run: |
+          if [ -z "$VERCEL_TOKEN" ] || [ -z "$VERCEL_ORG_ID" ] || [ -z "$VERCEL_PROJECT_ID" ]; then
+            echo "Skipping GitHub Actions Vercel Preview deploy: VERCEL_TOKEN, VERCEL_ORG_ID, or VERCEL_PROJECT_ID is not configured (using Vercel Git integration instead)." >> "$GITHUB_STEP_SUMMARY"
+            echo "::notice::Skipping Vercel Preview deploy because VERCEL_TOKEN/VERCEL_ORG_ID/VERCEL_PROJECT_ID are not configured."
+            exit 0
+          fi
+          npm install --no-save vercel
+          npx vercel pull --yes --environment=preview
+          npx vercel build
+          PREVIEW_URL="$(npx vercel deploy --prebuilt)"
+          {
+            echo "### Vercel Preview Deployment"
+            echo "- Environment: \`preview\` (does NOT touch \`https://dormex-sit-five.vercel.app\`)"
+            printf -- '- Immutable preview URL: %s\n' "${PREVIEW_URL:-see workflow log}"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  deploy-production:
+    name: Vercel Production Deployment (main)
+    if: >-
+      (github.event_name == 'push' && github.ref == 'refs/heads/main') ||
+      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.target == 'production')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    environment:
+      name: production
+      url: https://dormex-sit-five.vercel.app
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '22'
+          cache: npm
+
+      - name: Deploy Production build to existing Vercel project (--prod)
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+          VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
+          VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
+        run: |
+          if [ -z "$VERCEL_TOKEN" ] || [ -z "$VERCEL_ORG_ID" ] || [ -z "$VERCEL_PROJECT_ID" ]; then
+            echo "Skipping GitHub Actions Vercel Production deploy: VERCEL_TOKEN, VERCEL_ORG_ID, or VERCEL_PROJECT_ID is not configured (using Vercel Git integration instead)." >> "$GITHUB_STEP_SUMMARY"
+            echo "::notice::Skipping Vercel Production deploy because VERCEL_TOKEN/VERCEL_ORG_ID/VERCEL_PROJECT_ID are not configured."
+            exit 0
+          fi
+          npm install --no-save vercel
+          npx vercel pull --yes --environment=production
+          npx vercel build --prod
+          DEPLOY_URL="$(npx vercel deploy --prebuilt --prod)"
+          HEALTH_STATUS="$(curl -sS -o /tmp/vercel-health.json -w '%{http_code}' --max-time 20 https://dormex-sit-five.vercel.app/api/health || true)"
+          AUTH_STATUS_CODE="$(curl -sS -o /tmp/vercel-auth-status.json -w '%{http_code}' --max-time 20 https://dormex-sit-five.vercel.app/api/v1/developer/auth/status || true)"
+          AUTH_CONTENT_TYPE="$(curl -sS -o /dev/null -w '%{content_type}' --max-time 20 https://dormex-sit-five.vercel.app/api/v1/developer/auth/status || true)"
+          {
+            echo "### Vercel Production Deployment"
+            echo '- Target: `production` (`--prod`, no `vercel alias` workaround)'
+            echo '- Canonical domain: https://dormex-sit-five.vercel.app'
+            printf -- '- Deployment URL: %s\n' "${DEPLOY_URL:-see workflow log}"
+            printf -- '- `/api/health` HTTP status: `%s`\n' "$HEALTH_STATUS"
+            printf -- '- `/api/v1/developer/auth/status` HTTP status: `%s` (`%s`)\n' "$AUTH_STATUS_CODE" "$AUTH_CONTENT_TYPE"
+          } >> "$GITHUB_STEP_SUMMARY"
+          test "$HEALTH_STATUS" -eq 200
+          test "$AUTH_STATUS_CODE" -eq 200
+          echo "$AUTH_CONTENT_TYPE" | grep -qi 'application/json'
