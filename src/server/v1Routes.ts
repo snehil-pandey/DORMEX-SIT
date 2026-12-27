@@ -949,6 +949,20 @@ export function registerV1ApiRoutes(deps: {
     }
   });
 
+  app.post('/api/v1/developer/auth/logout', async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const sessionId = extractVerifiedSessionIdFromCookie(req.headers.cookie);
+      await repository.executeTransaction('DEVELOPER_AUTH_LOGOUT', {}, (draftState) => {
+        authService.logoutSession(draftState, sessionId);
+      });
+      await authService.flushPendingPersistence();
+      res.setHeader('Set-Cookie', buildSessionClearCookieHeader(isSecureRequest(req)));
+      res.json({ ok: true, authenticated: false });
+    } catch (err) {
+      next(err);
+    }
+  });
+
   // ============================================================================
   // SECTION B: INSTITUTION ENDPOINTS
   // ============================================================================
