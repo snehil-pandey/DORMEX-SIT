@@ -820,25 +820,34 @@ export function verifyCronBearer(req: VercelLikeRequest): void {
   }
 }
 
+function safeReadPreparsedBody(req: VercelLikeRequest): unknown {
+  try {
+    return req.body;
+  } catch {
+    throw new ServerlessHttpError('INVALID_JSON', 'Request body must be valid JSON.', 400);
+  }
+}
+
 export async function readRawRequestBody(
   req: VercelLikeRequest,
   maxBytes = 1024 * 1024
 ): Promise<Buffer> {
-  if (Buffer.isBuffer(req.body)) {
-    if (req.body.length > maxBytes) {
+  const preparsed = safeReadPreparsedBody(req);
+  if (Buffer.isBuffer(preparsed)) {
+    if (preparsed.length > maxBytes) {
       throw new ServerlessHttpError('PAYLOAD_TOO_LARGE', `Request body exceeds ${maxBytes} bytes.`, 413);
     }
-    return req.body;
+    return preparsed;
   }
-  if (typeof req.body === 'string') {
-    const buf = Buffer.from(req.body, 'utf8');
+  if (typeof preparsed === 'string') {
+    const buf = Buffer.from(preparsed, 'utf8');
     if (buf.length > maxBytes) {
       throw new ServerlessHttpError('PAYLOAD_TOO_LARGE', `Request body exceeds ${maxBytes} bytes.`, 413);
     }
     return buf;
   }
-  if (req.body && typeof req.body === 'object') {
-    const buf = Buffer.from(JSON.stringify(req.body), 'utf8');
+  if (preparsed && typeof preparsed === 'object') {
+    const buf = Buffer.from(JSON.stringify(preparsed), 'utf8');
     if (buf.length > maxBytes) {
       throw new ServerlessHttpError('PAYLOAD_TOO_LARGE', `Request body exceeds ${maxBytes} bytes.`, 413);
     }
@@ -866,16 +875,27 @@ export async function readJsonBody<T = Record<string, unknown>>(
   req: VercelLikeRequest,
   maxBytes = 64 * 1024
 ): Promise<T> {
-  if (req.body && typeof req.body === 'object' && !Buffer.isBuffer(req.body)) {
-    return req.body as T;
+  const preparsed = safeReadPreparsedBody(req);
+  if (preparsed !== undefined) {
+    if (preparsed === null || Array.isArray(preparsed)) {
+      throw new ServerlessHttpError('INVALID_JSON', 'Request body must be a JSON object.', 400);
+    }
+    if (typeof preparsed === 'object' && !Buffer.isBuffer(preparsed)) {
+      return preparsed as T;
+    }
   }
   const raw = await readRawRequestBody(req, maxBytes);
   if (raw.length === 0) return {} as T;
+  let parsed: unknown;
   try {
-    return JSON.parse(raw.toString('utf8')) as T;
+    parsed = JSON.parse(raw.toString('utf8'));
   } catch {
     throw new ServerlessHttpError('INVALID_JSON', 'Request body must be valid JSON.', 400);
   }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new ServerlessHttpError('INVALID_JSON', 'Request body must be a JSON object.', 400);
+  }
+  return parsed as T;
 }
 
 export function claimsToActor(decoded: Record<string, unknown>): VerifiedActor {
@@ -1011,6 +1031,46 @@ export function classifyInfrastructureError(
       'Firebase ID token is invalid, expired, or revoked. Sign in again and retry.',
       401,
       { category: 'INVALID_ID_TOKEN', correlationId }
+    );
+  }
+  if (codeStr === '16' || codeStr === 'UNAUTHENTICATED') {
+    return new ServerlessHttpError(
+      'FIREBASE_ADMIN_CONFIGURATION_ERROR',
+      'Server Firebase service account failed authentication. Rotate or verify FIREBASE_ADMIN_PRIVATE_KEY and client email.',
+      503,
+      { category: 'FIREBASE_ADMIN_CONFIGURATION_ERROR', correlationId }
+    );
+  }
+  if (codeStr === '8' || codeStr === 'RESOURCE_EXHAUSTED' || /Quota exceeded/i.test(msg)) {
+    return new ServerlessHttpError(
+      'QUOTA_EXCEEDED',
+      'Firebase quota exceeded for this project. Retry after quota resets.',
+      503,
+      { category: 'QUOTA_EXCEEDED', correlationId }
+    );
+  }
+  if (codeStr === '9' || codeStr === 'FAILED_PRECONDITION') {
+    return new ServerlessHttpError(
+      'FIREBASE_ADMIN_CONFIGURATION_ERROR',
+      'Firestore rejected the operation due to a database precondition or index requirement.',
+      503,
+      { category: 'FIREBASE_ADMIN_CONFIGURATION_ERROR', correlationId }
+    );
+  }
+  if (codeStr === '14' || codeStr === 'UNAVAILABLE' || codeStr === '4' || codeStr === 'DEADLINE_EXCEEDED') {
+    return new ServerlessHttpError(
+      'SERVICE_UNAVAILABLE',
+      'Firebase backend is temporarily unavailable or timed out. Please retry.',
+      503,
+      { category: 'SERVICE_UNAVAILABLE', correlationId }
+    );
+  }
+  if (codeStr === '3' || codeStr === 'INVALID_ARGUMENT') {
+    return new ServerlessHttpError(
+      'VALIDATION_ERROR',
+      'Firestore rejected an invalid document path or field value.',
+      400,
+      { category: 'VALIDATION_ERROR', correlationId }
     );
   }
   return null;

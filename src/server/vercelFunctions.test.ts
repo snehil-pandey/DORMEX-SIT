@@ -1594,3 +1594,95 @@ test('19. claim-owner enforces strict Bearer auth header, rejects body-only toke
   assert.equal(spacedBearerRes.statusCode, 401);
   assert.equal(spacedBearerRes.json.error.code, 'AUTH_REQUIRED');
 });
+
+test('20. readJsonBody handles throwing Vercel req.body getter and non-object JSON as 400, and classifies extended Firestore gRPC errors', async () => {
+  const authHandler = (await import('../../api/auth')).default;
+  const invokeWithReq = async (
+    reqOverrides: Record<string, unknown>,
+    configureReq?: (req: Record<string, unknown>) => void
+  ) => {
+    let statusCode = 200;
+    let payload = '';
+    const req: any = {
+      method: 'POST',
+      url: '/api/v1/developer/auth/claim-owner',
+      query: { __route: '/api/v1/developer/auth/claim-owner' },
+      headers: {
+        host: 'dormex-sit-five.vercel.app',
+        authorization: 'Bearer dummy-token-for-body-parse-check',
+      },
+      ...reqOverrides,
+    };
+    if (configureReq) configureReq(req);
+    const res: any = {
+      setHeader() {},
+      getHeader() {
+        return undefined;
+      },
+      status(code: number) {
+        statusCode = code;
+        return res;
+      },
+      json(obj: unknown) {
+        payload = JSON.stringify(obj);
+      },
+      end(chunk?: string) {
+        if (chunk) payload += chunk;
+      },
+    };
+    await authHandler(req, res);
+    return { statusCode, json: JSON.parse(payload) };
+  };
+
+  // Simulate Vercel @vercel/node lazy req.body getter throwing on malformed JSON
+  const badGetterOut = await invokeWithReq({}, (req) => {
+    Object.defineProperty(req, 'body', {
+      enumerable: true,
+      get() {
+        throw new Error('Invalid JSON');
+      },
+    });
+  });
+  assert.equal(badGetterOut.statusCode, 400);
+  assert.equal(badGetterOut.json.error.code, 'INVALID_JSON');
+
+  const nullBodyOut = await invokeWithReq({ body: null });
+  assert.equal(nullBodyOut.statusCode, 400);
+  assert.equal(nullBodyOut.json.error.code, 'INVALID_JSON');
+
+  const arrayBodyOut = await invokeWithReq({ body: ['not', 'an', 'object'] });
+  assert.equal(arrayBodyOut.statusCode, 400);
+  assert.equal(arrayBodyOut.json.error.code, 'INVALID_JSON');
+
+  const rawNullOut = await invokeWithReq({ body: 'null' });
+  assert.equal(rawNullOut.statusCode, 400);
+  assert.equal(rawNullOut.json.error.code, 'INVALID_JSON');
+
+  const invokeErr = (err: unknown) => {
+    let statusCode = 0;
+    let body = '';
+    const res: any = {
+      setHeader() {},
+      status(code: number) {
+        statusCode = code;
+        return res;
+      },
+      json(obj: unknown) {
+        body = JSON.stringify(obj);
+      },
+      end(chunk?: string) {
+        if (chunk) body += chunk;
+      },
+    };
+    handleServerlessError(res, err);
+    return { statusCode, json: JSON.parse(body) };
+  };
+
+  assert.equal(invokeErr(Object.assign(new Error('unauth'), { code: 16 })).statusCode, 503);
+  assert.equal(invokeErr(Object.assign(new Error('quota'), { code: 8 })).json.error.code, 'QUOTA_EXCEEDED');
+  assert.equal(invokeErr(Object.assign(new Error('precond'), { code: 9 })).json.error.code, 'FIREBASE_ADMIN_CONFIGURATION_ERROR');
+  assert.equal(invokeErr(Object.assign(new Error('unavail'), { code: 14 })).json.error.code, 'SERVICE_UNAVAILABLE');
+  assert.equal(invokeErr(Object.assign(new Error('timeout'), { code: 4 })).json.error.code, 'SERVICE_UNAVAILABLE');
+  assert.equal(invokeErr(Object.assign(new Error('bad arg'), { code: 3 })).statusCode, 400);
+});
+
