@@ -93,15 +93,18 @@ function hasWrappingQuotes(value: string): boolean {
 }
 
 /**
- * Normalizes a Firebase Admin PEM private key from server environment variables
- * by converting literal escaped `\n` sequences into real newline characters and
- * trimming outer whitespace, without mutating internal key content.
+ * Canonical Firebase Admin PEM private-key normalizer.
+ * Converts literal escaped `\n` sequences and CRLF line endings into LF newlines
+ * and trims harmless surrounding whitespace without altering cryptographic content.
  */
 export function normalizeFirebaseAdminPrivateKey(rawKey: string): string {
-  return rawKey.replace(/\\n/g, '\n').trim();
+  return rawKey
+    .replace(/\\n/g, '\n')
+    .replace(/\r\n/g, '\n')
+    .trim();
 }
 
-function getValidatedPrivateKey(rawKey: string): {
+export function validateFirebaseAdminPrivateKey(rawKey: string): {
   privateKey: string | null;
   privateKeyIssue: string | null;
   privateKeyFormat: FirebaseAdminPrivateKeyFormat;
@@ -338,7 +341,7 @@ export function getFirebaseAdminEnvConfig(
   }
 
   // 3. FIREBASE_ADMIN_PRIVATE_KEY (normalized at the shared loader boundary)
-  const keyValidation = getValidatedPrivateKey(env.FIREBASE_ADMIN_PRIVATE_KEY ?? '');
+  const keyValidation = validateFirebaseAdminPrivateKey(env.FIREBASE_ADMIN_PRIVATE_KEY ?? '');
   const { privateKey, privateKeyIssue, privateKeyFormat } = keyValidation;
   if (keyValidation.issue) {
     issues.push(keyValidation.issue);

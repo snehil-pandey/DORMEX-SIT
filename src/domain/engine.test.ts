@@ -1273,12 +1273,20 @@ test('12. Environment Variable & Secret Management Policy: Every Configured Vari
   assert.equal(placeholderResult.valid, false);
   assert.ok(placeholderResult.errors.some((e) => e.message.toLowerCase().includes('placeholder')));
 
-  const partialAdminResult = validateStartupConfiguration({
+  const partialAdminDevResult = validateStartupConfiguration({
     NODE_ENV: 'development',
     FIREBASE_ADMIN_PROJECT_ID: 'dormex-dev',
   });
-  assert.equal(partialAdminResult.valid, false);
-  assert.ok(partialAdminResult.errors.some((e) => e.code === 'PARTIAL_FIREBASE_ADMIN_CONFIG'));
+  assert.equal(partialAdminDevResult.valid, true);
+  assert.equal(partialAdminDevResult.firebaseAdminConfigured, false);
+  assert.ok(partialAdminDevResult.warnings.some((w) => w.code === 'PARTIAL_FIREBASE_ADMIN_CONFIG'));
+
+  const partialAdminProdResult = validateStartupConfiguration({
+    NODE_ENV: 'production',
+    FIREBASE_ADMIN_PROJECT_ID: 'dormex-prod',
+  });
+  assert.equal(partialAdminProdResult.valid, false);
+  assert.ok(partialAdminProdResult.errors.some((e) => e.code === 'PARTIAL_FIREBASE_ADMIN_CONFIG'));
 
   const validProdResult = validateStartupConfiguration({
     NODE_ENV: 'production',
@@ -3603,12 +3611,20 @@ test('20. Distributed Jobs, Retries, Scheduled Policy Activation, Cron Secret, F
   assert.equal(badPort.valid, false);
   assert.ok(badPort.errors.some((e) => e.variable === 'PORT'));
 
-  const partialAdmin = validateStartupConfiguration({
+  const partialAdminDev = validateStartupConfiguration({
     NODE_ENV: 'development',
     FIREBASE_ADMIN_PROJECT_ID: 'dormex-dev',
   });
-  assert.equal(partialAdmin.valid, false);
-  assert.ok(partialAdmin.errors.some((e) => e.code === 'PARTIAL_FIREBASE_ADMIN_CONFIG'));
+  assert.equal(partialAdminDev.valid, true);
+  assert.equal(partialAdminDev.firebaseAdminConfigured, false);
+  assert.ok(partialAdminDev.warnings.some((w) => w.code === 'PARTIAL_FIREBASE_ADMIN_CONFIG'));
+
+  const partialAdminProd = validateStartupConfiguration({
+    NODE_ENV: 'production',
+    FIREBASE_ADMIN_PROJECT_ID: 'dormex-prod',
+  });
+  assert.equal(partialAdminProd.valid, false);
+  assert.ok(partialAdminProd.errors.some((e) => e.code === 'PARTIAL_FIREBASE_ADMIN_CONFIG'));
 
   const placeholderCron = validateStartupConfiguration({
     NODE_ENV: 'development',

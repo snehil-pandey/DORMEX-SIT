@@ -13,6 +13,8 @@
  * - Never prints or returns raw secret values in errors or diagnostics.
  */
 
+import { validateFirebaseAdminPrivateKey } from '../server/vercelAuthAndHttp';
+
 export interface EnvVarDefinition {
   name: string;
   scope: 'PUBLIC_FRONTEND' | 'SERVER_CONFIG' | 'SERVER_SECRET';
@@ -255,26 +257,6 @@ function isValidHttpUrl(raw: string): boolean {
   }
 }
 
-function isValidPemPrivateKey(raw: string): boolean {
-  const trimmedRaw = raw.trim();
-  if (!trimmedRaw || trimmedRaw.startsWith('{') || trimmedRaw.endsWith(',')) return false;
-  if (
-    (trimmedRaw.startsWith('"') && trimmedRaw.endsWith('"')) ||
-    (trimmedRaw.startsWith("'") && trimmedRaw.endsWith("'"))
-  ) {
-    return false;
-  }
-  const hadRealNewlines = raw.includes('\n') || raw.includes('\r');
-  const hadEscapedNewlines = raw.includes('\\n');
-  if (hadRealNewlines && hadEscapedNewlines) return false;
-  const normalized = raw.replace(/\\n/g, '\n').trim();
-  if (!normalized.includes('\n') && !normalized.includes('\r')) return false;
-  return (
-    /^-----BEGIN (?:RSA |EC )?PRIVATE KEY-----\r?\n/.test(normalized) &&
-    /\r?\n-----END (?:RSA |EC )?PRIVATE KEY-----$/.test(normalized)
-  );
-}
-
 /**
  * Validates minimal environment configuration at startup without exposing secret values.
  */
@@ -318,42 +300,6 @@ export function validateStartupConfiguration(
   }
 
   // 2. Firebase Web Client Configuration (served via GET /api/firebase-config; zero VITE_* vars)
-  const firebaseApiKey = (env.FIREBASE_API_KEY || '').trim();
-  const firebaseProjectId = (env.FIREBASE_PROJECT_ID || env.FIREBASE_ADMIN_PROJECT_ID || '').trim();
-  const firebaseDatabaseUrl = (env.FIREBASE_DATABASE_URL || env.FIREBASE_ADMIN_DATABASE_URL || '').trim();
-  const firebaseAppId = (env.FIREBASE_APP_ID || '').trim();
-  const missingFb = [
-    !firebaseApiKey ? 'FIREBASE_API_KEY' : null,
-    !firebaseProjectId ? 'FIREBASE_PROJECT_ID' : null,
-    !firebaseAppId ? 'FIREBASE_APP_ID' : null,
-  ].filter(Boolean) as string[];
-  const firebaseConfigured = missingFb.length === 0;
-
-  if (isProd && !firebaseConfigured) {
-    errors.push({
-      variable: missingFb[0] || 'FIREBASE_PROJECT_ID',
-      severity: 'ERROR',
-      code: 'MISSING_REQUIRED_PRODUCTION_VAR',
-      message: `Firebase web configuration is required in production. Missing: ${missingFb.join(', ')}.`,
-    });
-  } else if (missingFb.length > 0 && missingFb.length < 3) {
-    errors.push({
-      variable: missingFb[0],
-      severity: 'ERROR',
-      code: 'PARTIAL_FIREBASE_CONFIG',
-      message: `Firebase web configuration is partially set. Missing: ${missingFb.join(', ')}. Configure FIREBASE_API_KEY, FIREBASE_PROJECT_ID, and FIREBASE_APP_ID or leave all unset.`,
-    });
-  }
-
-  if (firebaseDatabaseUrl && !isValidHttpUrl(firebaseDatabaseUrl)) {
-    errors.push({
-      variable: 'FIREBASE_DATABASE_URL',
-      severity: 'ERROR',
-      code: 'INVALID_URL',
-      message: 'FIREBASE_DATABASE_URL must be a valid https:// (or local http:// emulator) URL.',
-    });
-  }
-
   const useEmulatorsFlag = (env.USE_FIREBASE_EMULATORS || '').trim().toLowerCase();
   if (useEmulatorsFlag && useEmulatorsFlag !== 'true' && useEmulatorsFlag !== 'false') {
     errors.push({
@@ -371,10 +317,56 @@ export function validateStartupConfiguration(
     });
   }
 
-  // 3. Firebase Admin SDK (all-or-nothing group for Vercel Functions)
+  const firebaseApiKey = (env.FIREBASE_API_KEY || '').trim();
+  const explicitWebProjectId = (env.FIREBASE_PROJECT_ID || '').trim();
+  const firebaseProjectId = (explicitWebProjectId || env.FIREBASE_ADMIN_PROJECT_ID || '').trim();
+  const firebaseDatabaseUrl = (env.FIREBASE_DATABASE_URL || env.FIREBASE_ADMIN_DATABASE_URL || '').trim();
+  const firebaseAppId = (env.FIREBASE_APP_ID || '').trim();
+  const missingFb = [
+    !firebaseApiKey ? 'FIREBASE_API_KEY' : null,
+    !firebaseProjectId ? 'FIREBASE_PROJECT_ID' : null,
+    !firebaseAppId ? 'FIREBASE_APP_ID' : null,
+  ].filter(Boolean) as string[];
+  const explicitMissingWebFb = [
+    !firebaseApiKey ? 'FIREBASE_API_KEY' : null,
+    !explicitWebProjectId ? 'FIREBASE_PROJECT_ID' : null,
+    !firebaseAppId ? 'FIREBASE_APP_ID' : null,
+  ].filter(Boolean) as string[];
+  const emulatorDevConfigured = !isProd && useEmulatorsFlag === 'true' && Boolean(firebaseProjectId);
+  const firebaseConfigured = missingFb.length === 0 || emulatorDevConfigured;
+
+  if (isProd && missingFb.length > 0) {
+    errors.push({
+      variable: missingFb[0] || 'FIREBASE_PROJECT_ID',
+      severity: 'ERROR',
+      code: 'MISSING_REQUIRED_PRODUCTION_VAR',
+      message: `Firebase web configuration is required in production. Missing: ${missingFb.join(', ')}.`,
+    });
+  } else if (!emulatorDevConfigured && explicitMissingWebFb.length > 0 && explicitMissingWebFb.length < 3) {
+    errors.push({
+      variable: explicitMissingWebFb[0],
+      severity: 'ERROR',
+      code: 'PARTIAL_FIREBASE_CONFIG',
+      message: `Firebase web configuration is partially set. Missing: ${explicitMissingWebFb.join(', ')}. Configure FIREBASE_API_KEY, FIREBASE_PROJECT_ID, and FIREBASE_APP_ID or leave all unset.`,
+    });
+  }
+
+  if (firebaseDatabaseUrl && !isValidHttpUrl(firebaseDatabaseUrl)) {
+    errors.push({
+      variable: 'FIREBASE_DATABASE_URL',
+      severity: 'ERROR',
+      code: 'INVALID_URL',
+      message: 'FIREBASE_DATABASE_URL must be a valid https:// (or local http:// emulator) URL.',
+    });
+  }
+
+  // 3. Firebase Admin SDK (strict ERROR in production; non-fatal WARNING in development/preview)
+  const adminSeverity: 'ERROR' | 'WARNING' = isProd ? 'ERROR' : 'WARNING';
+  const adminTarget = isProd ? errors : warnings;
   const adminProjectId = (env.FIREBASE_ADMIN_PROJECT_ID || '').trim();
   const adminClientEmail = (env.FIREBASE_ADMIN_CLIENT_EMAIL || '').trim();
-  const adminPrivateKey = (env.FIREBASE_ADMIN_PRIVATE_KEY || '').trim();
+  const rawAdminPrivateKey = env.FIREBASE_ADMIN_PRIVATE_KEY || '';
+  const adminPrivateKey = rawAdminPrivateKey.trim();
   const adminDbUrl = (env.FIREBASE_ADMIN_DATABASE_URL || '').trim();
   const missingAdmin = [
     !adminProjectId ? 'FIREBASE_ADMIN_PROJECT_ID' : null,
@@ -384,25 +376,30 @@ export function validateStartupConfiguration(
   const firebaseAdminConfigured = missingAdmin.length === 0;
 
   if (missingAdmin.length > 0 && missingAdmin.length < 3) {
-    errors.push({
+    adminTarget.push({
       variable: missingAdmin[0],
-      severity: 'ERROR',
+      severity: adminSeverity,
       code: 'PARTIAL_FIREBASE_ADMIN_CONFIG',
       message: `Firebase Admin SDK is partially configured. Missing: ${missingAdmin.join(', ')}. Configure all 3 or leave all unset.`,
     });
   }
-  if (adminPrivateKey && !isValidPemPrivateKey(adminPrivateKey)) {
-    errors.push({
-      variable: 'FIREBASE_ADMIN_PRIVATE_KEY',
-      severity: 'ERROR',
-      code: 'INVALID_FIREBASE_ADMIN_PRIVATE_KEY',
-      message: 'FIREBASE_ADMIN_PRIVATE_KEY must be a valid PEM private key.',
-    });
+  if (adminPrivateKey) {
+    const keyResult = validateFirebaseAdminPrivateKey(rawAdminPrivateKey);
+    if (!keyResult.privateKey) {
+      adminTarget.push({
+        variable: 'FIREBASE_ADMIN_PRIVATE_KEY',
+        severity: adminSeverity,
+        code: 'INVALID_FIREBASE_ADMIN_PRIVATE_KEY',
+        message:
+          keyResult.issue?.message ||
+          'FIREBASE_ADMIN_PRIVATE_KEY must be a valid PEM private key.',
+      });
+    }
   }
   if (adminDbUrl && !isValidHttpUrl(adminDbUrl)) {
-    errors.push({
+    adminTarget.push({
       variable: 'FIREBASE_ADMIN_DATABASE_URL',
-      severity: 'ERROR',
+      severity: adminSeverity,
       code: 'INVALID_URL',
       message: 'FIREBASE_ADMIN_DATABASE_URL must be a valid https:// URL.',
     });
@@ -551,7 +548,9 @@ export function validateStartupConfiguration(
         )
       ),
     firebaseAdminConfigured:
-      firebaseAdminConfigured && !errors.some((e) => e.variable.startsWith('FIREBASE_ADMIN_')),
+      firebaseAdminConfigured &&
+      !errors.some((e) => e.variable.startsWith('FIREBASE_ADMIN_')) &&
+      !warnings.some((w) => w.variable.startsWith('FIREBASE_ADMIN_')),
     cronSecretConfigured: cronSecretConfigured && !errors.some((e) => e.variable === 'CRON_SECRET'),
   };
 }

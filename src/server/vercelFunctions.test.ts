@@ -44,7 +44,10 @@ import {
   timingSafeEqualString,
   type VerifiedActor,
 } from './vercelAuthAndHttp';
-import { validateStartupConfiguration } from '../domain/envConfig';
+import {
+  assertValidStartupConfiguration,
+  validateStartupConfiguration,
+} from '../domain/envConfig';
 import { createRealtimeEventDeduper } from '../lib/firebaseRealtime';
 
 const TENANT = 'tenant_sit_01';
@@ -646,7 +649,7 @@ test('11. Firebase Admin env validator normalizes escaped newlines, preserves LF
       label: 'CRLF multiline PEM',
       value: crlfPem,
       expectedFormat: 'MULTILINE_PEM',
-      expectedKey: crlfPem.trim(),
+      expectedKey: expectedNormalized,
     },
     {
       label: 'trailing real newlines and whitespace',
@@ -740,10 +743,22 @@ test('11. Firebase Admin env validator normalizes escaped newlines, preserves LF
       expectedFormat: 'INVALID_PEM_BOUNDARIES',
     },
     {
+      label: 'missing BEGIN boundary',
+      value: 'MIIBVQIBADANBgkqhkiG9w0BAQEFAASC\n-----END PRIVATE KEY-----',
+      expectedCode: 'INVALID_PEM_BOUNDARIES',
+      expectedFormat: 'INVALID_PEM_BOUNDARIES',
+    },
+    {
       label: 'missing END boundary',
       value: '-----BEGIN PRIVATE KEY-----\nMIIBVQIBADANBgkqhkiG9w0BAQEFAASC',
       expectedCode: 'INVALID_PEM_BOUNDARIES',
       expectedFormat: 'INVALID_PEM_BOUNDARIES',
+    },
+    {
+      label: 'truncated key body',
+      value: validPem.split('\n').slice(0, 6).join('\n') + '\n-----END PRIVATE KEY-----',
+      expectedCode: 'INVALID_PEM_KEY_DATA',
+      expectedFormat: 'INVALID_PEM_DATA',
     },
     {
       label: 'unexpected text outside PEM boundaries',
@@ -790,14 +805,25 @@ test('11. Firebase Admin env validator normalizes escaped newlines, preserves LF
     assert.equal(dumped.includes('service_account'), false, 'JSON contents must never appear in diagnostics');
   }
 
-  // Startup validator rejects malformed key cases
-  const startupBad = validateStartupConfiguration({
+  // Startup validator warns in development without crashing, but fails strictly in production
+  const startupBadDev = validateStartupConfiguration({
     NODE_ENV: 'development',
     FIREBASE_ADMIN_PROJECT_ID: 'dormex-unit-test',
     FIREBASE_ADMIN_CLIENT_EMAIL: 'svc@dormex-unit-test.iam.gserviceaccount.com',
     FIREBASE_ADMIN_PRIVATE_KEY: validPem.replace(/\n/g, ' '),
   });
-  assert.equal(startupBad.firebaseAdminConfigured, false);
+  assert.equal(startupBadDev.valid, true, 'Development startup must not crash on invalid optional Admin key');
+  assert.equal(startupBadDev.firebaseAdminConfigured, false);
+  assert.ok(startupBadDev.warnings.some((w) => w.code === 'INVALID_FIREBASE_ADMIN_PRIVATE_KEY'));
+
+  const startupBadProd = validateStartupConfiguration({
+    NODE_ENV: 'production',
+    FIREBASE_ADMIN_PROJECT_ID: 'dormex-unit-test',
+    FIREBASE_ADMIN_CLIENT_EMAIL: 'svc@dormex-unit-test.iam.gserviceaccount.com',
+    FIREBASE_ADMIN_PRIVATE_KEY: validPem.replace(/\n/g, ' '),
+  });
+  assert.equal(startupBadProd.valid, false, 'Production startup must strictly reject invalid Admin key');
+  assert.ok(startupBadProd.errors.some((e) => e.code === 'INVALID_FIREBASE_ADMIN_PRIVATE_KEY'));
 });
 
 test('12. Firebase Admin singleton initializes once with normalized escaped-newline synthetic PEM, coalesces concurrent calls, and blocks project mismatch', async () => {
@@ -860,4 +886,51 @@ test('12. Firebase Admin singleton initializes once with normalized escaped-newl
     resetFirebaseAdminCacheForTests();
     await Promise.all(getApps().map((a) => deleteApp(a)));
   }
+});
+
+test('13. Development starts safely without production credentials (emulator mode), while production fails strictly when credentials are missing', () => {
+  // Development with isolated emulator configuration and zero production Admin credentials
+  const devEmu = assertValidStartupConfiguration({
+    NODE_ENV: 'development',
+    USE_FIREBASE_EMULATORS: 'true',
+    FIREBASE_EMULATOR_HOST: '127.0.0.1',
+    FIREBASE_PROJECT_ID: 'dormex-local-emu',
+  });
+  assert.equal(devEmu.valid, true);
+  assert.equal(devEmu.firebaseAdminConfigured, false);
+
+  // Development with invalid escaped/corrupt key warns without crashing or enabling Admin
+  const devBadKey = assertValidStartupConfiguration({
+    NODE_ENV: 'development',
+    FIREBASE_ADMIN_PROJECT_ID: 'dormex-dev-preview',
+    FIREBASE_ADMIN_CLIENT_EMAIL: 'svc@dormex-dev-preview.iam.gserviceaccount.com',
+    FIREBASE_ADMIN_PRIVATE_KEY: '-----BEGIN PRIVATE KEY-----\\nINVALID_SYNTHETIC_KEY\\n-----END PRIVATE KEY-----',
+  });
+  assert.equal(devBadKey.valid, true);
+  assert.equal(devBadKey.firebaseAdminConfigured, false);
+  assert.ok(devBadKey.warnings.some((w) => w.code === 'INVALID_FIREBASE_ADMIN_PRIVATE_KEY'));
+  assert.equal(
+    JSON.stringify(devBadKey.warnings).includes('INVALID_SYNTHETIC_KEY'),
+    false,
+    'Warnings must never expose key contents'
+  );
+
+  // Production with missing credentials MUST fail strictly
+  assert.throws(
+    () => assertValidStartupConfiguration({ NODE_ENV: 'production' }),
+    /startup configuration validation failed \(NODE_ENV=production\)/i
+  );
+
+  // Production with emulators enabled MUST fail strictly
+  const prodEmu = validateStartupConfiguration({
+    NODE_ENV: 'production',
+    USE_FIREBASE_EMULATORS: 'true',
+    FIREBASE_API_KEY: 'AIzaSyFakeKey',
+    FIREBASE_PROJECT_ID: 'dormex-prod',
+    FIREBASE_APP_ID: '1:123456:web:abcdef',
+    SESSION_SECRET: 'a9f4c28e7b110d5e83a91c4f62d8e0b7a3c1f94d8e2b5a6c',
+    APP_URL: 'https://accommodation.example.edu',
+  });
+  assert.equal(prodEmu.valid, false);
+  assert.ok(prodEmu.errors.some((e) => e.code === 'EMULATOR_FORBIDDEN_IN_PRODUCTION'));
 });
