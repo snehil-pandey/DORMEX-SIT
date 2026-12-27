@@ -176,7 +176,7 @@ export const AUTHORITATIVE_ENV_REGISTRY: readonly EnvVarDefinition[] = [
     requirement: 'CONDITIONAL_FIREBASE_ADMIN',
     consumers: ['src/domain/envConfig.ts', 'src/server/vercelAuthAndHttp.ts'],
     isSecret: true,
-    expectedFormat: 'Multiline PEM private key (Format A — raw newlines, no quotes, no trailing comma, not full JSON)',
+    expectedFormat: 'PEM private key (multiline LF/CRLF or escaped \\n newlines; no quotes, no trailing comma, not full JSON)',
     missingBehavior: 'Vercel Admin SDK functions fail closed with 503.',
     requiredEnvironments: 'Vercel Preview/Production (server secret only)',
   },
@@ -256,19 +256,22 @@ function isValidHttpUrl(raw: string): boolean {
 }
 
 function isValidPemPrivateKey(raw: string): boolean {
-  const trimmed = raw.trim();
-  if (!trimmed || trimmed.startsWith('{') || trimmed.endsWith(',')) return false;
+  const trimmedRaw = raw.trim();
+  if (!trimmedRaw || trimmedRaw.startsWith('{') || trimmedRaw.endsWith(',')) return false;
   if (
-    (trimmed.startsWith('"') && trimmed.endsWith('"')) ||
-    (trimmed.startsWith("'") && trimmed.endsWith("'"))
+    (trimmedRaw.startsWith('"') && trimmedRaw.endsWith('"')) ||
+    (trimmedRaw.startsWith("'") && trimmedRaw.endsWith("'"))
   ) {
     return false;
   }
-  const hasRealNewlines = raw.includes('\n') || raw.includes('\r');
-  if (!hasRealNewlines || raw.includes('\\n')) return false;
+  const hadRealNewlines = raw.includes('\n') || raw.includes('\r');
+  const hadEscapedNewlines = raw.includes('\\n');
+  if (hadRealNewlines && hadEscapedNewlines) return false;
+  const normalized = raw.replace(/\\n/g, '\n').trim();
+  if (!normalized.includes('\n') && !normalized.includes('\r')) return false;
   return (
-    /-----BEGIN (?:RSA |EC )?PRIVATE KEY-----/.test(trimmed) &&
-    /-----END (?:RSA |EC )?PRIVATE KEY-----/.test(trimmed)
+    /^-----BEGIN (?:RSA |EC )?PRIVATE KEY-----\r?\n/.test(normalized) &&
+    /\r?\n-----END (?:RSA |EC )?PRIVATE KEY-----$/.test(normalized)
   );
 }
 

@@ -8,7 +8,7 @@
   },
   "scripts": {
     "dev": "tsx server.ts",
-    "start": "node server.ts",
+    "start": "tsx server.ts",
     "start:prod": "node dist-server/server.mjs",
     "build": "vite build && npm run build:server",
     "build:frontend": "vite build",

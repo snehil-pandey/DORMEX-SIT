@@ -259,6 +259,7 @@ export async function getFirebaseAdminRuntime(
     } else {
       let credential: ReturnType<typeof cert>;
       try {
+        // targetPrivateKey is the normalized, validated PEM returned by getFirebaseAdminEnvConfig()
         credential = cert({
           projectId: targetProjectId,
           clientEmail: targetClientEmail,

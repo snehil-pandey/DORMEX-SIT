@@ -93,9 +93,169 @@ function hasWrappingQuotes(value: string): boolean {
 }
 
 /**
- * Validates split server-only Firebase Admin environment variables WITHOUT
- * mutating a valid multiline PEM private key (Format A) and WITHOUT ever
- * printing or returning credential values.
+ * Normalizes a Firebase Admin PEM private key from server environment variables
+ * by converting literal escaped `\n` sequences into real newline characters and
+ * trimming outer whitespace, without mutating internal key content.
+ */
+export function normalizeFirebaseAdminPrivateKey(rawKey: string): string {
+  return rawKey.replace(/\\n/g, '\n').trim();
+}
+
+function getValidatedPrivateKey(rawKey: string): {
+  privateKey: string | null;
+  privateKeyIssue: string | null;
+  privateKeyFormat: FirebaseAdminPrivateKeyFormat;
+  issue: FirebaseAdminConfigIssue | null;
+} {
+  const trimmedRaw = rawKey.trim();
+
+  if (!trimmedRaw) {
+    return {
+      privateKey: null,
+      privateKeyIssue: 'MISSING',
+      privateKeyFormat: 'MISSING',
+      issue: {
+        variable: 'FIREBASE_ADMIN_PRIVATE_KEY',
+        code: 'MISSING',
+        message: 'FIREBASE_ADMIN_PRIVATE_KEY is not set.',
+      },
+    };
+  }
+  if (trimmedRaw.startsWith('{')) {
+    return {
+      privateKey: null,
+      privateKeyIssue: 'JSON_OBJECT_INSTEAD_OF_PEM',
+      privateKeyFormat: 'JSON_OBJECT',
+      issue: {
+        variable: 'FIREBASE_ADMIN_PRIVATE_KEY',
+        code: 'JSON_OBJECT_INSTEAD_OF_PEM',
+        message:
+          'FIREBASE_ADMIN_PRIVATE_KEY contains a JSON object. Paste only the PEM private_key value (standard PKCS#8 BEGIN/END headers).',
+      },
+    };
+  }
+  if (trimmedRaw.endsWith(',')) {
+    return {
+      privateKey: null,
+      privateKeyIssue: 'TRAILING_COMMA',
+      privateKeyFormat: 'TRAILING_COMMA',
+      issue: {
+        variable: 'FIREBASE_ADMIN_PRIVATE_KEY',
+        code: 'TRAILING_COMMA',
+        message:
+          'Remove the trailing comma copied from JSON at the end of FIREBASE_ADMIN_PRIVATE_KEY.',
+      },
+    };
+  }
+  if (hasWrappingQuotes(trimmedRaw)) {
+    return {
+      privateKey: null,
+      privateKeyIssue: 'WRAPPED_IN_QUOTES',
+      privateKeyFormat: 'WRAPPED_QUOTES',
+      issue: {
+        variable: 'FIREBASE_ADMIN_PRIVATE_KEY',
+        code: 'WRAPPED_IN_QUOTES',
+        message:
+          'Remove surrounding quotes from FIREBASE_ADMIN_PRIVATE_KEY so the value begins directly with the PEM BEGIN header.',
+      },
+    };
+  }
+
+  const hadRealNewlines = rawKey.includes('\n') || rawKey.includes('\r');
+  const hadEscapedNewlines = rawKey.includes('\\n');
+
+  if (hadRealNewlines && hadEscapedNewlines) {
+    return {
+      privateKey: null,
+      privateKeyIssue: 'MIXED_NEWLINE_FORMAT',
+      privateKeyFormat: 'MIXED_NEWLINES',
+      issue: {
+        variable: 'FIREBASE_ADMIN_PRIVATE_KEY',
+        code: 'MIXED_NEWLINE_FORMAT',
+        message:
+          'FIREBASE_ADMIN_PRIVATE_KEY mixes real line breaks with literal \\n text. Re-paste a clean multiline PEM key or a clean escaped-newline PEM key.',
+      },
+    };
+  }
+
+  const normalizedKey = normalizeFirebaseAdminPrivateKey(rawKey);
+  if (!normalizedKey.includes('\n') && !normalizedKey.includes('\r')) {
+    const hasAnyBegin = /-----BEGIN (?:RSA |EC )?PRIVATE KEY-----/.test(normalizedKey);
+    const hasAnyEnd = /-----END (?:RSA |EC )?PRIVATE KEY-----/.test(normalizedKey);
+    if (hasAnyBegin && hasAnyEnd) {
+      return {
+        privateKey: null,
+        privateKeyIssue: 'MISSING_NEWLINES_IN_PEM',
+        privateKeyFormat: 'MISSING_NEWLINES',
+        issue: {
+          variable: 'FIREBASE_ADMIN_PRIVATE_KEY',
+          code: 'MISSING_NEWLINES_IN_PEM',
+          message:
+            'FIREBASE_ADMIN_PRIVATE_KEY is missing line breaks between PEM header, body, and footer.',
+        },
+      };
+    }
+    return {
+      privateKey: null,
+      privateKeyIssue: 'INVALID_PEM_BOUNDARIES',
+      privateKeyFormat: 'INVALID_PEM_BOUNDARIES',
+      issue: {
+        variable: 'FIREBASE_ADMIN_PRIVATE_KEY',
+        code: 'INVALID_PEM_BOUNDARIES',
+        message:
+          'FIREBASE_ADMIN_PRIVATE_KEY must begin and end with standard PEM BEGIN and END PRIVATE KEY boundary lines.',
+      },
+    };
+  }
+
+  const hasStrictBegin = /^-----BEGIN (?:RSA |EC )?PRIVATE KEY-----\r?\n/.test(normalizedKey);
+  const hasStrictEnd = /\r?\n-----END (?:RSA |EC )?PRIVATE KEY-----$/.test(normalizedKey);
+
+  if (!hasStrictBegin || !hasStrictEnd) {
+    return {
+      privateKey: null,
+      privateKeyIssue: 'INVALID_PEM_BOUNDARIES',
+      privateKeyFormat: 'INVALID_PEM_BOUNDARIES',
+      issue: {
+        variable: 'FIREBASE_ADMIN_PRIVATE_KEY',
+        code: 'INVALID_PEM_BOUNDARIES',
+        message:
+          'FIREBASE_ADMIN_PRIVATE_KEY must begin and end with standard PEM BEGIN and END PRIVATE KEY boundary lines.',
+      },
+    };
+  }
+
+  // Validate cryptographic integrity without altering internal PEM bytes.
+  try {
+    crypto.createPrivateKey(normalizedKey);
+    return {
+      privateKey: normalizedKey,
+      privateKeyIssue: null,
+      privateKeyFormat: hadEscapedNewlines ? 'ESCAPED_NEWLINE_PEM' : 'MULTILINE_PEM',
+      issue: null,
+    };
+  } catch (err) {
+    const errCode =
+      err && typeof err === 'object' && typeof (err as { code?: unknown }).code === 'string'
+        ? (err as { code: string }).code
+        : 'PARSE_ERROR';
+    return {
+      privateKey: null,
+      privateKeyIssue: `INVALID_PEM_KEY_DATA:${errCode}`,
+      privateKeyFormat: 'INVALID_PEM_DATA',
+      issue: {
+        variable: 'FIREBASE_ADMIN_PRIVATE_KEY',
+        code: 'INVALID_PEM_KEY_DATA',
+        message: `FIREBASE_ADMIN_PRIVATE_KEY has valid PEM headers but could not be parsed as a private key (${errCode}). Re-copy the full key from the replacement service account file.`,
+      },
+    };
+  }
+}
+
+/**
+ * Validates split server-only Firebase Admin environment variables, normalizes
+ * literal `\n` sequences in FIREBASE_ADMIN_PRIVATE_KEY to real newlines, and
+ * never prints or returns credential values.
  */
 export function getFirebaseAdminEnvConfig(
   envOverride?: Record<string, string | undefined>
@@ -177,111 +337,12 @@ export function getFirebaseAdminEnvConfig(
     clientEmail = trimmedClientEmail;
   }
 
-  // 3. FIREBASE_ADMIN_PRIVATE_KEY (Format A: normal multiline PEM, preserved verbatim)
-  const rawKey = env.FIREBASE_ADMIN_PRIVATE_KEY ?? '';
-  const trimmedKey = rawKey.trim();
-  let privateKey: string | null = null;
-  let privateKeyIssue: string | null = null;
-  let privateKeyFormat: FirebaseAdminPrivateKeyFormat = 'MISSING';
-
-  if (!trimmedKey) {
-    privateKeyIssue = 'MISSING';
-    privateKeyFormat = 'MISSING';
-    issues.push({
-      variable: 'FIREBASE_ADMIN_PRIVATE_KEY',
-      code: 'MISSING',
-      message: 'FIREBASE_ADMIN_PRIVATE_KEY is not set.',
-    });
-  } else if (trimmedKey.startsWith('{')) {
-    privateKeyIssue = 'JSON_OBJECT_INSTEAD_OF_PEM';
-    privateKeyFormat = 'JSON_OBJECT';
-    issues.push({
-      variable: 'FIREBASE_ADMIN_PRIVATE_KEY',
-      code: 'JSON_OBJECT_INSTEAD_OF_PEM',
-      message:
-        'FIREBASE_ADMIN_PRIVATE_KEY contains a JSON object. Paste only the multiline PEM private_key value (standard PKCS#8 BEGIN/END headers).',
-    });
-  } else if (trimmedKey.endsWith(',')) {
-    privateKeyIssue = 'TRAILING_COMMA';
-    privateKeyFormat = 'TRAILING_COMMA';
-    issues.push({
-      variable: 'FIREBASE_ADMIN_PRIVATE_KEY',
-      code: 'TRAILING_COMMA',
-      message: 'Remove the trailing comma copied from JSON at the end of FIREBASE_ADMIN_PRIVATE_KEY.',
-    });
-  } else if (hasWrappingQuotes(trimmedKey)) {
-    privateKeyIssue = 'WRAPPED_IN_QUOTES';
-    privateKeyFormat = 'WRAPPED_QUOTES';
-    issues.push({
-      variable: 'FIREBASE_ADMIN_PRIVATE_KEY',
-      code: 'WRAPPED_IN_QUOTES',
-      message:
-        'Remove surrounding quotes from FIREBASE_ADMIN_PRIVATE_KEY so the value begins directly with the PEM BEGIN header.',
-    });
-  } else {
-    const hasBegin = /-----BEGIN (?:RSA |EC )?PRIVATE KEY-----/.test(trimmedKey);
-    const hasEnd = /-----END (?:RSA |EC )?PRIVATE KEY-----/.test(trimmedKey);
-    const hasRealNewlines = rawKey.includes('\n') || rawKey.includes('\r');
-    const hasEscapedNewlines = rawKey.includes('\\n');
-
-    if (!hasBegin || !hasEnd) {
-      privateKeyIssue = 'INVALID_PEM_BOUNDARIES';
-      privateKeyFormat = 'INVALID_PEM_BOUNDARIES';
-      issues.push({
-        variable: 'FIREBASE_ADMIN_PRIVATE_KEY',
-        code: 'INVALID_PEM_BOUNDARIES',
-        message:
-          'FIREBASE_ADMIN_PRIVATE_KEY must include standard PEM BEGIN and END PRIVATE KEY boundary lines.',
-      });
-    } else if (!hasRealNewlines && hasEscapedNewlines) {
-      privateKeyIssue = 'ESCAPED_NEWLINES_NOT_MULTILINE';
-      privateKeyFormat = 'ESCAPED_NEWLINE_PEM';
-      issues.push({
-        variable: 'FIREBASE_ADMIN_PRIVATE_KEY',
-        code: 'ESCAPED_NEWLINES_NOT_MULTILINE',
-        message:
-          'FIREBASE_ADMIN_PRIVATE_KEY uses literal \\n escapes instead of real line breaks. Paste the multiline PEM key directly (Format A).',
-      });
-    } else if (!hasRealNewlines) {
-      privateKeyIssue = 'MISSING_NEWLINES_IN_PEM';
-      privateKeyFormat = 'MISSING_NEWLINES';
-      issues.push({
-        variable: 'FIREBASE_ADMIN_PRIVATE_KEY',
-        code: 'MISSING_NEWLINES_IN_PEM',
-        message:
-          'FIREBASE_ADMIN_PRIVATE_KEY is missing line breaks between PEM header, body, and footer. Paste the multiline PEM key directly (Format A).',
-      });
-    } else if (hasEscapedNewlines) {
-      privateKeyIssue = 'MIXED_NEWLINE_FORMAT';
-      privateKeyFormat = 'MIXED_NEWLINES';
-      issues.push({
-        variable: 'FIREBASE_ADMIN_PRIVATE_KEY',
-        code: 'MIXED_NEWLINE_FORMAT',
-        message:
-          'FIREBASE_ADMIN_PRIVATE_KEY mixes real line breaks with literal \\n text. Re-paste the clean multiline PEM key (Format A).',
-      });
-    } else {
-      // Valid Format A multiline PEM — do NOT alter newlines or key bytes.
-      try {
-        crypto.createPrivateKey(rawKey);
-        privateKey = rawKey;
-        privateKeyFormat = 'MULTILINE_PEM';
-      } catch (err) {
-        const errCode =
-          err && typeof err === 'object' && typeof (err as { code?: unknown }).code === 'string'
-            ? (err as { code: string }).code
-            : 'PARSE_ERROR';
-        privateKeyIssue = `INVALID_PEM_KEY_DATA:${errCode}`;
-        privateKeyFormat = 'INVALID_PEM_DATA';
-        issues.push({
-          variable: 'FIREBASE_ADMIN_PRIVATE_KEY',
-          code: 'INVALID_PEM_KEY_DATA',
-          message: `FIREBASE_ADMIN_PRIVATE_KEY has valid PEM headers but could not be parsed as a private key (${errCode}). Re-copy the full multiline key from the service account file.`,
-        });
-      }
-    }
+  // 3. FIREBASE_ADMIN_PRIVATE_KEY (normalized at the shared loader boundary)
+  const keyValidation = getValidatedPrivateKey(env.FIREBASE_ADMIN_PRIVATE_KEY ?? '');
+  const { privateKey, privateKeyIssue, privateKeyFormat } = keyValidation;
+  if (keyValidation.issue) {
+    issues.push(keyValidation.issue);
   }
-
   if (!privateKey) {
     missingFields.push('FIREBASE_ADMIN_PRIVATE_KEY');
   }

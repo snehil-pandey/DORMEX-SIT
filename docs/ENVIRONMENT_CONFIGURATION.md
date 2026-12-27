@@ -25,26 +25,28 @@ Use separate Firebase projects and secrets between **Preview** and **Production*
 | :--- | :--- | :--- | :--- |
 | `FIREBASE_ADMIN_PROJECT_ID` | Server config | Lowercase Firebase project ID (no quotes/comma) | Admin SDK project ID for atomic Firestore transactions. |
 | `FIREBASE_ADMIN_CLIENT_EMAIL` | Server config | `firebase-adminsdk-*@*.iam.gserviceaccount.com` | Admin SDK service-account email. |
-| `FIREBASE_ADMIN_PRIVATE_KEY` | **Secret** | **Format A — multiline PEM private key** (raw newlines, standard PKCS#8 PEM BEGIN and END header lines; **no** outer quotes, **no** trailing comma, **no** literal `\n` escapes, **not** the full JSON file) | Admin SDK signing key (never modified when multiline, never exposed to browser bundles, logs, or API responses). |
+| `FIREBASE_ADMIN_PRIVATE_KEY` | **Secret** | **PEM private key** (either multiline LF/CRLF PEM with real line breaks or single-line PEM with literal `\n` escapes; standard PKCS#8 PEM BEGIN and END header lines; **no** outer quotes, **no** trailing comma, **no** mixed real+escaped newlines, **not** the full JSON file) | Admin SDK signing key (normalized via `\n` escape conversion and `.trim()` in `getFirebaseAdminEnvConfig()`, validated via `crypto.createPrivateKey()`, never exposed to browser bundles, logs, or API responses). |
 | `FIREBASE_ADMIN_DATABASE_URL` | Server config (optional for Firestore-only routes) | `https://<project>-default-rtdb.firebaseio.com` (or regional `*.firebasedatabase.app`) | RTDB mirror URL for pushing live pool/seat updates after Firestore commits. |
 | `APP_URL` | Server config | `https://your-app.vercel.app` | Canonical origin for exact CORS and Origin CSRF checks. |
 | `CRON_SECRET` | **Secret** | Random string (`>= 16` chars) | Constant-time bearer secret authenticating `/api/cron/expire-turns`. |
 
-### Vercel Setup Procedure for Firebase Admin
+### Vercel Setup & Key Rotation Procedure for Firebase Admin
 
-1. In Firebase Console → **Project Settings → Service accounts**, generate a private key JSON for your target project (keep separate keys for Preview and Production).
-2. In Vercel → **Project → Settings → Environment Variables**, add:
+1. **If any previous key was exposed**, revoke/delete it immediately in Firebase Console → **Project Settings → Service accounts** (and Google Cloud IAM → Service Accounts → Keys). Do not reuse a compromised key.
+2. Generate a replacement service-account private key JSON for your target project (use separate keys for Preview and Production).
+3. In Vercel → **Project → Settings → Environment Variables**, update:
    - `FIREBASE_ADMIN_PROJECT_ID`: copy the `project_id` value without quotes or trailing comma.
    - `FIREBASE_ADMIN_CLIENT_EMAIL`: copy the `client_email` value without quotes or trailing comma.
-   - `FIREBASE_ADMIN_PRIVATE_KEY`: paste the **multiline PEM** key (**Format A**) directly into Vercel's multiline value editor with real line breaks (no surrounding quotes, no trailing comma, no full JSON object, and no literal `\n` text). Mark it **Sensitive / Server-only**.
-   - `FIREBASE_ADMIN_DATABASE_URL`: copy the exact Realtime Database root URL (`https://...`) from Firebase Console → Realtime Database.
-3. Trigger a fresh **Redeploy** (Environment Variables apply only to new deployments).
-4. Open `GET /api/health` on your deployed URL and verify:
+   - `FIREBASE_ADMIN_PRIVATE_KEY`: paste the replacement `private_key` value without surrounding quotes, without trailing comma, and without the surrounding JSON object. Both real multiline PEM (LF or CRLF) and literal `\n`-escaped single-line PEM are normalized safely at runtime; mark it **Sensitive / Server-only**.
+   - `FIREBASE_ADMIN_DATABASE_URL` *(update if using RTDB mirroring)*: copy the exact Realtime Database root URL (`https://...`) from Firebase Console → Realtime Database.
+4. Trigger a fresh **Redeploy** (Environment Variables apply only to new deployments).
+5. Open `GET /api/health` on your deployed URL and verify:
    - `firebaseAdminConfigured: true`
-   - `firebaseAdminPrivateKeyFormat: "MULTILINE_PEM"`
+   - `firebaseAdminPrivateKeyFormat`: `"MULTILINE_PEM"` or `"ESCAPED_NEWLINE_PEM"`
    - `firebaseAdminConfigIssues: []`
    - `firebaseAdminDatabaseUrlInvalid: false`
-5. If any endpoint still fails, inspect Vercel **Logs** for `[firebase-admin]` — logs report only the stage (`ENV_VALIDATION`, `SDK_IMPORT`, `CERT_PARSE`, `APP_INIT`, `FIRESTORE_INIT`, `AUTH_INIT`, `RTDB_INIT`) and safe error code, never credential contents.
+6. Test a real Firestore-backed endpoint (such as `POST /api/v1/institution-requests` or an authenticated admin/allocation route) before treating production as restored.
+7. If any endpoint still fails, inspect Vercel **Logs** for `[firebase-admin]` — logs report only the stage (`ENV_VALIDATION`, `SDK_IMPORT`, `CERT_PARSE`, `APP_INIT`, `FIRESTORE_INIT`, `AUTH_INIT`, `RTDB_INIT`) and safe error code, never credential contents.
 
 ---
 
