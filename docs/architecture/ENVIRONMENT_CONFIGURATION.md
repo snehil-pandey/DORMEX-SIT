@@ -15,8 +15,10 @@ Single authoritative minimal configuration specification matching `src/domain/en
 - `FIREBASE_ADMIN_CLIENT_EMAIL` — Service account email.
 - `FIREBASE_ADMIN_PRIVATE_KEY` — Service account PEM private key (**secret**, never exposed).
 - `FIREBASE_ADMIN_DATABASE_URL` — RTDB mirroring URL.
-- `APP_URL` — Canonical deployed origin for exact CORS and Origin CSRF validation.
+- `APP_URL` — Canonical deployed origin (`https://dormex-sit-five.vercel.app`) for exact CORS, Origin CSRF validation, and verification links.
 - `CRON_SECRET` — Bearer secret (`>= 16` chars) protecting `/api/cron/expire-turns` (**secret**, never exposed).
+- `PLATFORM_OWNER_EMAIL` — Optional allowlisted email address authorized to complete the one-time `/devographics` Platform Owner claim after Firebase Auth email verification.
+- `PLATFORM_OWNER_BOOTSTRAP_SECRET` — Optional one-time bootstrap secret (`>= 16` chars) required during initial `/devographics` Platform Owner claim (**secret**, never exposed).
 
 ### Runtime-Managed Defaults (Not Required on Vercel)
 - `NODE_ENV` — Auto-set by runtime (`development` | `test` | `production`).

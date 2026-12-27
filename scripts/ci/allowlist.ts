@@ -62,6 +62,23 @@ export const INTEGRITY_ALLOWLIST: readonly AllowlistEntry[] = [
       'Non-network relative URL parser base in Vite official @vite/client no-HMR stub served when DISABLE_HMR=true.',
     approvedOn: '2026-12-22',
   },
+  {
+    id: 'allow-vercel-firebase-identity-toolkit-url',
+    ruleId: 'HARDCODED_EXTERNAL_URL',
+    file: 'src/server/vercelHandlers/developerAuthHandler.ts',
+    pattern: 'https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword',
+    reason:
+      'Official Google Firebase Identity Toolkit REST endpoint used strictly server-side for email/password sign-in.',
+    approvedOn: '2026-12-27',
+  },
+  {
+    id: 'allow-vercel-firebase-identity-toolkit-fetch',
+    ruleId: 'API_BOUNDARY_DIRECT_FETCH',
+    file: 'src/server/vercelHandlers/developerAuthHandler.ts',
+    reason:
+      'Server-side Vercel function call to Firebase Identity Toolkit REST API using configured Web API key.',
+    approvedOn: '2026-12-27',
+  },
   // Existing UI callers using relative `/api/...` paths transparently routed through
   // `installGovernedApiFetchAdapter()` in `src/main.tsx` (enforcing same-origin
   // timeout policy, credentials: include, and transient GET retries).

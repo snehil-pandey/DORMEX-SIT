@@ -27,8 +27,10 @@ Use separate Firebase projects and secrets between **Preview** and **Production*
 | `FIREBASE_ADMIN_CLIENT_EMAIL` | Server config | `firebase-adminsdk-*@*.iam.gserviceaccount.com` | Admin SDK service-account email. |
 | `FIREBASE_ADMIN_PRIVATE_KEY` | **Secret** | **PEM private key** (either multiline LF/CRLF PEM with real line breaks or single-line PEM with literal `\n` escapes; standard PKCS#8 PEM BEGIN and END header lines; **no** outer quotes, **no** trailing comma, **no** mixed real+escaped newlines, **not** the full JSON file) | Admin SDK signing key (normalized via `\n` escape conversion and `.trim()` in `getFirebaseAdminEnvConfig()`, validated via `crypto.createPrivateKey()`, never exposed to browser bundles, logs, or API responses). |
 | `FIREBASE_ADMIN_DATABASE_URL` | Server config (optional for Firestore-only routes) | `https://<project>-default-rtdb.firebaseio.com` (or regional `*.firebasedatabase.app`) | RTDB mirror URL for pushing live pool/seat updates after Firestore commits. |
-| `APP_URL` | Server config | `https://your-app.vercel.app` | Canonical origin for exact CORS and Origin CSRF checks. |
+| `APP_URL` | Server config | `https://dormex-sit-five.vercel.app` | Canonical origin for exact CORS, Origin CSRF checks, email verification links, and absolute URLs. |
 | `CRON_SECRET` | **Secret** | Random string (`>= 16` chars) | Constant-time bearer secret authenticating `/api/cron/expire-turns`. |
+| `PLATFORM_OWNER_EMAIL` | Server config (optional) | Lowercase email address | Restricts one-time `/devographics` Platform Owner claim to a single verified Firebase Auth email address. |
+| `PLATFORM_OWNER_BOOTSTRAP_SECRET` | **Secret** (optional) | Random string (`>= 16` chars) | Optional one-time bootstrap secret required alongside Firebase Auth to complete the initial `/devographics` Platform Owner claim. |
 
 ### Vercel Setup & Key Rotation Procedure for Firebase Admin
 

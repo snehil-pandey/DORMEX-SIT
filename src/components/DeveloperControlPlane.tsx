@@ -64,7 +64,7 @@ import { OperatorsAndSupportPanel } from './control-plane/OperatorsAndSupportPan
 import { DatabaseAdminPanel } from './control-plane/DatabaseAdminPanel';
 import { ThreeTierAccountsPanel } from './control-plane/ThreeTierAccountsPanel';
 import { ensureFirebaseServices } from '../lib/firebaseClient';
-import { getCanonicalAppUrl } from '../lib/canonicalUrl';
+import { buildCanonicalPublicUrl, getCanonicalAppUrl } from '../lib/canonicalUrl';
 import {
   createUserWithEmailAndPassword,
   sendEmailVerification,
@@ -172,6 +172,9 @@ export const DeveloperControlPlane: React.FC<DeveloperControlPlaneProps> = ({
   const [invitePassword, setInvitePassword] = useState('');
   const [authSubmitting, setAuthSubmitting] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
+  const [authInfo, setAuthInfo] = useState<string | null>(null);
+  const [claimAccountMode, setClaimAccountMode] = useState<'create' | 'existing'>('existing');
+  const [pendingVerificationEmail, setPendingVerificationEmail] = useState<string | null>(null);
 
   // Active Developer Console state (synced with /dev/* URL)
   const [activeTab, setActiveTab] = useState<DevRouteSection>(routeSection);
@@ -348,83 +351,249 @@ export const DeveloperControlPlane: React.FC<DeveloperControlPlaneProps> = ({
     void loadDeveloperData();
   }, [loadDeveloperData]);
 
+  useEffect(() => {
+    if (isPlatformDeveloper || isInstitutionalUserBlocked || ownerConfigured || authMode !== 'firebase_auth') {
+      return;
+    }
+    let cancelled = false;
+    ensureFirebaseServices()
+      .then(async (services) => {
+        if (cancelled || !services?.auth.currentUser) return;
+        const user = services.auth.currentUser;
+        await user.reload().catch(() => {});
+        if (cancelled) return;
+        if (user.email) {
+          setClaimEmail((prev) => prev || user.email || '');
+        }
+        if (user.emailVerified) {
+          setPendingVerificationEmail(null);
+          setAuthInfo(`Signed in as ${user.email || 'your account'} (email verified). Submit below to finish claiming ownership.`);
+        } else {
+          setPendingVerificationEmail(user.email || null);
+          setAuthInfo(`Confirmation email pending for ${user.email || 'your account'}. Click the link in your inbox, then press "Check Verification & Claim".`);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [isPlatformDeveloper, isInstitutionalUserBlocked, ownerConfigured, authMode]);
+
+  const sendOwnerVerificationEmail = async (user: NonNullable<Awaited<ReturnType<typeof ensureFirebaseServices>>>['auth']['currentUser']) => {
+    if (!user) return;
+    const continueUrl = getCanonicalAppUrl() ? buildCanonicalPublicUrl('/devographics') : null;
+    try {
+      if (continueUrl) {
+        await sendEmailVerification(user, { url: continueUrl, handleCodeInApp: false });
+      } else {
+        await sendEmailVerification(user);
+      }
+    } catch {
+      // Fallback when Firebase Auth Authorized Domains has not yet added the continue URL origin
+      await sendEmailVerification(user);
+    }
+  };
+
+  const submitOwnerClaimRequest = async (idToken?: string) => {
+    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+    const bodyPayload: Record<string, unknown> = {
+      name: claimName.trim() || 'Platform Owner',
+      email: claimEmail.trim(),
+    };
+    if (claimBootstrapSecret.trim()) {
+      bodyPayload.bootstrapSecret = claimBootstrapSecret.trim();
+    }
+    if (idToken) {
+      headers.Authorization = `Bearer ${idToken}`;
+      bodyPayload.idToken = idToken;
+    } else {
+      bodyPayload.password = claimPassword;
+    }
+
+    const res = await fetch('/api/v1/developer/auth/claim-owner', {
+      method: 'POST',
+      headers,
+      credentials: 'include',
+      body: JSON.stringify(bodyPayload),
+    });
+    const data = await parseApiJsonSafe(res);
+    if (!data) {
+      setAuthError(describeNonJsonFailure(res, '/api/v1/developer/auth/claim-owner'));
+      return false;
+    }
+    if (!res.ok || !data.ok) {
+      if (data.error?.code === 'EMAIL_NOT_VERIFIED') {
+        setPendingVerificationEmail(claimEmail.trim() || null);
+      }
+      setAuthError(data.error?.message || 'Unable to claim platform developer ownership.');
+      return false;
+    }
+    if (authMode === 'firebase_auth' && data.requiresTokenRefresh) {
+      const services = await ensureFirebaseServices();
+      if (services?.auth.currentUser) {
+        await services.auth.currentUser.getIdToken(true).catch(() => {});
+      }
+    }
+    setPendingVerificationEmail(null);
+    setAuthInfo(null);
+    onDeveloperAuthenticated(data.auth);
+    return true;
+  };
+
+  const handleResendVerificationEmail = async () => {
+    setAuthError(null);
+    setAuthInfo(null);
+    setAuthSubmitting(true);
+    try {
+      const services = await ensureFirebaseServices();
+      if (!services) {
+        setAuthError('Firebase client configuration is unavailable. Verify your deployment settings.');
+        return;
+      }
+      let user = services.auth.currentUser;
+      if (!user && claimEmail.trim() && claimPassword) {
+        const cred = await signInWithEmailAndPassword(services.auth, claimEmail.trim(), claimPassword);
+        user = cred.user;
+      }
+      if (!user) {
+        setAuthError('Sign in with your email and password first so we can resend the confirmation email.');
+        return;
+      }
+      await user.reload().catch(() => {});
+      if (user.emailVerified) {
+        setPendingVerificationEmail(null);
+        setAuthInfo('Your email is already verified. Press "Check Verification & Claim" to finish setup.');
+        return;
+      }
+      await sendOwnerVerificationEmail(user);
+      setPendingVerificationEmail(user.email || claimEmail.trim());
+      setAuthInfo(`A fresh confirmation email was sent to ${user.email || claimEmail.trim()}. Check your inbox and spam folder.`);
+    } catch (err: any) {
+      setAuthError(err?.message || 'Unable to resend confirmation email right now.');
+    } finally {
+      setAuthSubmitting(false);
+    }
+  };
+
+  const handleCheckVerificationAndClaim = async () => {
+    setAuthError(null);
+    setAuthInfo(null);
+    setAuthSubmitting(true);
+    try {
+      const services = await ensureFirebaseServices();
+      if (!services) {
+        setAuthError('Firebase client configuration is unavailable. Verify your deployment settings.');
+        return;
+      }
+      let user = services.auth.currentUser;
+      if (!user && claimEmail.trim() && claimPassword) {
+        const cred = await signInWithEmailAndPassword(services.auth, claimEmail.trim(), claimPassword);
+        user = cred.user;
+      }
+      if (!user) {
+        setAuthError('Sign in with your email and password first to verify your account.');
+        return;
+      }
+      await user.reload();
+      if ((bootstrapMode === 'email_only' || bootstrapMode === 'email_and_secret') && !user.emailVerified) {
+        setPendingVerificationEmail(user.email || claimEmail.trim());
+        setAuthInfo('Your email is not marked verified yet. Click the link inside your confirmation email, then try again.');
+        return;
+      }
+      const idToken = await user.getIdToken(true);
+      await submitOwnerClaimRequest(idToken);
+    } catch (err: any) {
+      setAuthError(err?.message || 'Unable to check verification status.');
+    } finally {
+      setAuthSubmitting(false);
+    }
+  };
+
   const handleClaimOwner = async (e: React.FormEvent) => {
     e.preventDefault();
     setAuthError(null);
+    setAuthInfo(null);
     setAuthSubmitting(true);
     try {
-      const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-      const bodyPayload: Record<string, unknown> = {
-        name: claimName,
-        email: claimEmail,
-        password: claimPassword,
-      };
-      if (claimBootstrapSecret.trim()) {
-        bodyPayload.bootstrapSecret = claimBootstrapSecret.trim();
-      }
-
       if (authMode === 'firebase_auth') {
         const services = await ensureFirebaseServices();
         if (!services) {
-          setAuthError('Firebase Web SDK is not configured. Check FIREBASE_API_KEY, FIREBASE_PROJECT_ID, and FIREBASE_APP_ID.');
+          setAuthError('Firebase client configuration is unavailable. Verify your deployment settings.');
           return;
         }
-        let userCred;
-        try {
-          userCred = await signInWithEmailAndPassword(services.auth, claimEmail.trim(), claimPassword);
-        } catch (signInErr: any) {
-          const code = String(signInErr?.code || '');
-          if (code === 'auth/user-not-found' || code === 'auth/invalid-credential') {
-            try {
-              userCred = await createUserWithEmailAndPassword(
-                services.auth,
-                claimEmail.trim(),
-                claimPassword
-              );
-              if (!userCred.user.emailVerified) {
-                await sendEmailVerification(userCred.user).catch(() => {});
-                if (bootstrapMode === 'email_only' || bootstrapMode === 'email_and_secret') {
-                  setAuthError(
-                    'Account created. Verify the email link sent to your inbox, then submit again to claim Platform Ownership.'
-                  );
-                  return;
-                }
-              }
-            } catch (createErr: any) {
-              setAuthError(createErr?.message || 'Unable to authenticate with Firebase Auth.');
+        const normalizedEmail = claimEmail.trim().toLowerCase();
+        const needsVerifiedEmail = bootstrapMode === 'email_only' || bootstrapMode === 'email_and_secret';
+
+        let user =
+          services.auth.currentUser &&
+          (services.auth.currentUser.email || '').toLowerCase() === normalizedEmail
+            ? services.auth.currentUser
+            : null;
+
+        if (claimAccountMode === 'create' && !user) {
+          try {
+            const created = await createUserWithEmailAndPassword(
+              services.auth,
+              normalizedEmail,
+              claimPassword
+            );
+            user = created.user;
+          } catch (createErr: any) {
+            if (String(createErr?.code || '') === 'auth/email-already-in-use') {
+              setClaimAccountMode('existing');
+              setAuthInfo('An account already exists for this email. Switch to "Sign In & Claim" and submit with your password.');
               return;
             }
-          } else {
-            setAuthError(signInErr?.message || 'Unable to sign in with Firebase Auth.');
+            setAuthError(createErr?.message || 'Unable to create Firebase Auth account.');
+            return;
+          }
+          if (!user.emailVerified) {
+            await sendOwnerVerificationEmail(user).catch(() => {});
+            setPendingVerificationEmail(user.email || normalizedEmail);
+            setClaimAccountMode('existing');
+            if (needsVerifiedEmail) {
+              setAuthInfo(
+                `Confirmation email sent to ${user.email || normalizedEmail}. Click the link in your inbox, then press "Check Verification & Claim".`
+              );
+              return;
+            }
+          }
+        } else if (!user) {
+          try {
+            const signedIn = await signInWithEmailAndPassword(
+              services.auth,
+              normalizedEmail,
+              claimPassword
+            );
+            user = signedIn.user;
+          } catch (signInErr: any) {
+            const code = String(signInErr?.code || '');
+            if (code === 'auth/user-not-found') {
+              setClaimAccountMode('create');
+              setAuthError('No account found for this email yet. Switch to "Create Account" to register and send a confirmation email.');
+            } else if (code === 'auth/invalid-credential' || code === 'auth/wrong-password') {
+              setAuthError('Invalid email or password. If you have not registered this email yet, switch to "Create Account".');
+            } else {
+              setAuthError(signInErr?.message || 'Unable to sign in with Firebase Auth.');
+            }
             return;
           }
         }
-        const idToken = await userCred.user.getIdToken();
-        headers.Authorization = `Bearer ${idToken}`;
-        bodyPayload.idToken = idToken;
-        delete bodyPayload.password;
+
+        await user.reload().catch(() => {});
+        if (needsVerifiedEmail && !user.emailVerified) {
+          setPendingVerificationEmail(user.email || normalizedEmail);
+          setAuthInfo(
+            'Your email address has not been confirmed yet. Open the link in your confirmation email, then press "Check Verification & Claim".'
+          );
+          return;
+        }
+        const idToken = await user.getIdToken(true);
+        await submitOwnerClaimRequest(idToken);
+        return;
       }
 
-      const res = await fetch('/api/v1/developer/auth/claim-owner', {
-        method: 'POST',
-        headers,
-        credentials: 'include',
-        body: JSON.stringify(bodyPayload),
-      });
-      const data = await parseApiJsonSafe(res);
-      if (!data) {
-        setAuthError(describeNonJsonFailure(res, '/api/v1/developer/auth/claim-owner'));
-      } else if (!res.ok || !data.ok) {
-        setAuthError(data.error?.message || 'Unable to claim platform developer ownership.');
-      } else {
-        if (authMode === 'firebase_auth' && data.requiresTokenRefresh) {
-          const services = await ensureFirebaseServices();
-          if (services?.auth.currentUser) {
-            await services.auth.currentUser.getIdToken(true).catch(() => {});
-          }
-        }
-        onDeveloperAuthenticated(data.auth);
-      }
+      await submitOwnerClaimRequest(undefined);
     } catch (err) {
       setAuthError((err as Error).message || 'Network error.');
     } finally {
@@ -786,12 +955,74 @@ export const DeveloperControlPlane: React.FC<DeveloperControlPlaneProps> = ({
               )}
               {authMode === 'firebase_auth' && !bootstrapConfigured && (
                 <div role="alert" className="p-3 border border-amber-300 bg-amber-50 dark:bg-amber-950/30 text-xs text-amber-900 dark:text-amber-200 leading-relaxed">
-                  <strong>Bootstrap locked:</strong> Configure <code className="font-mono">PLATFORM_OWNER_EMAIL</code> and/or <code className="font-mono">PLATFORM_OWNER_BOOTSTRAP_SECRET</code> in Vercel environment variables before claiming ownership.
+                  <strong>Bootstrap locked:</strong> Configure the authorized owner email and/or one-time bootstrap secret in your deployment environment variables before claiming ownership.
+                </div>
+              )}
+              {authMode === 'firebase_auth' && bootstrapConfigured && (
+                <div className="flex border-b border-slate-200 dark:border-slate-800 font-mono text-[11px]">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setClaimAccountMode('existing');
+                      setAuthError(null);
+                    }}
+                    className={`flex-1 py-2 border-b-2 cursor-pointer ${
+                      claimAccountMode === 'existing'
+                        ? 'border-slate-950 dark:border-white font-bold text-slate-950 dark:text-white'
+                        : 'border-transparent text-slate-500'
+                    }`}
+                  >
+                    Sign In &amp; Claim
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setClaimAccountMode('create');
+                      setAuthError(null);
+                    }}
+                    className={`flex-1 py-2 border-b-2 cursor-pointer ${
+                      claimAccountMode === 'create'
+                        ? 'border-slate-950 dark:border-white font-bold text-slate-950 dark:text-white'
+                        : 'border-transparent text-slate-500'
+                    }`}
+                  >
+                    Create Account
+                  </button>
+                </div>
+              )}
+              {authInfo && (
+                <div role="status" className="p-3 border border-blue-300 bg-blue-50 dark:bg-blue-950/30 text-xs text-blue-900 dark:text-blue-200 leading-relaxed">
+                  {authInfo}
                 </div>
               )}
               {authError && (
                 <div role="alert" className="p-3 border border-rose-300 bg-rose-50 text-xs text-rose-800">
                   {authError}
+                </div>
+              )}
+              {authMode === 'firebase_auth' && pendingVerificationEmail && (
+                <div className="p-3 border border-amber-300 bg-amber-50 dark:bg-amber-950/30 space-y-2 text-xs text-amber-900 dark:text-amber-200">
+                  <p className="leading-relaxed">
+                    Waiting for email confirmation for <strong>{pendingVerificationEmail}</strong>.
+                  </p>
+                  <div className="flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      disabled={authSubmitting}
+                      onClick={handleCheckVerificationAndClaim}
+                      className="px-3 py-1.5 bg-slate-950 dark:bg-white text-white dark:text-slate-950 font-semibold cursor-pointer disabled:opacity-50"
+                    >
+                      Check Verification &amp; Claim
+                    </button>
+                    <button
+                      type="button"
+                      disabled={authSubmitting}
+                      onClick={handleResendVerificationEmail}
+                      className="px-3 py-1.5 border border-amber-700 text-amber-900 dark:text-amber-200 font-semibold cursor-pointer disabled:opacity-50"
+                    >
+                      Resend Confirmation Email
+                    </button>
+                  </div>
                 </div>
               )}
               <div>
@@ -848,7 +1079,7 @@ export const DeveloperControlPlane: React.FC<DeveloperControlPlaneProps> = ({
                     required
                     value={claimBootstrapSecret}
                     onChange={(e) => setClaimBootstrapSecret(e.target.value)}
-                    placeholder="Value of PLATFORM_OWNER_BOOTSTRAP_SECRET"
+                    placeholder="Enter configured one-time bootstrap secret"
                     className="w-full px-3 py-2 text-sm font-mono border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900"
                   />
                 </div>
@@ -858,7 +1089,13 @@ export const DeveloperControlPlane: React.FC<DeveloperControlPlaneProps> = ({
                 disabled={authSubmitting || (authMode === 'firebase_auth' && !bootstrapConfigured)}
                 className="w-full py-2.5 bg-slate-950 hover:bg-slate-800 disabled:opacity-50 dark:bg-white dark:text-slate-950 text-white text-xs font-semibold cursor-pointer"
               >
-                {authSubmitting ? 'Claiming Ownership...' : 'Claim Ownership & Open /devographics'}
+                {authSubmitting
+                  ? claimAccountMode === 'create' && authMode === 'firebase_auth'
+                    ? 'Creating Account...'
+                    : 'Claiming Ownership...'
+                  : claimAccountMode === 'create' && authMode === 'firebase_auth'
+                    ? 'Create Account & Send Confirmation Email'
+                    : 'Claim Ownership & Open /devographics'}
               </button>
             </form>
           ) : (

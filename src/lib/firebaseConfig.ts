@@ -39,7 +39,7 @@ const DEFAULT_UNCONFIGURED_STATUS: FirebaseConfigStatus = {
   configured: false,
   environmentMode: 'unconfigured',
   rtdbConfigured: false,
-  missingFields: ['FIREBASE_API_KEY', 'FIREBASE_PROJECT_ID', 'FIREBASE_APP_ID'],
+  missingFields: [],
   projectMismatch: null,
   config: null,
 };

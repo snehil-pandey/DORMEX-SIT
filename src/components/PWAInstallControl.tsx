@@ -22,6 +22,12 @@ let sharedIsInstalled = false;
 let sharedIsIOS = false;
 let pwaListenersBound = false;
 
+function isRestrictedNoInstallRoute(): boolean {
+  if (typeof window === 'undefined') return false;
+  const p = window.location.pathname || '/';
+  return p === '/devographics' || p.startsWith('/devographics/') || p === '/dev' || p.startsWith('/dev/');
+}
+
 function notifyPwaListeners(): void {
   for (const listener of pwaListeners) listener();
 }
@@ -36,6 +42,10 @@ function ensureSingletonPwaListeners(): void {
   sharedIsIOS = /iphone|ipad|ipod/.test(window.navigator.userAgent.toLowerCase());
 
   window.addEventListener('beforeinstallprompt', (e: Event) => {
+    // Only intercept the browser install prompt when a visible install control can use it
+    if (isRestrictedNoInstallRoute() || pwaListeners.size === 0) {
+      return;
+    }
     e.preventDefault();
     sharedDeferredPrompt = e as BeforeInstallPromptEvent;
     notifyPwaListeners();

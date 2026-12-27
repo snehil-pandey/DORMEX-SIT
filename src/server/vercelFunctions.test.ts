@@ -1280,4 +1280,36 @@ test('15. Canonical URL resolution, Vercel developer auth JSON routing, and secu
   );
 });
 
+test('16. claimPlatformOwnerAuthoritative strictly executes all Firestore reads before any writes', async () => {
+  const { store, dump } = createInMemoryTransactionalStore(undefined, { strictReadBeforeWrite: true });
+  const assignedClaims: Record<string, Record<string, unknown>> = {};
+  const fakeAuth = {
+    async verifyIdToken(token: string) {
+      if (token === 'tok-verified-owner') {
+        return { uid: 'uid_owner_strict', email: 'owner@dormex.dev', email_verified: true, name: 'Strict Owner' };
+      }
+      throw new Error('bad token');
+    },
+    async setCustomUserClaims(uid: string, claims: Record<string, unknown>) {
+      assignedClaims[uid] = claims;
+    },
+    async revokeRefreshTokens() {},
+  };
 
+  const claimed = await claimPlatformOwnerAuthoritative(store, fakeAuth, {
+    idToken: 'tok-verified-owner',
+    displayName: 'Strict Owner',
+    projectId: 'dormex-unit-test',
+    envOverride: { PLATFORM_OWNER_EMAIL: 'owner@dormex.dev' },
+  });
+
+  assert.equal(claimed.ownerUid, 'uid_owner_strict');
+  assert.equal(assignedClaims.uid_owner_strict.canonicalRole, 'PLATFORM_OWNER');
+  assert.ok(dump()['platform/owner']);
+  assert.ok(dump()['tenants/__PLATFORM__/auditMeta/head']);
+  assert.ok(dump()['tenants/__PLATFORM__/auditEvents/0000000001']);
+  assert.ok(
+    Buffer.byteLength(JSON.stringify(assignedClaims.uid_owner_strict), 'utf8') < 1000,
+    'Custom claims must fit inside Firebase Auth 1,000-byte limit'
+  );
+});

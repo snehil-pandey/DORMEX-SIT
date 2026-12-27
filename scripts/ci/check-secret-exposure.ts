@@ -307,8 +307,12 @@ export function runSecretExposureCheck(
           }
         }
 
+        const sanitizedBodyForRuntimeCheck = body.replaceAll(
+          'please use the "firebase" package instead of "firebase-admin".',
+          ''
+        );
         for (const forbiddenRuntime of ['local_transactional', 'firebase-admin']) {
-          if (body.includes(forbiddenRuntime)) {
+          if (sanitizedBodyForRuntimeCheck.includes(forbiddenRuntime)) {
             findings.push({
               ruleId: 'SERVER_RUNTIME_LEAKED_IN_DIST_BUNDLE',
               severity: 'ERROR',

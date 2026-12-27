@@ -340,10 +340,35 @@ export async function getFirebaseAdminRuntime(
     const store: TransactionalStore = {
       async runTransaction<T>(fn: (tx: FirestoreTx) => Promise<T>): Promise<T> {
         return await db.runTransaction(async (rawTx) => {
+          const readCache = new Map<string, DocRecord | null>();
+          type PendingWrite =
+            | { op: 'set'; data: DocRecord }
+            | { op: 'update'; patch: DocRecord }
+            | { op: 'delete' };
+          const pendingWrites = new Map<string, PendingWrite>();
+
+          const readFromRaw = async (docPath: string): Promise<DocRecord | null> => {
+            if (readCache.has(docPath)) {
+              const cached = readCache.get(docPath) ?? null;
+              return cached ? structuredClone(cached) : null;
+            }
+            const snap = await rawTx.get(db.doc(docPath));
+            const data = snap.exists ? (snap.data() as DocRecord) : null;
+            readCache.set(docPath, data ? structuredClone(data) : null);
+            return data ? structuredClone(data) : null;
+          };
+
           const tx: FirestoreTx = {
             async get(docPath: string) {
-              const snap = await rawTx.get(db.doc(docPath));
-              return snap.exists ? (snap.data() as DocRecord) : null;
+              const pending = pendingWrites.get(docPath);
+              if (pending) {
+                if (pending.op === 'delete') return null;
+                if (pending.op === 'set') return structuredClone(pending.data);
+                const base = await readFromRaw(docPath);
+                if (!base) return null;
+                return { ...base, ...structuredClone(pending.patch) };
+              }
+              return await readFromRaw(docPath);
             },
             async list(collectionPath: string, filters: FirestoreQueryFilter[] = []) {
               let ref: FirebaseFirestore.Query = db.collection(collectionPath);
@@ -351,19 +376,74 @@ export async function getFirebaseAdminRuntime(
                 ref = ref.where(f.field, f.op, f.value);
               }
               const snap = await rawTx.get(ref);
-              return snap.docs.map((d) => ({ id: d.id, data: d.data() as DocRecord }));
+              const prefix = collectionPath.endsWith('/') ? collectionPath : `${collectionPath}/`;
+              const byId = new Map<string, DocRecord>();
+              for (const d of snap.docs) {
+                const data = d.data() as DocRecord;
+                readCache.set(`${prefix}${d.id}`, structuredClone(data));
+                byId.set(d.id, structuredClone(data));
+              }
+              // Overlay any staged writes targeting direct children of collectionPath
+              for (const [docPath, pending] of pendingWrites.entries()) {
+                if (!docPath.startsWith(prefix)) continue;
+                const rest = docPath.slice(prefix.length);
+                if (!rest || rest.includes('/')) continue;
+                if (pending.op === 'delete') {
+                  byId.delete(rest);
+                } else if (pending.op === 'set') {
+                  if (filters.every((f) => applyOp(pending.data[f.field], f.op, f.value))) {
+                    byId.set(rest, structuredClone(pending.data));
+                  } else {
+                    byId.delete(rest);
+                  }
+                } else {
+                  const base = byId.get(rest) ?? (await readFromRaw(docPath));
+                  if (!base) {
+                    byId.delete(rest);
+                    continue;
+                  }
+                  const merged = { ...base, ...structuredClone(pending.patch) };
+                  if (filters.every((f) => applyOp(merged[f.field], f.op, f.value))) {
+                    byId.set(rest, merged);
+                  } else {
+                    byId.delete(rest);
+                  }
+                }
+              }
+              return Array.from(byId.entries()).map(([id, data]) => ({ id, data }));
             },
             set(docPath: string, data: DocRecord) {
-              rawTx.set(db.doc(docPath), data);
+              pendingWrites.set(docPath, { op: 'set', data: structuredClone(data) });
             },
             update(docPath: string, patch: DocRecord) {
-              rawTx.update(db.doc(docPath), patch);
+              const prev = pendingWrites.get(docPath);
+              const clonedPatch = structuredClone(patch);
+              if (prev?.op === 'set') {
+                pendingWrites.set(docPath, { op: 'set', data: { ...prev.data, ...clonedPatch } });
+              } else if (prev?.op === 'update') {
+                pendingWrites.set(docPath, { op: 'update', patch: { ...prev.patch, ...clonedPatch } });
+              } else {
+                pendingWrites.set(docPath, { op: 'update', patch: clonedPatch });
+              }
             },
             delete(docPath: string) {
-              rawTx.delete(db.doc(docPath));
+              pendingWrites.set(docPath, { op: 'delete' });
             },
           };
-          return await fn(tx);
+
+          // Execute all business logic & reads first; commit writes strictly after all reads finish
+          const result = await fn(tx);
+          for (const [docPath, pending] of pendingWrites.entries()) {
+            const ref = db.doc(docPath);
+            if (pending.op === 'set') {
+              rawTx.set(ref, pending.data);
+            } else if (pending.op === 'update') {
+              rawTx.update(ref, pending.patch);
+            } else {
+              rawTx.delete(ref);
+            }
+          }
+          return result;
         });
       },
       async mirrorLiveState(paths: Record<string, DocRecord | null>) {
@@ -505,6 +585,64 @@ function sortWaitingEntries(entries: WaitingRoomDoc[]): WaitingRoomDoc[] {
   });
 }
 
+interface AuditHeadSnapshot {
+  metaPath: string;
+  prevSeq: number;
+  prevHash: string;
+}
+
+async function readAuditHead(tx: FirestoreTx, tenantId: string): Promise<AuditHeadSnapshot> {
+  const metaPath = `tenants/${tenantId}/auditMeta/head`;
+  const head = await tx.get(metaPath);
+  return {
+    metaPath,
+    prevSeq: typeof head?.seq === 'number' ? head.seq : 0,
+    prevHash: typeof head?.hash === 'string' ? head.hash : 'GENESIS',
+  };
+}
+
+function writeHashChainedAudit(
+  tx: FirestoreTx,
+  tenantId: string,
+  head: AuditHeadSnapshot,
+  payload: {
+    action: string;
+    actorUid: string;
+    actorRole: string;
+    resourceType: string;
+    resourceId: string;
+    reason?: string;
+    details?: Record<string, unknown>;
+    nowIso: string;
+  }
+): { seq: number; hash: string } {
+  const seq = head.prevSeq + 1;
+  const eventData = {
+    seq,
+    tenantId,
+    action: payload.action,
+    actorUid: payload.actorUid,
+    actorRole: payload.actorRole,
+    resourceType: payload.resourceType,
+    resourceId: payload.resourceId,
+    reason: (payload.reason || '').slice(0, 400),
+    details: payload.details || {},
+    prevHash: head.prevHash,
+    createdAt: payload.nowIso,
+  };
+  const hash = crypto
+    .createHash('sha256')
+    .update(JSON.stringify(eventData))
+    .digest('hex');
+
+  tx.set(`tenants/${tenantId}/auditEvents/${String(seq).padStart(10, '0')}`, {
+    ...eventData,
+    hash,
+  });
+  tx.set(head.metaPath, { seq, hash, updatedAt: payload.nowIso });
+  return { seq, hash };
+}
+
 async function appendHashChainedAudit(
   tx: FirestoreTx,
   tenantId: string,
@@ -519,36 +657,8 @@ async function appendHashChainedAudit(
     nowIso: string;
   }
 ): Promise<{ seq: number; hash: string }> {
-  const metaPath = `tenants/${tenantId}/auditMeta/head`;
-  const head = await tx.get(metaPath);
-  const prevSeq = typeof head?.seq === 'number' ? head.seq : 0;
-  const prevHash = typeof head?.hash === 'string' ? head.hash : 'GENESIS';
-  const seq = prevSeq + 1;
-
-  const eventData = {
-    seq,
-    tenantId,
-    action: payload.action,
-    actorUid: payload.actorUid,
-    actorRole: payload.actorRole,
-    resourceType: payload.resourceType,
-    resourceId: payload.resourceId,
-    reason: (payload.reason || '').slice(0, 400),
-    details: payload.details || {},
-    prevHash,
-    createdAt: payload.nowIso,
-  };
-  const hash = crypto
-    .createHash('sha256')
-    .update(JSON.stringify(eventData))
-    .digest('hex');
-
-  tx.set(`tenants/${tenantId}/auditEvents/${String(seq).padStart(10, '0')}`, {
-    ...eventData,
-    hash,
-  });
-  tx.set(metaPath, { seq, hash, updatedAt: payload.nowIso });
-  return { seq, hash };
+  const head = await readAuditHead(tx, tenantId);
+  return writeHashChainedAudit(tx, tenantId, head, payload);
 }
 
 function buildLivePoolMirror(
@@ -1498,13 +1608,14 @@ export async function setCustomClaimsAuthoritative(
   const nowIso = new Date().toISOString();
   await store.runTransaction(async (tx) => {
     const auditTenant = normalizedTenant === '__PLATFORM__' ? params.tenantId || '__PLATFORM__' : normalizedTenant;
+    const auditHead = await readAuditHead(tx, auditTenant);
     tx.set(`tenants/${auditTenant}/users/${params.targetUid}`, {
       uid: params.targetUid,
       ...claims,
       claimsUpdatedAt: nowIso,
       claimsUpdatedBy: actor.uid,
     });
-    await appendHashChainedAudit(tx, auditTenant, {
+    writeHashChainedAudit(tx, auditTenant, auditHead, {
       action: 'AUTH_CUSTOM_CLAIMS_UPDATED',
       actorUid: actor.uid,
       actorRole: actor.canonicalRole,
@@ -1699,7 +1810,8 @@ export async function claimPlatformOwnerAuthoritative(
     permissions: [...PLATFORM_OWNER_DEFAULT_PERMISSIONS],
   };
 
-  // Atomic check-and-claim inside Firestore transaction to prevent race conditions
+  // Atomic check-and-claim inside Firestore transaction to prevent race conditions.
+  // All reads execute strictly before any writes to comply with Firestore transaction rules.
   const txResult = await store.runTransaction(async (tx) => {
     const existingOwner = await tx.get('platform/owner');
     if (existingOwner) {
@@ -1709,6 +1821,7 @@ export async function claimPlatformOwnerAuthoritative(
         409
       );
     }
+    const auditHead = await readAuditHead(tx, '__PLATFORM__');
 
     tx.set('platform/owner', {
       ownerUid: uid,
@@ -1730,7 +1843,7 @@ export async function claimPlatformOwnerAuthoritative(
       claimsUpdatedBy: uid,
     });
 
-    const audit = await appendHashChainedAudit(tx, '__PLATFORM__', {
+    const audit = writeHashChainedAudit(tx, '__PLATFORM__', auditHead, {
       action: 'PLATFORM_DEVELOPER_OWNER_CLAIMED',
       actorUid: uid,
       actorRole: 'PLATFORM_OWNER',
@@ -1799,7 +1912,10 @@ export async function runScheduledTurnExpirySweep(
   return { scannedPools, expiredTurns, promotedTurns };
 }
 
-export function createInMemoryTransactionalStore(initialDocs?: Record<string, DocRecord>): {
+export function createInMemoryTransactionalStore(
+  initialDocs?: Record<string, DocRecord>,
+  options?: { strictReadBeforeWrite?: boolean }
+): {
   store: TransactionalStore;
   dump(): Record<string, DocRecord>;
 } {
@@ -1809,6 +1925,7 @@ export function createInMemoryTransactionalStore(initialDocs?: Record<string, Do
       docs.set(k, structuredClone(v));
     }
   }
+  const strictOrder = Boolean(options?.strictReadBeforeWrite);
   let lock: Promise<void> = Promise.resolve();
 
   const store: TransactionalStore = {
@@ -1823,6 +1940,14 @@ export function createInMemoryTransactionalStore(initialDocs?: Record<string, Do
 
       try {
         const staging = new Map<string, DocRecord | null>();
+        let hasWritten = false;
+        const assertReadBeforeWrite = () => {
+          if (strictOrder && hasWritten) {
+            throw new Error(
+              'Firestore transactions require all reads to be executed before all writes.'
+            );
+          }
+        };
         const readDoc = (p: string): DocRecord | null => {
           if (staging.has(p)) {
             const val = staging.get(p)!;
@@ -1834,9 +1959,11 @@ export function createInMemoryTransactionalStore(initialDocs?: Record<string, Do
 
         const tx: FirestoreTx = {
           async get(p) {
+            assertReadBeforeWrite();
             return readDoc(p);
           },
           async list(collectionPath, filters = []) {
+            assertReadBeforeWrite();
             const prefix = collectionPath.endsWith('/') ? collectionPath : `${collectionPath}/`;
             const keys = new Set<string>();
             for (const k of docs.keys()) {
@@ -1856,14 +1983,17 @@ export function createInMemoryTransactionalStore(initialDocs?: Record<string, Do
             return out;
           },
           set(p, data) {
+            hasWritten = true;
             staging.set(p, structuredClone(data));
           },
           update(p, patch) {
             const cur = readDoc(p);
             if (!cur) throw new Error(`Document does not exist: ${p}`);
+            hasWritten = true;
             staging.set(p, { ...cur, ...structuredClone(patch) });
           },
           delete(p) {
+            hasWritten = true;
             staging.set(p, null);
           },
         };

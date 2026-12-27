@@ -130,7 +130,7 @@ export const AUTHORITATIVE_ENV_REGISTRY: readonly EnvVarDefinition[] = [
   {
     name: 'FIREBASE_ADMIN_PROJECT_ID',
     scope: 'SERVER_CONFIG',
-    purpose: 'Firebase project ID consumed strictly by Vercel Serverless Functions (firebase-admin).',
+    purpose: 'Firebase project ID consumed strictly by Vercel Serverless Functions (server Admin SDK).',
     requirement: 'CONDITIONAL_FIREBASE_ADMIN',
     consumers: ['src/domain/envConfig.ts', 'src/server/vercelAuthAndHttp.ts'],
     isSecret: false,
