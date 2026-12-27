@@ -823,20 +823,75 @@ export function registerV1ApiRoutes(deps: {
   });
 
   // Developer Auth Endpoints (Restricted Trust Boundary for /devographics)
-  app.get('/api/v1/developer/auth/status', async (_req: Request, res: Response) => {
+  app.get('/api/v1/developer/auth/status', async (req: Request, res: Response) => {
     await authService.syncFromSharedStore();
     const status = authService.hasDeveloperOwnerConfigured();
+    const sessionId = extractVerifiedSessionIdFromCookie(req.headers.cookie);
+    const session = sessionId
+      ? authService.validateSession(repository.getStateSnapshot(), sessionId)
+      : null;
+    const isDevSession = Boolean(
+      session &&
+        session.user.tenantId === PLATFORM_TENANT_ID &&
+        session.user.canonicalRole === 'DEVELOPER_OBSERVER'
+    );
+    const configuredOwnerEmail = (process.env.PLATFORM_OWNER_EMAIL || '').trim().toLowerCase();
+    const configuredBootstrapSecret = (process.env.PLATFORM_OWNER_BOOTSTRAP_SECRET || '').trim();
+    const bootstrapMode =
+      configuredOwnerEmail && configuredBootstrapSecret.length >= 16
+        ? 'email_and_secret'
+        : configuredOwnerEmail
+          ? 'email_only'
+          : configuredBootstrapSecret.length >= 16
+            ? 'secret_only'
+            : 'none';
+    const canonicalAppUrl = (process.env.APP_URL || '').trim() || null;
+
     res.json({
       ok: true,
+      authenticated: Boolean(session),
       ownerConfigured: status.configured,
-      configuredViaEnvironment: status.viaEnv,
+      configuredViaEnvironment: status.viaEnv || bootstrapMode !== 'none',
+      bootstrapConfigured: bootstrapMode !== 'none',
+      bootstrapMode,
+      requiresFirebaseAuth: false,
+      authMode: 'express_session',
+      canonicalAppUrl,
+      trustBoundary: session ? (isDevSession ? 'PLATFORM_DEVELOPER' : 'INSTITUTIONAL_TENANT') : null,
+      auth: isDevSession && session ? session : null,
     });
   });
 
   app.post('/api/v1/developer/auth/claim-owner', async (req: Request, res: Response, next: NextFunction) => {
     try {
       enforceRateLimit(`dev_claim:${getClientIp(req)}`, 10, 15 * 60 * 1000);
-      const { name, email, password } = req.body || {};
+      const { name, email, password, bootstrapSecret } = req.body || {};
+
+      // When bootstrap policy env vars are explicitly configured, enforce them strictly
+      const configuredOwnerEmail = (process.env.PLATFORM_OWNER_EMAIL || '').trim().toLowerCase();
+      if (configuredOwnerEmail) {
+        const providedEmail = String(email || '').trim().toLowerCase();
+        if (providedEmail !== configuredOwnerEmail) {
+          throw new DomainRuleError(
+            'OWNER_EMAIL_NOT_AUTHORIZED',
+            'This email is not authorized to claim Platform Developer ownership.',
+            403
+          );
+        }
+      }
+      const configuredBootstrapSecret = (process.env.PLATFORM_OWNER_BOOTSTRAP_SECRET || '').trim();
+      if (configuredBootstrapSecret.length >= 16) {
+        const providedBuf = Buffer.from(String(bootstrapSecret || '').trim(), 'utf8');
+        const expectedBuf = Buffer.from(configuredBootstrapSecret, 'utf8');
+        if (providedBuf.length !== expectedBuf.length || !crypto.timingSafeEqual(providedBuf, expectedBuf)) {
+          throw new DomainRuleError(
+            'INVALID_BOOTSTRAP_SECRET',
+            'A valid one-time bootstrap secret is required to claim Platform Developer ownership.',
+            403
+          );
+        }
+      }
+
       const { result } = await repository.executeTransaction(
         'CLAIM_PLATFORM_DEVELOPER_OWNER',
         { requireAcidTransactions: true },

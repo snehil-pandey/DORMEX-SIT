@@ -13,55 +13,75 @@ interface BeforeInstallPromptEvent extends Event {
   userChoice: Promise<{ outcome: 'accepted' | 'dismissed'; platform: string }>;
 }
 
+// Module-level singleton store prevents duplicate beforeinstallprompt listeners
+// when multiple components (App, PWAInstallButton) consume usePWAInstall().
+type PwaListener = () => void;
+const pwaListeners = new Set<PwaListener>();
+let sharedDeferredPrompt: BeforeInstallPromptEvent | null = null;
+let sharedIsInstalled = false;
+let sharedIsIOS = false;
+let pwaListenersBound = false;
+
+function notifyPwaListeners(): void {
+  for (const listener of pwaListeners) listener();
+}
+
+function ensureSingletonPwaListeners(): void {
+  if (pwaListenersBound || typeof window === 'undefined') return;
+  pwaListenersBound = true;
+
+  sharedIsInstalled =
+    window.matchMedia('(display-mode: standalone)').matches ||
+    (window.navigator as unknown as { standalone?: boolean }).standalone === true;
+  sharedIsIOS = /iphone|ipad|ipod/.test(window.navigator.userAgent.toLowerCase());
+
+  window.addEventListener('beforeinstallprompt', (e: Event) => {
+    e.preventDefault();
+    sharedDeferredPrompt = e as BeforeInstallPromptEvent;
+    notifyPwaListeners();
+  });
+
+  window.addEventListener('appinstalled', () => {
+    sharedIsInstalled = true;
+    sharedDeferredPrompt = null;
+    notifyPwaListeners();
+  });
+}
+
 export function usePWAInstall() {
-  const [deferredPrompt, setDeferredPrompt] = useState<BeforeInstallPromptEvent | null>(null);
-  const [isInstalled, setIsInstalled] = useState(false);
-  const [isIOS, setIsIOS] = useState(false);
+  const [, forceUpdate] = useState(0);
 
   useEffect(() => {
-    const isStandalone =
-      window.matchMedia('(display-mode: standalone)').matches ||
-      (window.navigator as unknown as { standalone?: boolean }).standalone === true;
-    setIsInstalled(isStandalone);
-
-    const userAgent = window.navigator.userAgent.toLowerCase();
-    setIsIOS(/iphone|ipad|ipod/.test(userAgent));
-
-    const handleBeforeInstallPrompt = (e: Event) => {
-      e.preventDefault();
-      setDeferredPrompt(e as BeforeInstallPromptEvent);
-    };
-
-    const handleAppInstalled = () => {
-      setIsInstalled(true);
-      setDeferredPrompt(null);
-    };
-
-    window.addEventListener('beforeinstallprompt', handleBeforeInstallPrompt);
-    window.addEventListener('appinstalled', handleAppInstalled);
-
+    ensureSingletonPwaListeners();
+    const onChange = () => forceUpdate((n) => n + 1);
+    pwaListeners.add(onChange);
+    // Sync initial browser state after mount
+    onChange();
     return () => {
-      window.removeEventListener('beforeinstallprompt', handleBeforeInstallPrompt);
-      window.removeEventListener('appinstalled', handleAppInstalled);
+      pwaListeners.delete(onChange);
     };
   }, []);
 
   const install = async () => {
-    if (!deferredPrompt) return false;
-    await deferredPrompt.prompt();
-    const { outcome } = await deferredPrompt.userChoice;
+    if (!sharedDeferredPrompt) return false;
+    const promptEvent = sharedDeferredPrompt;
+    // Clear immediately: Chromium allows prompt() only once per event instance
+    sharedDeferredPrompt = null;
+    notifyPwaListeners();
+    await promptEvent.prompt();
+    const { outcome } = await promptEvent.userChoice;
     if (outcome === 'accepted') {
-      setIsInstalled(true);
-      setDeferredPrompt(null);
+      sharedIsInstalled = true;
+      notifyPwaListeners();
       return true;
     }
     return false;
   };
 
   return {
-    isInstallable: !!deferredPrompt,
-    isInstalled,
-    isIOS,
+    isInstallable: Boolean(sharedDeferredPrompt),
+    isInstalled: sharedIsInstalled,
+    isIOS: sharedIsIOS,
     install,
   };
 }

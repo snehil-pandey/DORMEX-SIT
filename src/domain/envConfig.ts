@@ -194,6 +194,28 @@ export const AUTHORITATIVE_ENV_REGISTRY: readonly EnvVarDefinition[] = [
     requiredEnvironments: 'Express production only (NOT required on Vercel)',
   },
   {
+    name: 'PLATFORM_OWNER_EMAIL',
+    scope: 'SERVER_CONFIG',
+    purpose: 'Optional verified Firebase Auth email allowlisted for the one-time Platform Owner claim on Vercel.',
+    requirement: 'OPTIONAL',
+    consumers: ['src/domain/envConfig.ts', 'src/server/firebaseAdminAllocation.ts', 'src/server/vercelHandlers/developerAuthHandler.ts'],
+    isSecret: false,
+    expectedFormat: 'Valid verified email address',
+    missingBehavior: 'If neither PLATFORM_OWNER_EMAIL nor PLATFORM_OWNER_BOOTSTRAP_SECRET is set on Vercel, owner claim fails closed with 503.',
+    requiredEnvironments: 'Vercel Production bootstrap only (may be removed after owner claim)',
+  },
+  {
+    name: 'PLATFORM_OWNER_BOOTSTRAP_SECRET',
+    scope: 'SERVER_SECRET',
+    purpose: 'Optional one-time bootstrap secret (>= 16 chars) authorizing initial Platform Owner claim alongside Firebase Auth verification.',
+    requirement: 'OPTIONAL',
+    consumers: ['src/domain/envConfig.ts', 'src/server/firebaseAdminAllocation.ts', 'src/server/vercelHandlers/developerAuthHandler.ts'],
+    isSecret: true,
+    expectedFormat: 'High-entropy string, minimum 16 characters',
+    missingBehavior: 'If neither PLATFORM_OWNER_EMAIL nor PLATFORM_OWNER_BOOTSTRAP_SECRET is set on Vercel, owner claim fails closed with 503.',
+    requiredEnvironments: 'Vercel Production bootstrap only (remove after owner claim)',
+  },
+  {
     name: 'DISABLE_HMR',
     scope: 'SERVER_CONFIG',
     purpose: 'Disables Vite Hot Module Replacement and file watching in non-production container runtimes.',
@@ -436,6 +458,35 @@ export function validateStartupConfiguration(
         severity: 'ERROR',
         code: 'WEAK_CRON_SECRET',
         message: 'CRON_SECRET must be at least 16 characters long.',
+      });
+    }
+  }
+
+  // 6b. Optional Platform Owner Bootstrap configuration (Vercel first-run claim gate)
+  const ownerEmail = (env.PLATFORM_OWNER_EMAIL || '').trim();
+  if (ownerEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(ownerEmail)) {
+    errors.push({
+      variable: 'PLATFORM_OWNER_EMAIL',
+      severity: 'ERROR',
+      code: 'INVALID_EMAIL',
+      message: 'PLATFORM_OWNER_EMAIL must be a valid email address when set.',
+    });
+  }
+  const bootstrapSecret = (env.PLATFORM_OWNER_BOOTSTRAP_SECRET || '').trim();
+  if (bootstrapSecret) {
+    if (isPlaceholderSecretValue(bootstrapSecret)) {
+      errors.push({
+        variable: 'PLATFORM_OWNER_BOOTSTRAP_SECRET',
+        severity: 'ERROR',
+        code: 'PLACEHOLDER_SECRET_REJECTED',
+        message: 'PLATFORM_OWNER_BOOTSTRAP_SECRET contains a placeholder value.',
+      });
+    } else if (bootstrapSecret.length < 16) {
+      errors.push({
+        variable: 'PLATFORM_OWNER_BOOTSTRAP_SECRET',
+        severity: 'ERROR',
+        code: 'WEAK_BOOTSTRAP_SECRET',
+        message: 'PLATFORM_OWNER_BOOTSTRAP_SECRET must be at least 16 characters long.',
       });
     }
   }

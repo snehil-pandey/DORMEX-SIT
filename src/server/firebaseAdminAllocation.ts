@@ -50,6 +50,8 @@ export interface AdminAuthAdapter {
   verifyIdToken(idToken: string, checkRevoked?: boolean): Promise<Record<string, unknown>>;
   setCustomUserClaims(uid: string, claims: Record<string, unknown>): Promise<void>;
   revokeRefreshTokens(uid: string): Promise<void>;
+  createSessionCookie?(idToken: string, options: { expiresIn: number }): Promise<string>;
+  verifySessionCookie?(sessionCookie: string, checkRevoked?: boolean): Promise<Record<string, unknown>>;
 }
 
 export interface AllocationPoolDoc {
@@ -393,6 +395,13 @@ export async function getFirebaseAdminRuntime(
       revokeRefreshTokens: async (uid: string) => {
         await adminAuth.revokeRefreshTokens(uid);
       },
+      createSessionCookie: async (idToken: string, options: { expiresIn: number }) =>
+        await adminAuth.createSessionCookie(idToken, options),
+      verifySessionCookie: async (sessionCookie: string, checkRevoked = true) =>
+        (await adminAuth.verifySessionCookie(sessionCookie, checkRevoked)) as unknown as Record<
+          string,
+          unknown
+        >,
     };
 
     return { projectId: targetProjectId, store, auth };
@@ -1512,6 +1521,240 @@ export async function setCustomClaimsAuthoritative(
   });
 
   return { targetUid: params.targetUid, claims, tokensRevoked: true };
+}
+
+export const PLATFORM_OWNER_DEFAULT_PERMISSIONS = [
+  'developer:observe_control_plane',
+  'platform:configure_identity',
+  'platform:manage_institutions',
+  'platform:approve_requests',
+  'platform:run_provisioning',
+  'platform:configure_studio',
+  'platform:manage_hierarchy',
+  'platform:manage_operators',
+  'platform.staff.manage',
+  'platform.roles.manage',
+  'platform:manage_support_access',
+  'platform:read_operations',
+  'platform:read_audit',
+  'platform.audit.read',
+  'platform:transfer_ownership',
+  'platform.database.overview.read',
+  'platform.database.collections.read',
+] as const;
+
+export type PlatformOwnerBootstrapMode =
+  | 'email_and_secret'
+  | 'email_only'
+  | 'secret_only'
+  | 'none';
+
+export function getPlatformOwnerBootstrapPolicy(
+  envOverride?: Record<string, string | undefined>
+): {
+  configured: boolean;
+  mode: PlatformOwnerBootstrapMode;
+  allowedEmail: string | null;
+  hasBootstrapSecret: boolean;
+} {
+  const env = envOverride ?? process.env;
+  const rawEmail = (env.PLATFORM_OWNER_EMAIL || '').trim().toLowerCase();
+  const allowedEmail = rawEmail && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(rawEmail) ? rawEmail : null;
+  const rawSecret = (env.PLATFORM_OWNER_BOOTSTRAP_SECRET || '').trim();
+  const hasBootstrapSecret = rawSecret.length >= 16;
+
+  let mode: PlatformOwnerBootstrapMode = 'none';
+  if (allowedEmail && hasBootstrapSecret) mode = 'email_and_secret';
+  else if (allowedEmail) mode = 'email_only';
+  else if (hasBootstrapSecret) mode = 'secret_only';
+
+  return {
+    configured: mode !== 'none',
+    mode,
+    allowedEmail,
+    hasBootstrapSecret,
+  };
+}
+
+/**
+ * Atomically claims initial Platform Ownership in Firestore (`platform/owner`) and
+ * mints `PLATFORM_STAFF` / `PLATFORM_OWNER` custom claims on the verified Firebase Auth user.
+ *
+ * Security invariants:
+ * - Never grants ownership without a verified Firebase Auth ID token.
+ * - Fails closed (503 BOOTSTRAP_NOT_CONFIGURED) if neither PLATFORM_OWNER_EMAIL nor
+ *   PLATFORM_OWNER_BOOTSTRAP_SECRET is configured on the server.
+ * - Locks permanently once `platform/owner` exists (409 DEVELOPER_OWNER_ALREADY_CLAIMED).
+ * - Requires email_verified === true when authorizing via PLATFORM_OWNER_EMAIL.
+ * - Uses constant-time comparison for secret and email checks.
+ * - Does not revoke the newly promoted owner's own refresh token so the client can
+ *   immediately call `user.getIdToken(true)` and retain its session.
+ */
+export async function claimPlatformOwnerAuthoritative(
+  store: TransactionalStore,
+  auth: AdminAuthAdapter,
+  params: {
+    idToken: string;
+    displayName?: string;
+    bootstrapSecret?: string;
+    projectId: string | null;
+    envOverride?: Record<string, string | undefined>;
+  }
+): Promise<{
+  ownerUid: string;
+  email: string;
+  name: string;
+  claimedAt: string;
+  claims: Record<string, unknown>;
+  auditHash: string;
+}> {
+  const env = params.envOverride ?? process.env;
+  const policy = getPlatformOwnerBootstrapPolicy(env);
+  if (!policy.configured) {
+    throw new ServerlessHttpError(
+      'BOOTSTRAP_NOT_CONFIGURED',
+      'Platform Owner bootstrap is locked. Configure PLATFORM_OWNER_EMAIL and/or PLATFORM_OWNER_BOOTSTRAP_SECRET in Vercel environment variables before claiming ownership.',
+      503
+    );
+  }
+
+  const cleanToken = (params.idToken || '').trim();
+  if (!cleanToken) {
+    throw new ServerlessHttpError(
+      'FIREBASE_AUTH_REQUIRED',
+      'Sign in or verify your email with Firebase Authentication before claiming Platform Ownership.',
+      401
+    );
+  }
+
+  let decoded: Record<string, unknown>;
+  try {
+    decoded = await auth.verifyIdToken(cleanToken, true);
+  } catch {
+    throw new ServerlessHttpError(
+      'INVALID_AUTH_TOKEN',
+      'Firebase ID token is invalid, expired, or revoked.',
+      401
+    );
+  }
+
+  const uid = typeof decoded.uid === 'string' ? decoded.uid.trim() : '';
+  const email = typeof decoded.email === 'string' ? decoded.email.trim().toLowerCase() : '';
+  const emailVerified = decoded.email_verified === true;
+  if (!uid || !email) {
+    throw new ServerlessHttpError(
+      'INVALID_IDENTITY',
+      'Verified Firebase account must include a UID and email address.',
+      400
+    );
+  }
+
+  // Enforce configured bootstrap policy
+  if (policy.allowedEmail) {
+    const a = Buffer.from(email, 'utf8');
+    const b = Buffer.from(policy.allowedEmail, 'utf8');
+    const emailMatches = a.length === b.length && crypto.timingSafeEqual(a, b);
+    if (!emailMatches) {
+      throw new ServerlessHttpError(
+        'OWNER_EMAIL_NOT_AUTHORIZED',
+        'This Firebase account is not authorized to claim Platform Ownership.',
+        403
+      );
+    }
+    if (!emailVerified) {
+      throw new ServerlessHttpError(
+        'EMAIL_NOT_VERIFIED',
+        'Verify your email address in Firebase Authentication before claiming Platform Ownership.',
+        403
+      );
+    }
+  }
+
+  if (policy.hasBootstrapSecret) {
+    const expectedSecret = (env.PLATFORM_OWNER_BOOTSTRAP_SECRET || '').trim();
+    const providedSecret = (params.bootstrapSecret || '').trim();
+    const a = Buffer.from(providedSecret, 'utf8');
+    const b = Buffer.from(expectedSecret, 'utf8');
+    const secretMatches = providedSecret.length > 0 && a.length === b.length && crypto.timingSafeEqual(a, b);
+    if (!secretMatches) {
+      throw new ServerlessHttpError(
+        'INVALID_BOOTSTRAP_SECRET',
+        'A valid one-time bootstrap secret is required to claim Platform Ownership.',
+        403
+      );
+    }
+  }
+
+  const cleanName =
+    (params.displayName || '').trim().slice(0, 120) ||
+    (typeof decoded.name === 'string' && decoded.name.trim().slice(0, 120)) ||
+    email.split('@')[0];
+
+  const nowIso = new Date().toISOString();
+  const claims: Record<string, unknown> = {
+    accountCategory: 'PLATFORM_STAFF',
+    tenantId: '__PLATFORM__',
+    canonicalRole: 'PLATFORM_OWNER',
+    studentId: null,
+    permissions: [...PLATFORM_OWNER_DEFAULT_PERMISSIONS],
+  };
+
+  // Atomic check-and-claim inside Firestore transaction to prevent race conditions
+  const txResult = await store.runTransaction(async (tx) => {
+    const existingOwner = await tx.get('platform/owner');
+    if (existingOwner) {
+      throw new ServerlessHttpError(
+        'DEVELOPER_OWNER_ALREADY_CLAIMED',
+        'Platform developer ownership has already been claimed. Sign in with your Platform Owner credentials.',
+        409
+      );
+    }
+
+    tx.set('platform/owner', {
+      ownerUid: uid,
+      email,
+      name: cleanName,
+      canonicalRole: 'PLATFORM_OWNER',
+      authProvider: 'firebase_auth',
+      projectId: params.projectId,
+      claimedAt: nowIso,
+      version: 1,
+    });
+
+    tx.set(`tenants/__PLATFORM__/users/${uid}`, {
+      uid,
+      email,
+      name: cleanName,
+      ...claims,
+      claimsUpdatedAt: nowIso,
+      claimsUpdatedBy: uid,
+    });
+
+    const audit = await appendHashChainedAudit(tx, '__PLATFORM__', {
+      action: 'PLATFORM_DEVELOPER_OWNER_CLAIMED',
+      actorUid: uid,
+      actorRole: 'PLATFORM_OWNER',
+      resourceType: 'platform_owner',
+      resourceId: uid,
+      reason: 'One-time verified Firebase Auth Platform Owner claim completed and locked.',
+      details: { emailVerified, bootstrapMode: policy.mode },
+      nowIso,
+    });
+
+    return { auditHash: audit.hash };
+  });
+
+  // Mint trusted custom claims after atomic reservation succeeds
+  await auth.setCustomUserClaims(uid, claims);
+
+  return {
+    ownerUid: uid,
+    email,
+    name: cleanName,
+    claimedAt: nowIso,
+    claims,
+    auditHash: txResult.auditHash,
+  };
 }
 
 export async function runScheduledTurnExpirySweep(

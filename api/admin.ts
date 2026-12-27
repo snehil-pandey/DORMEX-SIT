@@ -5,6 +5,14 @@
  * Vercel Serverless Function #4 (Privileged Admin & Governance Boundary):
  * - POST /api/admin/claims
  * - POST /api/admin/governance
+ * - GET  /api/v1/developer/institution-requests
+ * - POST /api/v1/developer/institution-requests/:requestId/review
+ * - GET  /api/v1/developer/overview
+ * - GET  /api/v1/developer/health
+ * - GET  /api/v1/developer/institutions
+ * - GET  /api/v1/developer/requests
+ * - GET  /api/v1/developer/modules
+ * - GET  /api/v1/developer/audit
  */
 
 import {
@@ -12,11 +20,25 @@ import {
   type VercelLikeRequest,
   type VercelLikeResponse,
 } from '../src/server/vercelAuthAndHttp.js';
-import { resolveApiPathname, sendNotFoundApi } from '../src/server/vercelHandlers/routeUtils.js';
+import {
+  resolveApiPathname,
+  safeDecodePathSegment,
+  sendNotFoundApi,
+} from '../src/server/vercelHandlers/routeUtils.js';
 import {
   handleAdminClaims,
   handleAdminGovernance,
 } from '../src/server/vercelHandlers/adminHandlers.js';
+import {
+  handleDeveloperAuditList,
+  handleDeveloperHealth,
+  handleDeveloperInstitutionRequestReview,
+  handleDeveloperInstitutionRequestsList,
+  handleDeveloperInstitutionsList,
+  handleDeveloperModulesList,
+  handleDeveloperOverview,
+  handleDeveloperPlatformRequestsList,
+} from '../src/server/vercelHandlers/developerAuthHandler.js';
 
 export default async function handler(
   req: VercelLikeRequest,
@@ -31,6 +53,41 @@ export default async function handler(
     }
     if (pathname === '/api/admin/governance') {
       await handleAdminGovernance(req, res);
+      return;
+    }
+    if (pathname === '/api/v1/developer/institution-requests') {
+      await handleDeveloperInstitutionRequestsList(req, res);
+      return;
+    }
+    const reviewMatch = /^\/api\/v1\/developer\/institution-requests\/([^/]+)\/review$/.exec(
+      pathname
+    );
+    if (reviewMatch) {
+      await handleDeveloperInstitutionRequestReview(req, res, safeDecodePathSegment(reviewMatch[1]));
+      return;
+    }
+    if (pathname === '/api/v1/developer/overview') {
+      await handleDeveloperOverview(req, res);
+      return;
+    }
+    if (pathname === '/api/v1/developer/health') {
+      await handleDeveloperHealth(req, res);
+      return;
+    }
+    if (pathname === '/api/v1/developer/institutions') {
+      await handleDeveloperInstitutionsList(req, res);
+      return;
+    }
+    if (pathname === '/api/v1/developer/requests') {
+      await handleDeveloperPlatformRequestsList(req, res);
+      return;
+    }
+    if (pathname === '/api/v1/developer/modules') {
+      await handleDeveloperModulesList(req, res);
+      return;
+    }
+    if (pathname === '/api/v1/developer/audit') {
+      await handleDeveloperAuditList(req, res);
       return;
     }
 

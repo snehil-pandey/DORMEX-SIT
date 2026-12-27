@@ -1,5 +1,7 @@
 import type { PlatformStateSnapshot } from '../domain/types';
 
+import { getCanonicalHost } from './canonicalUrl';
+
 /**
  * Pure client-side initial state placeholder hydrated before `/api/state` responds.
  * Intentionally contains zero server-only configuration, process.env reads, or
@@ -7,8 +9,7 @@ import type { PlatformStateSnapshot } from '../domain/types';
  */
 export function createInitialClientStateSnapshot(): PlatformStateSnapshot {
   const nowIso = new Date().toISOString();
-  const originHost =
-    typeof window !== 'undefined' && window.location?.host ? window.location.host : '';
+  const originHost = getCanonicalHost();
 
   return {
     dataOrigin: 'AUTHORITATIVE_RUNTIME',

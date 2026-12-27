@@ -65,7 +65,10 @@ import {
 } from './src/domain/sessionAuth';
 import { registerV1ApiRoutes, V1AuthenticatedRequest } from './src/server/v1Routes';
 import { rejectNoSqlInjectionMiddleware } from './src/server/inputSanitizer';
-import { getPublicFirebaseWebEnvConfig } from './src/server/vercelAuthAndHttp';
+import {
+  getPublicFirebaseWebEnvConfig,
+  resolveCanonicalAppUrl,
+} from './src/server/vercelAuthAndHttp';
 import { assertValidStartupConfiguration } from './src/domain/envConfig';
 import { ObjectStorageService } from './src/domain/objectStorage';
 import { BackgroundJobType, DistributedJobQueueService } from './src/domain/jobQueue';
@@ -836,6 +839,7 @@ export async function createDormexServer(options?: {
     res.json({
       ok: true,
       platformIdentity: state.platformIdentity,
+      canonicalAppUrl: resolveCanonicalAppUrl(),
       activeStorageProvider: state.activeStorageProvider,
       activeInstitutionCount: state.tenants.filter((t) => t.lifecycleState === 'ACTIVE').length,
     });

@@ -32,6 +32,7 @@ import {
   TenantBrandingConfig,
 } from './domain/types';
 import { createInitialClientStateSnapshot } from './lib/clientInitialState';
+import { setCanonicalAppUrl } from './lib/canonicalUrl';
 import { resolveWebSocketUrl } from './lib/apiClient';
 import {
   canAccessRoute,
@@ -60,7 +61,7 @@ import {
 } from './components/RoleWorkspaces';
 import { BrandingAndIdentityModal } from './components/BrandingAndIdentityModal';
 import { DeveloperControlPlane } from './components/DeveloperControlPlane';
-import { OfflineIndicator, PWAInstallButton } from './components/PWAInstallControl';
+import { OfflineIndicator, PWAInstallButton, usePWAInstall } from './components/PWAInstallControl';
 import {
   Activity,
   AlertCircle,
@@ -100,11 +101,6 @@ import {
   BreadcrumbItem,
   PermissionDeniedState,
 } from './components/ui/DormexUI';
-
-interface BeforeInstallPromptEvent extends Event {
-  prompt: () => Promise<void>;
-  userChoice: Promise<{ outcome: 'accepted' | 'dismissed' }>;
-}
 
 function renderNavIcon(iconKey: NavIconKey): React.ReactNode {
   switch (iconKey) {
@@ -170,7 +166,7 @@ export default function App() {
   );
   const [authSession, setAuthSession] = useState<AuthenticatedSessionInfo | null>(null);
   const [sessionBootstrapped, setSessionBootstrapped] = useState<boolean>(false);
-  const [deferredPwaPrompt, setDeferredPwaPrompt] = useState<BeforeInstallPromptEvent | null>(null);
+  const { isInstallable: canInstallPwa, install: triggerPwaInstall } = usePWAInstall();
 
   const [selectedStudentId, setSelectedStudentId] = useState<string>('');
   const [showBrandingModal, setShowBrandingModal] = useState<boolean>(false);
@@ -212,20 +208,8 @@ export default function App() {
     return () => window.removeEventListener('popstate', onPopState);
   }, []);
 
-  useEffect(() => {
-    const handler = (e: Event) => {
-      e.preventDefault();
-      setDeferredPwaPrompt(e as BeforeInstallPromptEvent);
-    };
-    window.addEventListener('beforeinstallprompt', handler);
-    return () => window.removeEventListener('beforeinstallprompt', handler);
-  }, []);
-
   const handleTriggerPwaInstall = async () => {
-    if (!deferredPwaPrompt) return;
-    await deferredPwaPrompt.prompt();
-    await deferredPwaPrompt.userChoice;
-    setDeferredPwaPrompt(null);
+    await triggerPwaInstall();
   };
 
   useEffect(() => {
@@ -276,6 +260,9 @@ export default function App() {
       const pubRes = await fetch('/api/auth/public-context', { credentials: 'include' });
       if (pubRes.ok) {
         const pubData = await pubRes.json();
+        if (pubData.canonicalAppUrl) {
+          setCanonicalAppUrl(pubData.canonicalAppUrl);
+        }
         setPlatformState((prev) => ({
           ...prev,
           platformIdentity: pubData.platformIdentity || prev.platformIdentity,
@@ -482,12 +469,21 @@ export default function App() {
       if (authSession?.csrfToken) {
         headers['X-CSRF-Token'] = authSession.csrfToken;
       }
-      await fetch('/api/v1/auth/logout', {
+      await fetch(wasDev ? '/api/v1/developer/auth/logout' : '/api/v1/auth/logout', {
         method: 'POST',
         credentials: 'include',
         headers,
         body: JSON.stringify({}),
       });
+      if (wasDev) {
+        // Also clear Express session if present (safe no-op on Vercel)
+        await fetch('/api/v1/auth/logout', {
+          method: 'POST',
+          credentials: 'include',
+          headers,
+          body: JSON.stringify({}),
+        }).catch(() => {});
+      }
     } catch {
       // ignore network error
     }
@@ -602,7 +598,7 @@ export default function App() {
           isDeveloperSession={authSession?.user.tenantId === '__PLATFORM__'}
           onNavigate={navigate}
           onEnterWorkspace={handleEnterWorkspaceFromPublic}
-          canInstallPwa={Boolean(deferredPwaPrompt)}
+          canInstallPwa={canInstallPwa}
           onInstallPwa={handleTriggerPwaInstall}
         />
       );

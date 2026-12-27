@@ -10,6 +10,7 @@ import {
   applyCorsAndCheckOrigin,
   describeSafeServerError,
   getFirebaseAdminEnvConfig,
+  resolveCanonicalAppUrl,
   sendJson,
   type VercelLikeRequest,
   type VercelLikeResponse,
@@ -54,6 +55,7 @@ export async function handlePublicContext(
   sendJson(res, 200, {
     ok: true,
     platformIdentity: DEFAULT_PUBLIC_IDENTITY,
+    canonicalAppUrl: resolveCanonicalAppUrl(),
     activeStorageProvider: 'firebase_firestore',
     activeInstitutionCount,
   });

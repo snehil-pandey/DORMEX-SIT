@@ -591,18 +591,47 @@ export function sendJson(
   res.end(JSON.stringify(payload));
 }
 
+export function isDeploymentPreviewHost(hostname: string): boolean {
+  const lower = hostname.trim().toLowerCase();
+  if (!lower.endsWith('.vercel.app')) return false;
+  const sub = lower.slice(0, -'.vercel.app'.length);
+  return /-[a-z0-9]{8,}-/.test(sub);
+}
+
+/**
+ * Resolves the single canonical public application origin from `APP_URL`.
+ * Never derives canonical URLs from `VERCEL_URL`, `VERCEL_BRANCH_URL`, or
+ * deployment-specific preview hostnames.
+ */
+export function resolveCanonicalAppUrl(
+  envOverride?: Record<string, string | undefined>
+): string | null {
+  const env = envOverride ?? process.env;
+  const raw = (env.APP_URL || '').trim();
+  if (!raw) return null;
+  try {
+    const parsed = new URL(raw);
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return null;
+    return parsed.origin;
+  } catch {
+    return null;
+  }
+}
+
+export function buildCanonicalUrl(
+  pathname = '/',
+  envOverride?: Record<string, string | undefined>
+): string {
+  const normalizedPath = pathname.startsWith('/') ? pathname : `/${pathname}`;
+  const origin = resolveCanonicalAppUrl(envOverride);
+  return origin ? `${origin}${normalizedPath}` : normalizedPath;
+}
+
 export function buildAllowedOrigins(): Set<string> {
   const origins = new Set<string>();
-  const raw = (process.env.APP_URL || '').trim();
-  if (raw) {
-    try {
-      const parsed = new URL(raw);
-      if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
-        origins.add(parsed.origin.toLowerCase());
-      }
-    } catch {
-      // Ignore malformed origin entry
-    }
+  const canonical = resolveCanonicalAppUrl();
+  if (canonical) {
+    origins.add(canonical.toLowerCase());
   }
   return origins;
 }

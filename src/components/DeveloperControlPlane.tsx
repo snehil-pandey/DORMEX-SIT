@@ -63,6 +63,36 @@ import { PlatformConfigStudioPanel } from './control-plane/PlatformConfigStudioP
 import { OperatorsAndSupportPanel } from './control-plane/OperatorsAndSupportPanel';
 import { DatabaseAdminPanel } from './control-plane/DatabaseAdminPanel';
 import { ThreeTierAccountsPanel } from './control-plane/ThreeTierAccountsPanel';
+import { ensureFirebaseServices } from '../lib/firebaseClient';
+import { getCanonicalAppUrl } from '../lib/canonicalUrl';
+import {
+  createUserWithEmailAndPassword,
+  sendEmailVerification,
+  signInWithEmailAndPassword,
+} from 'firebase/auth';
+
+const PLATFORM_DEVELOPER_ROLES = new Set([
+  'DEVELOPER_OBSERVER',
+  'PLATFORM_OWNER',
+  'PLATFORM_ADMIN',
+  'PLATFORM_APPROVER',
+  'PLATFORM_OPERATOR',
+  'PLATFORM_AUDITOR',
+]);
+
+async function parseApiJsonSafe(res: Response): Promise<Record<string, any> | null> {
+  const raw = await res.text();
+  if (!raw) return null;
+  try {
+    return JSON.parse(raw) as Record<string, any>;
+  } catch {
+    return null;
+  }
+}
+
+function describeNonJsonFailure(res: Response, endpoint: string): string {
+  return `Endpoint ${endpoint} returned a non-JSON response (HTTP ${res.status}). Confirm API routes are deployed and configured.`;
+}
 
 export type { DevRouteSection };
 
@@ -118,16 +148,22 @@ export const DeveloperControlPlane: React.FC<DeveloperControlPlaneProps> = ({
   const isPlatformDeveloper =
     Boolean(currentAuth) &&
     currentAuth?.user.tenantId === '__PLATFORM__' &&
-    currentAuth?.user.canonicalRole === 'DEVELOPER_OBSERVER';
+    PLATFORM_DEVELOPER_ROLES.has(currentAuth?.user.canonicalRole || '');
 
   const isInstitutionalUserBlocked = Boolean(currentAuth) && !isPlatformDeveloper;
 
   // Developer Auth Gate state
   const [authStatusLoading, setAuthStatusLoading] = useState(!isPlatformDeveloper);
+  const [authStatusError, setAuthStatusError] = useState<string | null>(null);
   const [ownerConfigured, setOwnerConfigured] = useState<boolean>(true);
+  const [authMode, setAuthMode] = useState<'express_session' | 'firebase_auth'>('express_session');
+  const [bootstrapConfigured, setBootstrapConfigured] = useState<boolean>(true);
+  const [bootstrapMode, setBootstrapMode] = useState<string>('none');
+  const [statusWarning, setStatusWarning] = useState<string | null>(null);
   const [claimName, setClaimName] = useState('');
   const [claimEmail, setClaimEmail] = useState('');
   const [claimPassword, setClaimPassword] = useState('');
+  const [claimBootstrapSecret, setClaimBootstrapSecret] = useState('');
   const [authViewMode, setAuthViewMode] = useState<'login' | 'accept-invite'>('login');
   const [loginEmail, setLoginEmail] = useState('');
   const [loginPassword, setLoginPassword] = useState('');
@@ -223,30 +259,68 @@ export const DeveloperControlPlane: React.FC<DeveloperControlPlaneProps> = ({
       setAuthStatusLoading(false);
       return;
     }
+    let cancelled = false;
     setAuthStatusLoading(true);
-    fetch('/api/v1/developer/auth/status')
-      .then((r) => r.json())
-      .then((d) => {
-        if (d.ok) {
-          setOwnerConfigured(Boolean(d.ownerConfigured));
+    setAuthStatusError(null);
+    fetch('/api/v1/developer/auth/status', { credentials: 'include' })
+      .then(async (r) => {
+        const d = await parseApiJsonSafe(r);
+        if (cancelled) return;
+        if (!d) {
+          setAuthStatusError(describeNonJsonFailure(r, '/api/v1/developer/auth/status'));
+          return;
+        }
+        if (!r.ok || !d.ok) {
+          setAuthStatusError(
+            d.error?.message || `Unable to check developer auth status (HTTP ${r.status}).`
+          );
+          return;
+        }
+        setOwnerConfigured(Boolean(d.ownerConfigured));
+        setAuthMode(d.authMode === 'firebase_auth' ? 'firebase_auth' : 'express_session');
+        setBootstrapConfigured(d.bootstrapConfigured !== false);
+        setBootstrapMode(typeof d.bootstrapMode === 'string' ? d.bootstrapMode : 'none');
+        setStatusWarning(typeof d.warning === 'string' && d.warning ? d.warning : null);
+        if (
+          d.authenticated &&
+          d.trustBoundary === 'PLATFORM_DEVELOPER' &&
+          d.auth
+        ) {
+          onDeveloperAuthenticated(d.auth);
         }
       })
-      .catch(() => {})
-      .finally(() => setAuthStatusLoading(false));
-  }, [isPlatformDeveloper, isInstitutionalUserBlocked]);
+      .catch((err) => {
+        if (!cancelled) {
+          setAuthStatusError(
+            (err as Error).message || 'Network error reaching /api/v1/developer/auth/status.'
+          );
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setAuthStatusLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [isPlatformDeveloper, isInstitutionalUserBlocked, onDeveloperAuthenticated]);
 
   const loadDeveloperData = useCallback(async () => {
     if (!isPlatformDeveloper) return;
     setLoadingData(true);
     try {
+      const safeGet = async (url: string) => {
+        const res = await fetch(url, { credentials: 'include' });
+        const data = await parseApiJsonSafe(res);
+        return data ?? { ok: false };
+      };
       const [ovRes, hlRes, arRes, inRes, prRes, modRes, auRes] = await Promise.all([
-        fetch('/api/v1/developer/overview', { credentials: 'include' }).then((r) => r.json()),
-        fetch('/api/v1/developer/health', { credentials: 'include' }).then((r) => r.json()),
-        fetch('/api/v1/developer/institution-requests', { credentials: 'include' }).then((r) => r.json()),
-        fetch('/api/v1/developer/institutions', { credentials: 'include' }).then((r) => r.json()),
-        fetch('/api/v1/developer/requests', { credentials: 'include' }).then((r) => r.json()),
-        fetch('/api/v1/developer/modules', { credentials: 'include' }).then((r) => r.json()),
-        fetch('/api/v1/developer/audit?limit=80', { credentials: 'include' }).then((r) => r.json()),
+        safeGet('/api/v1/developer/overview'),
+        safeGet('/api/v1/developer/health'),
+        safeGet('/api/v1/developer/institution-requests'),
+        safeGet('/api/v1/developer/institutions'),
+        safeGet('/api/v1/developer/requests'),
+        safeGet('/api/v1/developer/modules'),
+        safeGet('/api/v1/developer/audit?limit=80'),
       ]);
       if (ovRes.ok) setOverview(ovRes.overview);
       if (hlRes.ok) setHealth(hlRes.health);
@@ -279,16 +353,76 @@ export const DeveloperControlPlane: React.FC<DeveloperControlPlaneProps> = ({
     setAuthError(null);
     setAuthSubmitting(true);
     try {
+      const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+      const bodyPayload: Record<string, unknown> = {
+        name: claimName,
+        email: claimEmail,
+        password: claimPassword,
+      };
+      if (claimBootstrapSecret.trim()) {
+        bodyPayload.bootstrapSecret = claimBootstrapSecret.trim();
+      }
+
+      if (authMode === 'firebase_auth') {
+        const services = await ensureFirebaseServices();
+        if (!services) {
+          setAuthError('Firebase Web SDK is not configured. Check FIREBASE_API_KEY, FIREBASE_PROJECT_ID, and FIREBASE_APP_ID.');
+          return;
+        }
+        let userCred;
+        try {
+          userCred = await signInWithEmailAndPassword(services.auth, claimEmail.trim(), claimPassword);
+        } catch (signInErr: any) {
+          const code = String(signInErr?.code || '');
+          if (code === 'auth/user-not-found' || code === 'auth/invalid-credential') {
+            try {
+              userCred = await createUserWithEmailAndPassword(
+                services.auth,
+                claimEmail.trim(),
+                claimPassword
+              );
+              if (!userCred.user.emailVerified) {
+                await sendEmailVerification(userCred.user).catch(() => {});
+                if (bootstrapMode === 'email_only' || bootstrapMode === 'email_and_secret') {
+                  setAuthError(
+                    'Account created. Verify the email link sent to your inbox, then submit again to claim Platform Ownership.'
+                  );
+                  return;
+                }
+              }
+            } catch (createErr: any) {
+              setAuthError(createErr?.message || 'Unable to authenticate with Firebase Auth.');
+              return;
+            }
+          } else {
+            setAuthError(signInErr?.message || 'Unable to sign in with Firebase Auth.');
+            return;
+          }
+        }
+        const idToken = await userCred.user.getIdToken();
+        headers.Authorization = `Bearer ${idToken}`;
+        bodyPayload.idToken = idToken;
+        delete bodyPayload.password;
+      }
+
       const res = await fetch('/api/v1/developer/auth/claim-owner', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers,
         credentials: 'include',
-        body: JSON.stringify({ name: claimName, email: claimEmail, password: claimPassword }),
+        body: JSON.stringify(bodyPayload),
       });
-      const data = await res.json();
-      if (!res.ok || !data.ok) {
+      const data = await parseApiJsonSafe(res);
+      if (!data) {
+        setAuthError(describeNonJsonFailure(res, '/api/v1/developer/auth/claim-owner'));
+      } else if (!res.ok || !data.ok) {
         setAuthError(data.error?.message || 'Unable to claim platform developer ownership.');
       } else {
+        if (authMode === 'firebase_auth' && data.requiresTokenRefresh) {
+          const services = await ensureFirebaseServices();
+          if (services?.auth.currentUser) {
+            await services.auth.currentUser.getIdToken(true).catch(() => {});
+          }
+        }
         onDeveloperAuthenticated(data.auth);
       }
     } catch (err) {
@@ -309,8 +443,10 @@ export const DeveloperControlPlane: React.FC<DeveloperControlPlaneProps> = ({
         credentials: 'include',
         body: JSON.stringify({ email: loginEmail, password: loginPassword }),
       });
-      const data = await res.json();
-      if (!res.ok || !data.ok) {
+      const data = await parseApiJsonSafe(res);
+      if (!data) {
+        setAuthError(describeNonJsonFailure(res, '/api/v1/developer/auth/login'));
+      } else if (!res.ok || !data.ok) {
         setAuthError(data.error?.message || 'Invalid developer credentials.');
       } else {
         onDeveloperAuthenticated(data.auth);
@@ -337,8 +473,10 @@ export const DeveloperControlPlane: React.FC<DeveloperControlPlaneProps> = ({
           password: invitePassword,
         }),
       });
-      const data = await res.json();
-      if (!res.ok || !data.ok) {
+      const data = await parseApiJsonSafe(res);
+      if (!data) {
+        setAuthError(describeNonJsonFailure(res, '/api/v1/developer/auth/accept-invite'));
+      } else if (!res.ok || !data.ok) {
         setAuthError(data.error?.message || 'Unable to activate invitation token.');
       } else {
         onDeveloperAuthenticated(data.auth);
@@ -362,8 +500,10 @@ export const DeveloperControlPlane: React.FC<DeveloperControlPlaneProps> = ({
       credentials: 'include',
       body: JSON.stringify({ status }),
     });
-    const data = await res.json();
-    if (res.ok && data.ok) {
+    const data = await parseApiJsonSafe(res);
+    if (!data) {
+      setBanner({ type: 'err', text: describeNonJsonFailure(res, `/api/v1/developer/institution-requests/${reqId}/review`) });
+    } else if (res.ok && data.ok) {
       setBanner({ type: 'ok', text: `Access request marked ${status}.` });
       await loadDeveloperData();
     } else {
@@ -615,6 +755,18 @@ export const DeveloperControlPlane: React.FC<DeveloperControlPlaneProps> = ({
 
           {authStatusLoading ? (
             <div className="text-xs font-mono text-slate-500">Verifying platform developer boundary...</div>
+          ) : authStatusError ? (
+            <div role="alert" className="space-y-3 p-4 border border-rose-300 bg-rose-50 dark:bg-rose-950/30 text-xs text-rose-800 dark:text-rose-200">
+              <div className="font-mono font-bold uppercase">Developer Auth Endpoint Error</div>
+              <p className="leading-relaxed">{authStatusError}</p>
+              <button
+                type="button"
+                onClick={() => window.location.reload()}
+                className="px-3 py-1.5 bg-rose-800 text-white text-xs font-semibold cursor-pointer"
+              >
+                Retry Verification
+              </button>
+            </div>
           ) : !ownerConfigured ? (
             <form onSubmit={handleClaimOwner} className="space-y-4">
               <div>
@@ -622,9 +774,21 @@ export const DeveloperControlPlane: React.FC<DeveloperControlPlaneProps> = ({
                   Claim Platform Developer Ownership
                 </h1>
                 <p className="text-xs text-slate-600 dark:text-slate-400 mt-1.5 leading-relaxed">
-                  First-run initialization: set the primary platform developer credentials. Once claimed, this setup flow locks permanently.
+                  {authMode === 'firebase_auth'
+                    ? 'First-run initialization: verify your Firebase Auth account and authorized bootstrap configuration. Once claimed, this setup flow locks permanently.'
+                    : 'First-run initialization: set the primary platform developer credentials. Once claimed, this setup flow locks permanently.'}
                 </p>
               </div>
+              {statusWarning && (
+                <div role="status" className="p-3 border border-amber-300 bg-amber-50 dark:bg-amber-950/30 text-xs text-amber-900 dark:text-amber-200">
+                  {statusWarning}
+                </div>
+              )}
+              {authMode === 'firebase_auth' && !bootstrapConfigured && (
+                <div role="alert" className="p-3 border border-amber-300 bg-amber-50 dark:bg-amber-950/30 text-xs text-amber-900 dark:text-amber-200 leading-relaxed">
+                  <strong>Bootstrap locked:</strong> Configure <code className="font-mono">PLATFORM_OWNER_EMAIL</code> and/or <code className="font-mono">PLATFORM_OWNER_BOOTSTRAP_SECRET</code> in Vercel environment variables before claiming ownership.
+                </div>
+              )}
               {authError && (
                 <div role="alert" className="p-3 border border-rose-300 bg-rose-50 text-xs text-rose-800">
                   {authError}
@@ -673,10 +837,26 @@ export const DeveloperControlPlane: React.FC<DeveloperControlPlaneProps> = ({
                   className="w-full px-3 py-2 text-sm font-mono border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900"
                 />
               </div>
+              {(bootstrapMode === 'secret_only' || bootstrapMode === 'email_and_secret') && (
+                <div>
+                  <label htmlFor="dev-claim-secret" className="block font-mono text-[11px] uppercase text-slate-600 dark:text-slate-400 mb-1">
+                    One-Time Bootstrap Secret *
+                  </label>
+                  <input
+                    id="dev-claim-secret"
+                    type="password"
+                    required
+                    value={claimBootstrapSecret}
+                    onChange={(e) => setClaimBootstrapSecret(e.target.value)}
+                    placeholder="Value of PLATFORM_OWNER_BOOTSTRAP_SECRET"
+                    className="w-full px-3 py-2 text-sm font-mono border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900"
+                  />
+                </div>
+              )}
               <button
                 type="submit"
-                disabled={authSubmitting}
-                className="w-full py-2.5 bg-slate-950 hover:bg-slate-800 dark:bg-white dark:text-slate-950 text-white text-xs font-semibold cursor-pointer"
+                disabled={authSubmitting || (authMode === 'firebase_auth' && !bootstrapConfigured)}
+                className="w-full py-2.5 bg-slate-950 hover:bg-slate-800 disabled:opacity-50 dark:bg-white dark:text-slate-950 text-white text-xs font-semibold cursor-pointer"
               >
                 {authSubmitting ? 'Claiming Ownership...' : 'Claim Ownership & Open /devographics'}
               </button>
@@ -1494,7 +1674,7 @@ export const DeveloperControlPlane: React.FC<DeveloperControlPlaneProps> = ({
                 </div>
                 <div>
                   <dt className="text-slate-500 uppercase">Canonical APP_URL</dt>
-                  <dd className="font-semibold mt-1 break-all">{health?.sessionSecurity?.appUrl || 'Request Host derived'}</dd>
+                  <dd className="font-semibold mt-1 break-all">{health?.canonicalAppUrl || health?.sessionSecurity?.appUrl || getCanonicalAppUrl() || 'Unconfigured'}</dd>
                 </div>
                 <div>
                   <dt className="text-slate-500 uppercase">Trusted Frontend Origin</dt>

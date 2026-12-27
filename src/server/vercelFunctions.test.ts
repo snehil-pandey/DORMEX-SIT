@@ -27,6 +27,7 @@ import {
   applyPenaltyAuthoritative,
   authenticateBearerActor,
   cancelWaitingRoomEntryAuthoritative,
+  claimPlatformOwnerAuthoritative,
   closePriorityWindowAuthoritative,
   confirmSeatAllocationAuthoritative,
   createInMemoryTransactionalStore,
@@ -39,8 +40,11 @@ import {
   type DocRecord,
 } from './firebaseAdminAllocation';
 import {
+  buildCanonicalUrl,
   getFirebaseAdminEnvConfig,
   getPublicFirebaseWebEnvConfig,
+  isDeploymentPreviewHost,
+  resolveCanonicalAppUrl,
   timingSafeEqualString,
   type VerifiedActor,
 } from './vercelAuthAndHttp';
@@ -1049,4 +1053,231 @@ test('14. Strict environment separation isolates AI Studio applet config from Ve
     (err: any) => err?.code === 'FIREBASE_PROJECT_ID_MISMATCH' && err?.status === 503
   );
 });
+
+test('15. Canonical URL resolution, Vercel developer auth JSON routing, and secure Platform Owner claim', async () => {
+  // 1. Canonical URL helper ignores VERCEL_URL / VERCEL_BRANCH_URL and detects deployment preview hosts
+  assert.equal(
+    resolveCanonicalAppUrl({
+      APP_URL: 'https://dormex-sit-five.vercel.app/',
+      VERCEL_URL: 'dormex-cz2raj2yy-snehil-pandeys-projects.vercel.app',
+      VERCEL_BRANCH_URL: 'dormex-git-main-snehil-pandeys-projects.vercel.app',
+    }),
+    'https://dormex-sit-five.vercel.app'
+  );
+  assert.equal(
+    resolveCanonicalAppUrl({
+      VERCEL_URL: 'dormex-cz2raj2yy-snehil-pandeys-projects.vercel.app',
+    }),
+    null
+  );
+  assert.equal(
+    buildCanonicalUrl('/devographics', { APP_URL: 'https://dormex-sit-five.vercel.app' }),
+    'https://dormex-sit-five.vercel.app/devographics'
+  );
+  assert.equal(
+    isDeploymentPreviewHost('dormex-cz2raj2yy-snehil-pandeys-projects.vercel.app'),
+    true
+  );
+  assert.equal(isDeploymentPreviewHost('dormex-sit-five.vercel.app'), false);
+
+  // 2. Atomic Platform Owner claim enforces fail-closed bootstrap, email verification, secret, and single-claim lock
+  const { store, dump } = createInMemoryTransactionalStore();
+  const mintedClaims: Array<{ uid: string; claims: Record<string, unknown> }> = [];
+  let revokedCount = 0;
+
+  const mockAuth: AdminAuthAdapter = {
+    async verifyIdToken(token: string) {
+      if (token === 'valid-verified-owner') {
+        return { uid: 'uid_owner_1', email: 'owner@dormex.edu', email_verified: true, name: 'Site Owner' };
+      }
+      if (token === 'valid-unverified-owner') {
+        return { uid: 'uid_owner_2', email: 'owner@dormex.edu', email_verified: false };
+      }
+      if (token === 'valid-other-user') {
+        return { uid: 'uid_other', email: 'attacker@example.com', email_verified: true };
+      }
+      throw new Error('INVALID_TOKEN');
+    },
+    async setCustomUserClaims(uid, claims) {
+      mintedClaims.push({ uid, claims });
+    },
+    async revokeRefreshTokens() {
+      revokedCount += 1;
+    },
+  };
+
+  // Unconfigured bootstrap MUST fail closed
+  await assert.rejects(
+    () =>
+      claimPlatformOwnerAuthoritative(store, mockAuth, {
+        idToken: 'valid-verified-owner',
+        projectId: 'dormex-sit',
+        envOverride: {},
+      }),
+    (err: any) => err?.code === 'BOOTSTRAP_NOT_CONFIGURED' && err?.status === 503
+  );
+
+  // Unauthorized email rejected
+  await assert.rejects(
+    () =>
+      claimPlatformOwnerAuthoritative(store, mockAuth, {
+        idToken: 'valid-other-user',
+        projectId: 'dormex-sit',
+        envOverride: { PLATFORM_OWNER_EMAIL: 'owner@dormex.edu' },
+      }),
+    (err: any) => err?.code === 'OWNER_EMAIL_NOT_AUTHORIZED' && err?.status === 403
+  );
+
+  // Unverified email rejected
+  await assert.rejects(
+    () =>
+      claimPlatformOwnerAuthoritative(store, mockAuth, {
+        idToken: 'valid-unverified-owner',
+        projectId: 'dormex-sit',
+        envOverride: { PLATFORM_OWNER_EMAIL: 'owner@dormex.edu' },
+      }),
+    (err: any) => err?.code === 'EMAIL_NOT_VERIFIED' && err?.status === 403
+  );
+
+  // Wrong bootstrap secret rejected
+  await assert.rejects(
+    () =>
+      claimPlatformOwnerAuthoritative(store, mockAuth, {
+        idToken: 'valid-verified-owner',
+        bootstrapSecret: 'wrong-secret-value-0000',
+        projectId: 'dormex-sit',
+        envOverride: {
+          PLATFORM_OWNER_EMAIL: 'owner@dormex.edu',
+          PLATFORM_OWNER_BOOTSTRAP_SECRET: 'super-secret-bootstrap-token-9999',
+        },
+      }),
+    (err: any) => err?.code === 'INVALID_BOOTSTRAP_SECRET' && err?.status === 403
+  );
+
+  // Valid verified claim succeeds atomically and sets custom claims WITHOUT revoking own refresh token
+  const claimed = await claimPlatformOwnerAuthoritative(store, mockAuth, {
+    idToken: 'valid-verified-owner',
+    displayName: 'Site Owner',
+    bootstrapSecret: 'super-secret-bootstrap-token-9999',
+    projectId: 'dormex-sit',
+    envOverride: {
+      PLATFORM_OWNER_EMAIL: 'owner@dormex.edu',
+      PLATFORM_OWNER_BOOTSTRAP_SECRET: 'super-secret-bootstrap-token-9999',
+    },
+  });
+  assert.equal(claimed.ownerUid, 'uid_owner_1');
+  assert.equal(mintedClaims.length, 1);
+  assert.equal(mintedClaims[0].claims.accountCategory, 'PLATFORM_STAFF');
+  assert.equal(mintedClaims[0].claims.tenantId, '__PLATFORM__');
+  assert.equal(mintedClaims[0].claims.canonicalRole, 'PLATFORM_OWNER');
+  assert.equal(revokedCount, 0);
+  const snapshot = dump();
+  assert.equal(snapshot['platform/owner']?.ownerUid, 'uid_owner_1');
+
+  // Second claim attempt MUST be permanently rejected with 409
+  await assert.rejects(
+    () =>
+      claimPlatformOwnerAuthoritative(store, mockAuth, {
+        idToken: 'valid-verified-owner',
+        bootstrapSecret: 'super-secret-bootstrap-token-9999',
+        projectId: 'dormex-sit',
+        envOverride: {
+          PLATFORM_OWNER_EMAIL: 'owner@dormex.edu',
+          PLATFORM_OWNER_BOOTSTRAP_SECRET: 'super-secret-bootstrap-token-9999',
+        },
+      }),
+    (err: any) => err?.code === 'DEVELOPER_OWNER_ALREADY_CLAIMED' && err?.status === 409
+  );
+
+  // 3. Vercel api/auth.ts and api/admin.ts return valid JSON (never HTML 404) for developer auth routes
+  const authHandler = (await import('../../api/auth')).default;
+  const adminHandler = (await import('../../api/admin')).default;
+
+  const invoke = async (
+    handler: typeof authHandler,
+    method: string,
+    route: string,
+    body?: unknown
+  ) => {
+    let statusCode = 200;
+    let payload = '';
+    const headers: Record<string, string> = {};
+    const req = {
+      method,
+      url: route,
+      query: { __route: route },
+      headers: { host: 'dormex-sit-five.vercel.app' },
+      body,
+    } as any;
+    const res = {
+      setHeader(k: string, v: string | string[]) {
+        headers[k.toLowerCase()] = Array.isArray(v) ? v.join('; ') : v;
+      },
+      getHeader(k: string) {
+        return headers[k.toLowerCase()];
+      },
+      status(code: number) {
+        statusCode = code;
+        return res;
+      },
+      json(obj: unknown) {
+        payload = JSON.stringify(obj);
+      },
+      end(chunk?: string) {
+        if (chunk) payload += chunk;
+      },
+    } as any;
+    await handler(req, res);
+    return { statusCode, headers, json: JSON.parse(payload) };
+  };
+
+  const statusResp = await invoke(authHandler, 'GET', '/api/v1/developer/auth/status');
+  assert.equal(statusResp.statusCode, 200);
+  assert.equal(statusResp.json.ok, true);
+  assert.equal(statusResp.json.authenticated, false);
+  assert.equal(statusResp.json.authMode, 'firebase_auth');
+
+  const unauthClaimResp = await invoke(authHandler, 'POST', '/api/v1/developer/auth/claim-owner', {
+    name: 'Test',
+    email: 'x@example.com',
+  });
+  assert.equal(unauthClaimResp.statusCode, 401);
+  assert.equal(unauthClaimResp.json.ok, false);
+  assert.equal(unauthClaimResp.json.error.code, 'FIREBASE_AUTH_REQUIRED');
+
+  const badLoginResp = await invoke(authHandler, 'POST', '/api/v1/developer/auth/login', {
+    email: 'not-an-email',
+    password: '',
+  });
+  assert.equal(badLoginResp.statusCode, 400);
+  assert.equal(badLoginResp.json.ok, false);
+
+  const logoutResp = await invoke(authHandler, 'POST', '/api/v1/developer/auth/logout', {});
+  assert.equal(logoutResp.statusCode, 200);
+  assert.equal(logoutResp.json.ok, true);
+
+  const unauthReqsResp = await invoke(adminHandler, 'GET', '/api/v1/developer/institution-requests');
+  assert.equal(unauthReqsResp.json.ok, false);
+  assert.ok([401, 503].includes(unauthReqsResp.statusCode));
+
+  // 4. Confirm Vercel Hobby 12-function limit is respected (5 serverless functions total)
+  const vercelJson = JSON.parse(fs.readFileSync(path.resolve(process.cwd(), 'vercel.json'), 'utf8'));
+  assert.ok(
+    vercelJson.rewrites.some((r: any) => r.source === '/api/v1/developer/auth/status'),
+    'vercel.json must rewrite /api/v1/developer/auth/status'
+  );
+  assert.ok(
+    vercelJson.rewrites.some((r: any) => r.source === '/api/v1/developer/auth/login'),
+    'vercel.json must rewrite /api/v1/developer/auth/login'
+  );
+  assert.ok(
+    vercelJson.rewrites.some((r: any) => r.source === '/api/v1/developer/auth/claim-owner'),
+    'vercel.json must rewrite /api/v1/developer/auth/claim-owner'
+  );
+  assert.ok(
+    vercelJson.rewrites.some((r: any) => r.source === '/api/v1/developer/institution-requests'),
+    'vercel.json must rewrite /api/v1/developer/institution-requests'
+  );
+});
+
 

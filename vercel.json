@@ -65,6 +65,22 @@
       "destination": "/api/auth?__route=/api/v1/auth/session"
     },
     {
+      "source": "/api/v1/developer/auth/status",
+      "destination": "/api/auth?__route=/api/v1/developer/auth/status"
+    },
+    {
+      "source": "/api/v1/developer/auth/claim-owner",
+      "destination": "/api/auth?__route=/api/v1/developer/auth/claim-owner"
+    },
+    {
+      "source": "/api/v1/developer/auth/login",
+      "destination": "/api/auth?__route=/api/v1/developer/auth/login"
+    },
+    {
+      "source": "/api/v1/developer/auth/logout",
+      "destination": "/api/auth?__route=/api/v1/developer/auth/logout"
+    },
+    {
       "source": "/api/allocation/waiting-room",
       "destination": "/api/allocation?__route=/api/allocation/waiting-room"
     },
@@ -79,6 +95,38 @@
     {
       "source": "/api/admin/governance",
       "destination": "/api/admin?__route=/api/admin/governance"
+    },
+    {
+      "source": "/api/v1/developer/institution-requests",
+      "destination": "/api/admin?__route=/api/v1/developer/institution-requests"
+    },
+    {
+      "source": "/api/v1/developer/institution-requests/:requestId/review",
+      "destination": "/api/admin?__route=/api/v1/developer/institution-requests/:requestId/review"
+    },
+    {
+      "source": "/api/v1/developer/overview",
+      "destination": "/api/admin?__route=/api/v1/developer/overview"
+    },
+    {
+      "source": "/api/v1/developer/health",
+      "destination": "/api/admin?__route=/api/v1/developer/health"
+    },
+    {
+      "source": "/api/v1/developer/institutions",
+      "destination": "/api/admin?__route=/api/v1/developer/institutions"
+    },
+    {
+      "source": "/api/v1/developer/requests",
+      "destination": "/api/admin?__route=/api/v1/developer/requests"
+    },
+    {
+      "source": "/api/v1/developer/modules",
+      "destination": "/api/admin?__route=/api/v1/developer/modules"
+    },
+    {
+      "source": "/api/v1/developer/audit",
+      "destination": "/api/admin?__route=/api/v1/developer/audit"
     },
     {
       "source": "/((?!api/|assets/|favicon|robots\\.txt).*)",
