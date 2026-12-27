@@ -425,18 +425,40 @@ export const DeveloperControlPlane: React.FC<DeveloperControlPlaneProps> = ({
       if (data.error?.code === 'EMAIL_NOT_VERIFIED') {
         setPendingVerificationEmail(claimEmail.trim() || null);
       }
-      setAuthError(data.error?.message || 'Unable to claim platform developer ownership.');
+      const baseMsg = data.error?.message || 'Unable to claim platform developer ownership.';
+      const refId = typeof data.error?.correlationId === 'string' ? data.error.correlationId : '';
+      setAuthError(
+        refId && !baseMsg.includes(refId) ? `${baseMsg} (Ref: ${refId})` : baseMsg
+      );
       return false;
     }
+    let finalAuth = data.auth;
     if (authMode === 'firebase_auth' && data.requiresTokenRefresh) {
       const services = await ensureFirebaseServices();
       if (services?.auth.currentUser) {
-        await services.auth.currentUser.getIdToken(true).catch(() => {});
+        const freshToken = await services.auth.currentUser.getIdToken(true).catch(() => null);
+        if (freshToken) {
+          const loginRes = await fetch('/api/v1/developer/auth/login', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${freshToken}`,
+            },
+            credentials: 'include',
+            body: JSON.stringify({ idToken: freshToken }),
+          }).catch(() => null);
+          if (loginRes) {
+            const loginData = await parseApiJsonSafe(loginRes);
+            if (loginRes.ok && loginData?.ok && loginData.auth) {
+              finalAuth = loginData.auth;
+            }
+          }
+        }
       }
     }
     setPendingVerificationEmail(null);
     setAuthInfo(null);
-    onDeveloperAuthenticated(data.auth);
+    onDeveloperAuthenticated(finalAuth);
     return true;
   };
 
@@ -1055,7 +1077,9 @@ export const DeveloperControlPlane: React.FC<DeveloperControlPlaneProps> = ({
               </div>
               <div>
                 <label htmlFor="dev-claim-pass" className="block font-mono text-[11px] uppercase text-slate-600 dark:text-slate-400 mb-1">
-                  Master Password (10+ chars) *
+                  {authMode === 'firebase_auth'
+                    ? 'Firebase Auth Password (10+ chars) *'
+                    : 'Master Password (10+ chars) *'}
                 </label>
                 <input
                   id="dev-claim-pass"

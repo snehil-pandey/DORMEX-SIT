@@ -43,6 +43,7 @@ import {
   buildCanonicalUrl,
   getFirebaseAdminEnvConfig,
   getPublicFirebaseWebEnvConfig,
+  handleServerlessError,
   isDeploymentPreviewHost,
   resolveCanonicalAppUrl,
   timingSafeEqualString,
@@ -1313,3 +1314,166 @@ test('16. claimPlatformOwnerAuthoritative strictly executes all Firestore reads 
     'Custom claims must fit inside Firebase Auth 1,000-byte limit'
   );
 });
+
+test('17. Partial owner claim recovery, hijack blocking, and concurrent double-claim safety', async () => {
+  const { store, dump } = createInMemoryTransactionalStore(undefined, { strictReadBeforeWrite: true });
+  let shouldFailClaims = true;
+  const assignedClaims: Record<string, Record<string, unknown>> = {};
+  const fakeAuth: AdminAuthAdapter = {
+    async verifyIdToken(token: string) {
+      if (token === 'tok-owner') {
+        return { uid: 'uid_owner', email: 'owner@dormex.dev', email_verified: true, name: 'Owner' };
+      }
+      if (token === 'tok-other') {
+        return { uid: 'uid_other', email: 'other@dormex.dev', email_verified: true, name: 'Other' };
+      }
+      throw new Error('bad token');
+    },
+    async setCustomUserClaims(uid: string, claims: Record<string, unknown>) {
+      if (shouldFailClaims) {
+        const err = new Error('IAM denied') as Error & { code: string };
+        err.code = 'auth/insufficient-permission';
+        throw err;
+      }
+      assignedClaims[uid] = claims;
+    },
+    async revokeRefreshTokens() {},
+  };
+
+  // First attempt: Firestore reserves platform/owner with claimsMinted: false, then setCustomUserClaims fails
+  await assert.rejects(
+    () =>
+      claimPlatformOwnerAuthoritative(store, fakeAuth, {
+        idToken: 'tok-owner',
+        displayName: 'Owner',
+        projectId: 'dormex-unit-test',
+        envOverride: { PLATFORM_OWNER_BOOTSTRAP_SECRET: 'super-secret-bootstrap-token-1234' },
+        bootstrapSecret: 'super-secret-bootstrap-token-1234',
+      }),
+    (err: any) =>
+      err?.category === 'FIREBASE_ADMIN_CONFIGURATION_ERROR' &&
+      err?.status === 503 &&
+      typeof err?.correlationId === 'string' &&
+      err.correlationId.startsWith('req_')
+  );
+  assert.equal(dump()['platform/owner'].claimsMinted, false);
+  assert.equal(dump()['platform/owner'].ownerUid, 'uid_owner');
+
+  // Different verified user MUST NOT hijack the incomplete claim
+  await assert.rejects(
+    () =>
+      claimPlatformOwnerAuthoritative(store, fakeAuth, {
+        idToken: 'tok-other',
+        displayName: 'Other',
+        projectId: 'dormex-unit-test',
+        envOverride: { PLATFORM_OWNER_BOOTSTRAP_SECRET: 'super-secret-bootstrap-token-1234' },
+        bootstrapSecret: 'super-secret-bootstrap-token-1234',
+      }),
+    (err: any) => err?.category === 'BOOTSTRAP_ALREADY_CLAIMED' && err?.status === 409
+  );
+
+  // Same verified owner retries after IAM fix -> succeeds idempotently and sets claimsMinted: true
+  shouldFailClaims = false;
+  const resumed = await claimPlatformOwnerAuthoritative(store, fakeAuth, {
+    idToken: 'tok-owner',
+    displayName: 'Owner',
+    projectId: 'dormex-unit-test',
+    envOverride: { PLATFORM_OWNER_BOOTSTRAP_SECRET: 'super-secret-bootstrap-token-1234' },
+    bootstrapSecret: 'super-secret-bootstrap-token-1234',
+  });
+  assert.equal(resumed.resumedPartialClaim, true);
+  assert.equal(assignedClaims.uid_owner.canonicalRole, 'PLATFORM_OWNER');
+  assert.equal(dump()['platform/owner'].claimsMinted, true);
+
+  // Repeated claim after completion MUST return 409 BOOTSTRAP_ALREADY_CLAIMED
+  await assert.rejects(
+    () =>
+      claimPlatformOwnerAuthoritative(store, fakeAuth, {
+        idToken: 'tok-owner',
+        displayName: 'Owner',
+        projectId: 'dormex-unit-test',
+        envOverride: { PLATFORM_OWNER_BOOTSTRAP_SECRET: 'super-secret-bootstrap-token-1234' },
+        bootstrapSecret: 'super-secret-bootstrap-token-1234',
+      }),
+    (err: any) => err?.category === 'BOOTSTRAP_ALREADY_CLAIMED' && err?.status === 409
+  );
+
+  // Simultaneous claim race on a fresh store -> exactly 1 winner, 1 conflict
+  const raceStore = createInMemoryTransactionalStore(undefined, { strictReadBeforeWrite: true }).store;
+  const results = await Promise.allSettled([
+    claimPlatformOwnerAuthoritative(raceStore, fakeAuth, {
+      idToken: 'tok-owner',
+      projectId: 'dormex-unit-test',
+      envOverride: { PLATFORM_OWNER_BOOTSTRAP_SECRET: 'super-secret-bootstrap-token-1234' },
+      bootstrapSecret: 'super-secret-bootstrap-token-1234',
+    }),
+    claimPlatformOwnerAuthoritative(raceStore, fakeAuth, {
+      idToken: 'tok-other',
+      projectId: 'dormex-unit-test',
+      envOverride: { PLATFORM_OWNER_BOOTSTRAP_SECRET: 'super-secret-bootstrap-token-1234' },
+      bootstrapSecret: 'super-secret-bootstrap-token-1234',
+    }),
+  ]);
+  const fulfilled = results.filter((r) => r.status === 'fulfilled');
+  const rejected = results.filter((r) => r.status === 'rejected') as PromiseRejectedResult[];
+  assert.equal(fulfilled.length, 1);
+  assert.equal(rejected.length, 1);
+  assert.equal((rejected[0].reason as any)?.category, 'BOOTSTRAP_ALREADY_CLAIMED');
+  assert.equal((rejected[0].reason as any)?.status, 409);
+});
+
+test('18. handleServerlessError classifies Firestore/Auth failures, attaches correlationId, and redacts secrets', () => {
+  const invokeErr = (err: unknown) => {
+    let statusCode = 0;
+    let body = '';
+    const res: any = {
+      setHeader() {},
+      status(code: number) {
+        statusCode = code;
+        return res;
+      },
+      json(obj: unknown) {
+        body = JSON.stringify(obj);
+      },
+      end(chunk?: string) {
+        if (chunk) body += chunk;
+      },
+    };
+    handleServerlessError(res, err);
+    return { statusCode, json: JSON.parse(body) };
+  };
+
+  const permErr = Object.assign(new Error('7 PERMISSION_DENIED'), { code: 7 });
+  const permOut = invokeErr(permErr);
+  assert.equal(permOut.statusCode, 503);
+  assert.equal(permOut.json.error.category, 'FIRESTORE_PERMISSION_ERROR');
+  assert.match(permOut.json.error.correlationId, /^req_/);
+
+  const notFoundErr = Object.assign(new Error('database (default) does not exist'), { code: 5 });
+  const notFoundOut = invokeErr(notFoundErr);
+  assert.equal(notFoundOut.statusCode, 503);
+  assert.equal(notFoundOut.json.error.category, 'FIREBASE_ADMIN_CONFIGURATION_ERROR');
+
+  const abortedErr = Object.assign(new Error('ABORTED: contention'), { code: 10 });
+  const abortedOut = invokeErr(abortedErr);
+  assert.equal(abortedOut.statusCode, 409);
+  assert.equal(abortedOut.json.error.category, 'CLAIM_CONFLICT');
+
+  const authPermErr = Object.assign(new Error('insufficient permission'), { code: 'auth/insufficient-permission' });
+  const authPermOut = invokeErr(authPermErr);
+  assert.equal(authPermOut.statusCode, 503);
+  assert.equal(authPermOut.json.error.category, 'FIREBASE_ADMIN_CONFIGURATION_ERROR');
+
+  const expiredErr = Object.assign(new Error('expired'), { code: 'auth/id-token-expired' });
+  const expiredOut = invokeErr(expiredErr);
+  assert.equal(expiredOut.statusCode, 401);
+  assert.equal(expiredOut.json.error.category, 'INVALID_AUTH_TOKEN');
+
+  const unknownOut = invokeErr(new Error('boom -----BEGIN PRIVATE KEY-----\nSECRET_BYTES\n-----END PRIVATE KEY-----'));
+  assert.equal(unknownOut.statusCode, 500);
+  assert.equal(unknownOut.json.error.category, 'INTERNAL_SERVER_ERROR');
+  assert.match(unknownOut.json.error.correlationId, /^req_/);
+  assert.equal(JSON.stringify(unknownOut.json).includes('SECRET_BYTES'), false);
+  assert.equal(JSON.stringify(unknownOut.json).includes('BEGIN PRIVATE KEY'), false);
+});
+

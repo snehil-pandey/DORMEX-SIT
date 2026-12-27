@@ -43,12 +43,58 @@ export interface VerifiedActor {
 export class ServerlessHttpError extends Error {
   public readonly status: number;
   public readonly code: string;
+  public readonly category: string;
+  public readonly correlationId?: string;
 
-  constructor(code: string, message: string, status = 400) {
+  constructor(
+    code: string,
+    message: string,
+    status = 400,
+    options?: { category?: string; correlationId?: string }
+  ) {
     super(message);
     this.name = 'ServerlessHttpError';
     this.code = code;
     this.status = status;
+    this.category = options?.category || deriveErrorCategory(code);
+    this.correlationId = options?.correlationId;
+  }
+}
+
+function deriveErrorCategory(code: string): string {
+  switch (code) {
+    case 'BOOTSTRAP_NOT_CONFIGURED':
+      return 'BOOTSTRAP_NOT_CONFIGURED';
+    case 'DEVELOPER_OWNER_ALREADY_CLAIMED':
+    case 'BOOTSTRAP_ALREADY_CLAIMED':
+      return 'BOOTSTRAP_ALREADY_CLAIMED';
+    case 'FIREBASE_AUTH_REQUIRED':
+    case 'INVALID_AUTH_TOKEN':
+    case 'INVALID_ID_TOKEN':
+      return 'INVALID_AUTH_TOKEN';
+    case 'OWNER_EMAIL_NOT_AUTHORIZED':
+    case 'INVALID_BOOTSTRAP_SECRET':
+    case 'EMAIL_NOT_VERIFIED':
+    case 'FORBIDDEN_TRUST_BOUNDARY':
+    case 'UNAUTHORIZED_DEVELOPER':
+      return 'UNAUTHORIZED_DEVELOPER';
+    case 'FIREBASE_ADMIN_NOT_CONFIGURED':
+    case 'FIREBASE_ADMIN_INIT_FAILED':
+    case 'FIREBASE_ADMIN_CONFIGURATION_ERROR':
+      return 'FIREBASE_ADMIN_CONFIGURATION_ERROR';
+    case 'FIREBASE_PROJECT_ID_MISMATCH':
+    case 'FIREBASE_PROJECT_MISMATCH':
+      return 'FIREBASE_PROJECT_MISMATCH';
+    case 'FIRESTORE_PERMISSION_ERROR':
+      return 'FIRESTORE_PERMISSION_ERROR';
+    case 'CLAIM_CONFLICT':
+      return 'CLAIM_CONFLICT';
+    case 'INVALID_IDENTITY':
+    case 'INVALID_JSON':
+    case 'VALIDATION_ERROR':
+      return 'VALIDATION_ERROR';
+    default:
+      return code;
   }
 }
 
@@ -101,6 +147,7 @@ function hasWrappingQuotes(value: string): boolean {
  */
 export function normalizeFirebaseAdminPrivateKey(rawKey: string): string {
   return rawKey
+    .replace(/\\r\\n/g, '\n')
     .replace(/\\n/g, '\n')
     .replace(/\r\n/g, '\n')
     .trim();
@@ -826,18 +873,122 @@ export function describeSafeServerError(err: unknown): {
   return { name: 'Error', code: null, message: String(err).slice(0, 300) };
 }
 
+function redactPotentialSecrets(text: string): string {
+  return text
+    .replace(/-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----/g, '[REDACTED_PEM]')
+    .replace(/AIza[0-9A-Za-z_-]{20,}/g, '[REDACTED_API_KEY]')
+    .replace(/eyJ[0-9A-Za-z_-]{10,}\.[0-9A-Za-z_-]{10,}\.[0-9A-Za-z_-]{10,}/g, '[REDACTED_JWT]');
+}
+
+export function classifyInfrastructureError(
+  err: unknown,
+  correlationId: string
+): ServerlessHttpError | null {
+  if (err instanceof ServerlessHttpError) return err;
+  const safe = describeSafeServerError(err);
+  const codeStr = (safe.code || '').toUpperCase();
+  const msg = safe.message;
+
+  if (codeStr === '7' || codeStr === 'PERMISSION_DENIED' || /PERMISSION_DENIED|Missing or insufficient permissions/i.test(msg)) {
+    return new ServerlessHttpError(
+      'FIRESTORE_PERMISSION_ERROR',
+      'Server Firebase service account lacks permission to access Firestore. Grant roles/datastore.user to the service account in Google Cloud IAM.',
+      503,
+      { category: 'FIRESTORE_PERMISSION_ERROR', correlationId }
+    );
+  }
+  if (
+    codeStr === '5' ||
+    codeStr === 'NOT_FOUND' ||
+    /database \(default\) does not exist|NOT_FOUND.*databases/i.test(msg)
+  ) {
+    return new ServerlessHttpError(
+      'FIREBASE_ADMIN_CONFIGURATION_ERROR',
+      'Target Firestore database was not found for this Firebase project. Verify the project ID and that Firestore is created.',
+      503,
+      { category: 'FIREBASE_ADMIN_CONFIGURATION_ERROR', correlationId }
+    );
+  }
+  if (codeStr === '10' || codeStr === 'ABORTED' || /too much contention|ABORTED/i.test(msg)) {
+    return new ServerlessHttpError(
+      'CLAIM_CONFLICT',
+      'Concurrent write conflict occurred while processing the request. Please retry.',
+      409,
+      { category: 'CLAIM_CONFLICT', correlationId }
+    );
+  }
+  if (
+    /^AUTH\/(INSUFFICIENT-PERMISSION|INVALID-CREDENTIAL|PROJECT-NOT-FOUND)/i.test(codeStr) ||
+    /insufficient permission|credential implementation provided to initializeApp/i.test(msg)
+  ) {
+    return new ServerlessHttpError(
+      'FIREBASE_ADMIN_CONFIGURATION_ERROR',
+      'Server Firebase service account lacks permission for Firebase Authentication administration. Grant roles/firebaseauth.admin in Google Cloud IAM.',
+      503,
+      { category: 'FIREBASE_ADMIN_CONFIGURATION_ERROR', correlationId }
+    );
+  }
+  if (/^AUTH\/(ID-TOKEN-EXPIRED|ID-TOKEN-REVOKED|INVALID-ID-TOKEN|SESSION-COOKIE-EXPIRED)/i.test(codeStr)) {
+    return new ServerlessHttpError(
+      'INVALID_AUTH_TOKEN',
+      'Firebase ID token is invalid, expired, or revoked. Sign in again and retry.',
+      401,
+      { category: 'INVALID_AUTH_TOKEN', correlationId }
+    );
+  }
+  return null;
+}
+
 export function handleServerlessError(res: VercelLikeResponse, err: unknown): void {
   if (err instanceof ServerlessHttpError) {
-    sendJson(res, err.status, {
+    const payloadError: Record<string, unknown> = {
+      code: err.code,
+      category: err.category,
+      message: err.message,
+    };
+    if (err.correlationId) {
+      payloadError.correlationId = err.correlationId;
+    }
+    sendJson(res, err.status, { ok: false, error: payloadError });
+    return;
+  }
+
+  const correlationId = `req_${crypto.randomBytes(6).toString('hex')}`;
+  const safe = describeSafeServerError(err);
+  const stack =
+    err instanceof Error && typeof err.stack === 'string'
+      ? redactPotentialSecrets(err.stack).slice(0, 2000)
+      : undefined;
+
+  console.error('[vercel-api]', {
+    correlationId,
+    name: safe.name,
+    code: safe.code || null,
+    message: redactPotentialSecrets(safe.message),
+    ...(stack ? { stack } : {}),
+  });
+
+  const classified = classifyInfrastructureError(err, correlationId);
+  if (classified) {
+    sendJson(res, classified.status, {
       ok: false,
-      error: { code: err.code, message: err.message },
+      error: {
+        code: classified.code,
+        category: classified.category,
+        message: classified.message,
+        correlationId,
+      },
     });
     return;
   }
-  const safe = describeSafeServerError(err);
-  console.error('[vercel-api]', safe.name, safe.code || '', safe.message);
+
   sendJson(res, 500, {
     ok: false,
-    error: { code: 'INTERNAL_SERVER_ERROR', message: 'An unexpected server error occurred.' },
+    error: {
+      code: 'INTERNAL_SERVER_ERROR',
+      category: 'INTERNAL_SERVER_ERROR',
+      message: `An unexpected server error occurred. Reference ID: ${correlationId}.`,
+      correlationId,
+    },
   });
 }

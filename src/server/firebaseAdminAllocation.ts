@@ -17,6 +17,7 @@
 
 import crypto from 'node:crypto';
 import {
+  classifyInfrastructureError,
   describeSafeServerError,
   getFirebaseAdminEnvConfig,
   ServerlessHttpError,
@@ -1718,6 +1719,7 @@ export async function claimPlatformOwnerAuthoritative(
   claimedAt: string;
   claims: Record<string, unknown>;
   auditHash: string;
+  resumedPartialClaim: boolean;
 }> {
   const env = params.envOverride ?? process.env;
   const policy = getPlatformOwnerBootstrapPolicy(env);
@@ -1741,11 +1743,15 @@ export async function claimPlatformOwnerAuthoritative(
   let decoded: Record<string, unknown>;
   try {
     decoded = await auth.verifyIdToken(cleanToken, true);
-  } catch {
+  } catch (err) {
+    const corrId = `req_${crypto.randomBytes(6).toString('hex')}`;
+    const safe = describeSafeServerError(err);
+    console.warn('[claim-owner:verifyIdToken]', { correlationId: corrId, code: safe.code });
     throw new ServerlessHttpError(
       'INVALID_AUTH_TOKEN',
       'Firebase ID token is invalid, expired, or revoked.',
-      401
+      401,
+      { category: 'INVALID_AUTH_TOKEN', correlationId: corrId }
     );
   }
 
@@ -1814,14 +1820,39 @@ export async function claimPlatformOwnerAuthoritative(
   // All reads execute strictly before any writes to comply with Firestore transaction rules.
   const txResult = await store.runTransaction(async (tx) => {
     const existingOwner = await tx.get('platform/owner');
+    const auditHead = await readAuditHead(tx, '__PLATFORM__');
+
     if (existingOwner) {
+      const sameOwner =
+        existingOwner.ownerUid === uid &&
+        String(existingOwner.email || '').trim().toLowerCase() === email;
+      // Allow idempotent recovery ONLY for the exact same verified owner whose custom-claim
+      // step previously failed before completing (claimsMinted === false).
+      if (sameOwner && existingOwner.claimsMinted === false) {
+        return {
+          auditHash: String(existingOwner.auditHash || ''),
+          claimedAt: String(existingOwner.claimedAt || nowIso),
+          resumedPartialClaim: true,
+        };
+      }
       throw new ServerlessHttpError(
         'DEVELOPER_OWNER_ALREADY_CLAIMED',
         'Platform developer ownership has already been claimed. Sign in with your Platform Owner credentials.',
-        409
+        409,
+        { category: 'BOOTSTRAP_ALREADY_CLAIMED' }
       );
     }
-    const auditHead = await readAuditHead(tx, '__PLATFORM__');
+
+    const audit = writeHashChainedAudit(tx, '__PLATFORM__', auditHead, {
+      action: 'PLATFORM_DEVELOPER_OWNER_CLAIMED',
+      actorUid: uid,
+      actorRole: 'PLATFORM_OWNER',
+      resourceType: 'platform_owner',
+      resourceId: uid,
+      reason: 'One-time verified Firebase Auth Platform Owner claim initiated and locked.',
+      details: { emailVerified, bootstrapMode: policy.mode },
+      nowIso,
+    });
 
     tx.set('platform/owner', {
       ownerUid: uid,
@@ -1831,6 +1862,8 @@ export async function claimPlatformOwnerAuthoritative(
       authProvider: 'firebase_auth',
       projectId: params.projectId,
       claimedAt: nowIso,
+      claimsMinted: false,
+      auditHash: audit.hash,
       version: 1,
     });
 
@@ -1843,30 +1876,58 @@ export async function claimPlatformOwnerAuthoritative(
       claimsUpdatedBy: uid,
     });
 
-    const audit = writeHashChainedAudit(tx, '__PLATFORM__', auditHead, {
-      action: 'PLATFORM_DEVELOPER_OWNER_CLAIMED',
-      actorUid: uid,
-      actorRole: 'PLATFORM_OWNER',
-      resourceType: 'platform_owner',
-      resourceId: uid,
-      reason: 'One-time verified Firebase Auth Platform Owner claim completed and locked.',
-      details: { emailVerified, bootstrapMode: policy.mode },
-      nowIso,
-    });
-
-    return { auditHash: audit.hash };
+    return { auditHash: audit.hash, claimedAt: nowIso, resumedPartialClaim: false };
   });
 
-  // Mint trusted custom claims after atomic reservation succeeds
-  await auth.setCustomUserClaims(uid, claims);
+  // Mint trusted custom claims after atomic reservation succeeds.
+  // If this fails, `platform/owner` remains locked to `uid` with `claimsMinted: false`
+  // so the exact same verified owner can safely retry without resetting ownership.
+  try {
+    await auth.setCustomUserClaims(uid, claims);
+  } catch (err) {
+    const corrId = `req_${crypto.randomBytes(6).toString('hex')}`;
+    const safe = describeSafeServerError(err);
+    console.error('[claim-owner:setCustomUserClaims]', {
+      correlationId: corrId,
+      name: safe.name,
+      code: safe.code,
+      message: safe.message,
+    });
+    const classified = classifyInfrastructureError(err, corrId);
+    if (classified) throw classified;
+    throw new ServerlessHttpError(
+      'FIREBASE_ADMIN_CONFIGURATION_ERROR',
+      `Ownership was reserved for your account, but setting Firebase custom claims failed. Verify Firebase Auth Admin IAM permissions and retry. Reference ID: ${corrId}.`,
+      503,
+      { category: 'FIREBASE_ADMIN_CONFIGURATION_ERROR', correlationId: corrId }
+    );
+  }
+
+  // Mark claim fully completed (claimsMinted: true)
+  try {
+    const completedAt = new Date().toISOString();
+    await store.runTransaction(async (tx) => {
+      const current = await tx.get('platform/owner');
+      if (current && current.ownerUid === uid) {
+        tx.update('platform/owner', {
+          claimsMinted: true,
+          claimsMintedAt: completedAt,
+        });
+      }
+    });
+  } catch (err) {
+    const safe = describeSafeServerError(err);
+    console.warn('[claim-owner:finalize-flag]', { code: safe.code, message: safe.message });
+  }
 
   return {
     ownerUid: uid,
     email,
     name: cleanName,
-    claimedAt: nowIso,
+    claimedAt: txResult.claimedAt,
     claims,
     auditHash: txResult.auditHash,
+    resumedPartialClaim: txResult.resumedPartialClaim,
   };
 }
 

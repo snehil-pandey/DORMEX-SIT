@@ -307,6 +307,7 @@ export async function handleDeveloperAuthStatus(
   const canonicalAppUrl = resolveCanonicalAppUrl();
 
   let ownerConfigured = false;
+  let ownerClaimIncomplete = false;
   let authenticated = false;
   let trustBoundary: 'PLATFORM_DEVELOPER' | 'INSTITUTIONAL_TENANT' | null = null;
   let authPayload: ReturnType<typeof buildPlatformAuthPayload> | null = null;
@@ -316,7 +317,8 @@ export async function handleDeveloperAuthStatus(
     try {
       const { store, auth } = await getFirebaseAdminRuntime();
       const ownerDoc = await store.runTransaction((tx) => tx.get('platform/owner'));
-      ownerConfigured = Boolean(ownerDoc);
+      ownerConfigured = Boolean(ownerDoc && ownerDoc.claimsMinted !== false);
+      ownerClaimIncomplete = Boolean(ownerDoc && ownerDoc.claimsMinted === false);
 
       const resolved = await resolveSessionFromRequest(req, auth);
       if (resolved) {
@@ -358,12 +360,17 @@ export async function handleDeveloperAuthStatus(
     ok: true,
     authenticated,
     ownerConfigured,
+    ownerClaimIncomplete,
     configuredViaEnvironment: bootstrapPolicy.configured,
     bootstrapConfigured: bootstrapPolicy.configured,
     bootstrapMode: bootstrapPolicy.mode,
     requiresFirebaseAuth: true,
     authMode: 'firebase_auth',
     firebaseAdminConfigured: adminCfg.configured,
+    firebaseAdminConfigIssues: adminCfg.issues.map((i) => ({
+      variable: i.variable,
+      code: i.code,
+    })),
     projectId: webCfg.config?.projectId || adminCfg.projectId || null,
     canonicalAppUrl,
     trustBoundary,
@@ -411,15 +418,10 @@ export async function handleDeveloperAuthClaimOwner(
   });
 
   const csrfToken = crypto.randomBytes(24).toString('hex');
-  let sessionCookie: string | null = null;
-  if (typeof auth.createSessionCookie === 'function') {
-    try {
-      sessionCookie = await auth.createSessionCookie(idToken, { expiresIn: SESSION_EXPIRES_MS });
-    } catch {
-      sessionCookie = null;
-    }
-  }
-  setDeveloperCookies(req, res, sessionCookie, csrfToken);
+  // Do NOT mint a session cookie from the pre-claims idToken: the client refreshes
+  // getIdToken(true) immediately and exchanges it via POST /api/v1/developer/auth/login
+  // so the HttpOnly session cookie carries the newly minted PLATFORM_OWNER claims.
+  setDeveloperCookies(req, res, null, csrfToken);
 
   const actor: VerifiedActor = {
     uid: claimed.ownerUid,
@@ -437,6 +439,8 @@ export async function handleDeveloperAuthClaimOwner(
     ok: true,
     trustBoundary: 'PLATFORM_DEVELOPER',
     requiresTokenRefresh: true,
+    resumedPartialClaim: claimed.resumedPartialClaim,
+    sessionCookieIssued: false,
     auth: buildPlatformAuthPayload(actor, csrfToken, claimed.name),
   });
 }
