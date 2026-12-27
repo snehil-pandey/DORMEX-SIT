@@ -6,25 +6,20 @@
  *
  * Includes:
  * - Lazy single initialization guarded by `getApps()` to avoid duplicate instances.
- * - Automatic Emulator Suite attachment when `USE_FIREBASE_EMULATORS=true` (local dev only).
+ * - Explicit named `firestoreDatabaseId` support (defaults to `(default)` when unset).
  * - Structured `OperationType` + `handleFirestoreError()` context logger.
  * - Explicit startup connectivity check (`testConnection()`).
  */
 
 import { initializeApp, getApps, getApp, type FirebaseApp } from 'firebase/app';
-import { getAuth, connectAuthEmulator, type Auth } from 'firebase/auth';
+import { getAuth, type Auth } from 'firebase/auth';
 import {
   getFirestore,
-  connectFirestoreEmulator,
   doc,
   getDocFromServer,
   type Firestore,
 } from 'firebase/firestore';
-import {
-  getDatabase,
-  connectDatabaseEmulator,
-  type Database,
-} from 'firebase/database';
+import { getDatabase, type Database } from 'firebase/database';
 import {
   getFirebaseConfigStatus,
   loadRuntimeFirebaseConfig,
@@ -58,37 +53,54 @@ export interface FirebaseServices {
   auth: Auth;
   db: Firestore;
   rtdb: Database | null;
-  usingEmulators: boolean;
+  projectId: string;
+  firestoreDatabaseId: string;
+  environmentMode: FirebaseConfigStatus['environmentMode'];
+  rtdbConfigured: boolean;
 }
 
 let cachedServices: FirebaseServices | null = null;
-let emulatorsConnected = false;
 
 function initializeServicesFromStatus(status: FirebaseConfigStatus): FirebaseServices | null {
-  if (!status.configured || !status.config) {
+  if (!status.configured || !status.config || status.projectMismatch) {
     return null;
   }
 
-  const app = getApps().length > 0 ? getApp() : initializeApp(status.config);
-  const auth = getAuth(app);
-  const db = getFirestore(app);
-  const rtdb = status.config.databaseURL ? getDatabase(app, status.config.databaseURL) : null;
-
-  if (status.useEmulators && !emulatorsConnected) {
-    connectAuthEmulator(auth, `http://${status.emulatorHost}:9099`, { disableWarnings: true });
-    connectFirestoreEmulator(db, status.emulatorHost, 8080);
-    if (rtdb) {
-      connectDatabaseEmulator(rtdb, status.emulatorHost, 9000);
+  const existingDefault = getApps().find((a) => a.name === '[DEFAULT]');
+  if (existingDefault) {
+    const existingProjectId =
+      existingDefault.options && typeof existingDefault.options.projectId === 'string'
+        ? existingDefault.options.projectId.trim()
+        : '';
+    if (existingProjectId && existingProjectId !== status.config.projectId) {
+      console.error(
+        `Firebase client initialization blocked: existing app targets "${existingProjectId}" instead of "${status.config.projectId}".`
+      );
+      return null;
     }
-    emulatorsConnected = true;
   }
+
+  const app = existingDefault ? getApp() : initializeApp(status.config);
+  const auth = getAuth(app);
+  const firestoreDatabaseId =
+    status.config.firestoreDatabaseId && status.config.firestoreDatabaseId.trim()
+      ? status.config.firestoreDatabaseId.trim()
+      : '(default)';
+  const db =
+    firestoreDatabaseId !== '(default)'
+      ? getFirestore(app, firestoreDatabaseId)
+      : getFirestore(app);
+  const rtdb = status.config.databaseURL ? getDatabase(app, status.config.databaseURL) : null;
 
   cachedServices = {
     app,
     auth,
     db,
     rtdb,
-    usingEmulators: status.useEmulators,
+    projectId: status.config.projectId,
+    firestoreDatabaseId,
+    environmentMode: status.environmentMode,
+    rtdbConfigured: Boolean(rtdb),
   };
   return cachedServices;
 }

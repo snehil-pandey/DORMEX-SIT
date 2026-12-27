@@ -128,28 +128,6 @@ export const AUTHORITATIVE_ENV_REGISTRY: readonly EnvVarDefinition[] = [
     requiredEnvironments: 'Vercel Preview/Production (for live RTDB state)',
   },
   {
-    name: 'USE_FIREBASE_EMULATORS',
-    scope: 'SERVER_CONFIG',
-    purpose: 'Connects Firebase SDKs to the local Firebase Emulator Suite (Auth 9099, Firestore 8080, RTDB 9000).',
-    requirement: 'OPTIONAL',
-    consumers: ['src/domain/envConfig.ts', 'src/server/vercelAuthAndHttp.ts', 'src/domain/firebaseStorageAdapter.ts'],
-    isSecret: false,
-    expectedFormat: 'true | false',
-    missingBehavior: 'Defaults to false.',
-    requiredEnvironments: 'Local dev and CI only (unset in Vercel)',
-  },
-  {
-    name: 'FIREBASE_EMULATOR_HOST',
-    scope: 'SERVER_CONFIG',
-    purpose: 'Host interface used when USE_FIREBASE_EMULATORS=true.',
-    requirement: 'OPTIONAL',
-    consumers: ['src/domain/envConfig.ts', 'src/server/vercelAuthAndHttp.ts'],
-    isSecret: false,
-    expectedFormat: 'Hostname or loopback IP (default 127.0.0.1)',
-    missingBehavior: 'Defaults to 127.0.0.1.',
-    requiredEnvironments: 'Local dev and CI only (unset in Vercel)',
-  },
-  {
     name: 'FIREBASE_ADMIN_PROJECT_ID',
     scope: 'SERVER_CONFIG',
     purpose: 'Firebase project ID consumed strictly by Vercel Serverless Functions (firebase-admin).',
@@ -300,23 +278,6 @@ export function validateStartupConfiguration(
   }
 
   // 2. Firebase Web Client Configuration (served via GET /api/firebase-config; zero VITE_* vars)
-  const useEmulatorsFlag = (env.USE_FIREBASE_EMULATORS || '').trim().toLowerCase();
-  if (useEmulatorsFlag && useEmulatorsFlag !== 'true' && useEmulatorsFlag !== 'false') {
-    errors.push({
-      variable: 'USE_FIREBASE_EMULATORS',
-      severity: 'ERROR',
-      code: 'INVALID_BOOLEAN_FLAG',
-      message: 'USE_FIREBASE_EMULATORS must be "true" or "false" when set.',
-    });
-  } else if (isProd && useEmulatorsFlag === 'true') {
-    errors.push({
-      variable: 'USE_FIREBASE_EMULATORS',
-      severity: 'ERROR',
-      code: 'EMULATOR_FORBIDDEN_IN_PRODUCTION',
-      message: 'USE_FIREBASE_EMULATORS must not be enabled in production.',
-    });
-  }
-
   const firebaseApiKey = (env.FIREBASE_API_KEY || '').trim();
   const explicitWebProjectId = (env.FIREBASE_PROJECT_ID || '').trim();
   const firebaseProjectId = (explicitWebProjectId || env.FIREBASE_ADMIN_PROJECT_ID || '').trim();
@@ -332,8 +293,7 @@ export function validateStartupConfiguration(
     !explicitWebProjectId ? 'FIREBASE_PROJECT_ID' : null,
     !firebaseAppId ? 'FIREBASE_APP_ID' : null,
   ].filter(Boolean) as string[];
-  const emulatorDevConfigured = !isProd && useEmulatorsFlag === 'true' && Boolean(firebaseProjectId);
-  const firebaseConfigured = missingFb.length === 0 || emulatorDevConfigured;
+  const firebaseConfigured = missingFb.length === 0;
 
   if (isProd && missingFb.length > 0) {
     errors.push({
@@ -342,7 +302,7 @@ export function validateStartupConfiguration(
       code: 'MISSING_REQUIRED_PRODUCTION_VAR',
       message: `Firebase web configuration is required in production. Missing: ${missingFb.join(', ')}.`,
     });
-  } else if (!emulatorDevConfigured && explicitMissingWebFb.length > 0 && explicitMissingWebFb.length < 3) {
+  } else if (explicitMissingWebFb.length > 0 && explicitMissingWebFb.length < 3) {
     errors.push({
       variable: explicitMissingWebFb[0],
       severity: 'ERROR',
@@ -356,7 +316,7 @@ export function validateStartupConfiguration(
       variable: 'FIREBASE_DATABASE_URL',
       severity: 'ERROR',
       code: 'INVALID_URL',
-      message: 'FIREBASE_DATABASE_URL must be a valid https:// (or local http:// emulator) URL.',
+      message: 'FIREBASE_DATABASE_URL must be a valid https:// Realtime Database URL.',
     });
   }
 
@@ -402,6 +362,15 @@ export function validateStartupConfiguration(
       severity: adminSeverity,
       code: 'INVALID_URL',
       message: 'FIREBASE_ADMIN_DATABASE_URL must be a valid https:// URL.',
+    });
+  }
+  if (explicitWebProjectId && adminProjectId && explicitWebProjectId !== adminProjectId) {
+    errors.push({
+      variable: 'FIREBASE_ADMIN_PROJECT_ID',
+      severity: 'ERROR',
+      code: 'FIREBASE_PROJECT_ID_MISMATCH',
+      message:
+        'FIREBASE_PROJECT_ID and FIREBASE_ADMIN_PROJECT_ID must reference the same Firebase project. Never mix client and server Firebase environments.',
     });
   }
 
@@ -486,7 +455,9 @@ export function validateStartupConfiguration(
   const removedObsoleteVars: Record<string, string> = {
     DATABASE_URL: 'Retired — Firebase is the sole data platform.',
     MONGODB_URI: 'Retired — MongoDB has been eliminated.',
-    MONGODB_TEST_URI: 'Retired — superseded by Firebase Emulator Suite tests.',
+    MONGODB_TEST_URI: 'Retired — MongoDB has been eliminated.',
+    USE_FIREBASE_EMULATORS: 'Removed — Firebase Emulator Suite infrastructure has been removed.',
+    FIREBASE_EMULATOR_HOST: 'Removed — Firebase Emulator Suite infrastructure has been removed.',
     AUTO_MIGRATE_ON_STARTUP: 'Retired — no longer used.',
     APP_BASE_URL: 'Replaced by APP_URL.',
     FRONTEND_URL: 'Removed — consolidated into APP_URL.',
@@ -497,8 +468,8 @@ export function validateStartupConfiguration(
     VITE_FIREBASE_PROJECT_ID: 'Replaced by non-VITE_ FIREBASE_PROJECT_ID.',
     VITE_FIREBASE_APP_ID: 'Replaced by non-VITE_ FIREBASE_APP_ID.',
     VITE_FIREBASE_DATABASE_URL: 'Replaced by non-VITE_ FIREBASE_DATABASE_URL.',
-    VITE_USE_FIREBASE_EMULATORS: 'Replaced by non-VITE_ USE_FIREBASE_EMULATORS.',
-    VITE_FIREBASE_EMULATOR_HOST: 'Replaced by non-VITE_ FIREBASE_EMULATOR_HOST.',
+    VITE_USE_FIREBASE_EMULATORS: 'Removed — Firebase Emulator Suite infrastructure has been removed.',
+    VITE_FIREBASE_EMULATOR_HOST: 'Removed — Firebase Emulator Suite infrastructure has been removed.',
     VITE_FIREBASE_MESSAGING_SENDER_ID: 'Removed — unused FCM metadata.',
     VITE_FIREBASE_STORAGE_BUCKET: 'Removed — Firebase Storage requires Blaze billing.',
     FIREBASE_AUTH_DOMAIN: 'Optional/unused — authDomain is derived automatically as <project-id>.firebaseapp.com.',

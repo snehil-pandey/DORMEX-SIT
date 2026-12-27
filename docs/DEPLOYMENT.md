@@ -13,7 +13,7 @@ Dormex standardizes exclusively on **Firebase + Vercel + GitHub**, maintaining s
 | **Documentation Site ONLY** | **GitHub Pages** | `.github/workflows/deploy-docs.yml` (on `main` docs changes + manual dispatch) | `https://snehil-pandey.github.io/DORMEX-SIT/docs/` *(once Pages is enabled on GitHub)* | Configured; awaiting GitHub Pages enablement |
 | **Static SPA Preview & Prod** | **Firebase Hosting** | `.github/workflows/deploy-firebase-hosting.yml` (`firebase.json` `hosting` block) | `https://dormex-sit.web.app` (live) · `pr-<num>` preview channels (7d expiry) | Configured; awaits `FIREBASE_SERVICE_ACCOUNT_DORMEX_SIT` secret |
 | **Full App + Serverless `/api/*`** | **Vercel** | Native Git integration (`vercel.json`) | `https://dormex-sit-five.vercel.app/` (`main`) · Preview (`staging`) | Authoritative runtime for `/api/firebase-config`, `/api/allocation/*`, `/api/admin/*`, `/api/cron/*` |
-| **Database, Auth & Realtime** | **Firebase (Spark Target)** | `firebase.json`, `firestore.rules`, `firestore.indexes.json`, `database.rules.json` | Cloud Firestore + Realtime Database + Firebase Authentication (`dormex-sit`) | Rules hardened locally; live Emulator Suite runs in GitHub Actions CI |
+| **Database, Auth & Realtime** | **Firebase (Spark Target)** | `firebase.json`, `firestore.rules`, `firestore.indexes.json`, `database.rules.json` | Cloud Firestore + Realtime Database + Firebase Authentication (`dormex-sit` on Vercel; `spheric-freehold-9drm3` in AI Studio dev) | Rules statically validated in CI; manual live rules verification required |
 | **Source Control & CI/CD** | **GitHub Actions** | `.github/workflows/ci.yml` | PRs & pushes to `main`/`staging` | Firebase-independent CI (unit, security, integrity, TypeScript, lint, build & smoke checks) |
 
 > **Important Spark Hosting Boundary**: Firebase Hosting Spark serves **static files (`dist/`) only** and cannot execute `/api/*` serverless endpoints without upgrading to Blaze + Cloud Functions. Vercel remains the authoritative runtime for all trusted `/api/*` routes.
@@ -28,7 +28,7 @@ Dormex standardizes exclusively on **Firebase + Vercel + GitHub**, maintaining s
 
 No `VITE_*` build-time variables are used. Public Firebase web config is delivered dynamically by `GET /api/firebase-config` from server-side environment variables:
 
-- **Public web subset (server-read, safely returned to browser):** `FIREBASE_API_KEY`, `FIREBASE_PROJECT_ID`, `FIREBASE_APP_ID`, `FIREBASE_DATABASE_URL`, `USE_FIREBASE_EMULATORS` (off in production), `FIREBASE_EMULATOR_HOST`.
+- **Public web subset (server-read, safely returned to browser):** `FIREBASE_API_KEY`, `FIREBASE_PROJECT_ID`, `FIREBASE_APP_ID`, `FIREBASE_DATABASE_URL`.
 - **Server-only secrets (NEVER exposed to browser):** `FIREBASE_ADMIN_PROJECT_ID`, `FIREBASE_ADMIN_CLIENT_EMAIL`, `FIREBASE_ADMIN_PRIVATE_KEY`, `FIREBASE_ADMIN_DATABASE_URL`, `CRON_SECRET`, `APP_URL`.
 
 ---

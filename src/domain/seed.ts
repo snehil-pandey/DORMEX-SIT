@@ -505,7 +505,6 @@ function getRuntimeEnvVar(key: string): string | undefined {
 export function buildRuntimeStorageCapabilities(runtimeStatus?: {
   firebaseConfigured?: boolean;
   firebaseProjectIdRedacted?: string | null;
-  usingEmulators?: boolean;
 }): StorageCapabilityContract[] {
   const projectId = getRuntimeEnvVar('FIREBASE_PROJECT_ID') || getRuntimeEnvVar('FIREBASE_ADMIN_PROJECT_ID');
   const firebaseConfigured =
@@ -525,9 +524,7 @@ export function buildRuntimeStorageCapabilities(runtimeStatus?: {
       supportsAtomicRevisionPublishing: false,
       connectionStatus: firebaseConfigured ? 'CONNECTED' : 'STANDBY_ADAPTER',
       activeReplicaSetOrPool: firebaseConfigured
-        ? runtimeStatus?.usingEmulators
-          ? 'firebase-emulator-suite'
-          : `firebase-spark (${runtimeStatus?.firebaseProjectIdRedacted || 'configured'})`
+        ? `firebase-spark (${runtimeStatus?.firebaseProjectIdRedacted || 'configured'})`
         : 'FIREBASE_* not configured',
       schemaVersion: '20261222_005',
     },

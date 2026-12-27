@@ -598,11 +598,10 @@ test('10. Non-VITE_ runtime /api/firebase-config loader derives authDomain and n
     FIREBASE_ADMIN_CLIENT_EMAIL: 'svc@dormex-runtime-test.iam.gserviceaccount.com',
     FIREBASE_ADMIN_PRIVATE_KEY: '-----BEGIN PRIVATE KEY-----\nSECRET\n-----END PRIVATE KEY-----',
     CRON_SECRET: 'super_secret_cron_value_123456',
-    USE_FIREBASE_EMULATORS: 'true',
   });
 
   assert.equal(cfg.configured, true);
-  assert.equal(cfg.useEmulators, false, 'Emulators must stay disabled in production');
+  assert.equal(cfg.environmentMode, 'explicit_env');
   assert.equal(cfg.config?.projectId, 'dormex-runtime-test');
   assert.equal(cfg.config?.authDomain, 'dormex-runtime-test.firebaseapp.com');
   assert.equal(cfg.config?.databaseURL, 'https://dormex-runtime-test-default-rtdb.firebaseio.com');
@@ -888,16 +887,31 @@ test('12. Firebase Admin singleton initializes once with normalized escaped-newl
   }
 });
 
-test('13. Development starts safely without production credentials (emulator mode), while production fails strictly when credentials are missing', () => {
-  // Development with isolated emulator configuration and zero production Admin credentials
-  const devEmu = assertValidStartupConfiguration({
+test('13. Development starts safely without production credentials, obsolete emulator vars warn, and production fails strictly when credentials are missing', () => {
+  // Development starts cleanly with zero production Admin credentials
+  const devClean = assertValidStartupConfiguration({
+    NODE_ENV: 'development',
+  });
+  assert.equal(devClean.valid, true);
+  assert.equal(devClean.firebaseAdminConfigured, false);
+
+  // Obsolete emulator env vars emit warnings instead of attaching to emulator ports
+  const devObsoleteEmu = assertValidStartupConfiguration({
     NODE_ENV: 'development',
     USE_FIREBASE_EMULATORS: 'true',
     FIREBASE_EMULATOR_HOST: '127.0.0.1',
-    FIREBASE_PROJECT_ID: 'dormex-local-emu',
   });
-  assert.equal(devEmu.valid, true);
-  assert.equal(devEmu.firebaseAdminConfigured, false);
+  assert.equal(devObsoleteEmu.valid, true);
+  assert.ok(
+    devObsoleteEmu.warnings.some(
+      (w) => w.variable === 'USE_FIREBASE_EMULATORS' && w.code === 'OBSOLETE_OR_UNIMPLEMENTED_VAR'
+    )
+  );
+  assert.ok(
+    devObsoleteEmu.warnings.some(
+      (w) => w.variable === 'FIREBASE_EMULATOR_HOST' && w.code === 'OBSOLETE_OR_UNIMPLEMENTED_VAR'
+    )
+  );
 
   // Development with invalid escaped/corrupt key warns without crashing or enabling Admin
   const devBadKey = assertValidStartupConfiguration({
@@ -920,17 +934,119 @@ test('13. Development starts safely without production credentials (emulator mod
     () => assertValidStartupConfiguration({ NODE_ENV: 'production' }),
     /startup configuration validation failed \(NODE_ENV=production\)/i
   );
+});
 
-  // Production with emulators enabled MUST fail strictly
-  const prodEmu = validateStartupConfiguration({
+test('14. Strict environment separation isolates AI Studio applet config from Vercel production and rejects client/Admin project mismatches', async () => {
+  const { privateKey: validPem } = crypto.generateKeyPairSync('rsa', {
+    modulusLength: 2048,
+    privateKeyEncoding: { type: 'pkcs8', format: 'pem' },
+    publicKeyEncoding: { type: 'spki', format: 'pem' },
+  });
+
+  // 1. Production MUST fail closed when explicit env vars are missing (never reads firebase-applet-config.json)
+  const savedNodeEnv = process.env.NODE_ENV;
+  const savedVercel = process.env.VERCEL;
+  const savedFbVars: Record<string, string | undefined> = {
+    FIREBASE_API_KEY: process.env.FIREBASE_API_KEY,
+    FIREBASE_PROJECT_ID: process.env.FIREBASE_PROJECT_ID,
+    FIREBASE_APP_ID: process.env.FIREBASE_APP_ID,
+    FIREBASE_ADMIN_PROJECT_ID: process.env.FIREBASE_ADMIN_PROJECT_ID,
+    FIREBASE_DATABASE_URL: process.env.FIREBASE_DATABASE_URL,
+    FIREBASE_ADMIN_DATABASE_URL: process.env.FIREBASE_ADMIN_DATABASE_URL,
+  };
+
+  try {
+    for (const k of Object.keys(savedFbVars)) delete process.env[k];
+    delete process.env.VERCEL;
+    process.env.NODE_ENV = 'development';
+
+    // AI Studio dev mode (no explicit FIREBASE_* env, non-production, non-Vercel) loads bound applet config
+    const devApplet = getPublicFirebaseWebEnvConfig();
+    assert.equal(devApplet.configured, true);
+    assert.equal(devApplet.environmentMode, 'aistudio_applet_config');
+    assert.ok(devApplet.config?.projectId);
+    assert.ok(devApplet.config?.firestoreDatabaseId);
+    assert.notEqual(devApplet.config?.firestoreDatabaseId, '(default)');
+
+    // Production mode NEVER loads firebase-applet-config.json
+    process.env.NODE_ENV = 'production';
+    const prodUnconfigured = getPublicFirebaseWebEnvConfig();
+    assert.equal(prodUnconfigured.configured, false);
+    assert.equal(prodUnconfigured.environmentMode, 'unconfigured');
+    assert.equal(prodUnconfigured.config, null);
+
+    // Vercel dev/preview mode NEVER loads firebase-applet-config.json
+    process.env.NODE_ENV = 'development';
+    process.env.VERCEL = '1';
+    const vercelUnconfigured = getPublicFirebaseWebEnvConfig();
+    assert.equal(vercelUnconfigured.configured, false);
+    assert.equal(vercelUnconfigured.environmentMode, 'unconfigured');
+    assert.equal(vercelUnconfigured.config, null);
+  } finally {
+    process.env.NODE_ENV = savedNodeEnv;
+    if (savedVercel === undefined) delete process.env.VERCEL;
+    else process.env.VERCEL = savedVercel;
+    for (const [k, v] of Object.entries(savedFbVars)) {
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
+  }
+
+  // 2. Explicit Vercel production configuration resolves strictly to explicit_env with (default) DB
+  const prodCfg = getPublicFirebaseWebEnvConfig({
     NODE_ENV: 'production',
-    USE_FIREBASE_EMULATORS: 'true',
-    FIREBASE_API_KEY: 'AIzaSyFakeKey',
-    FIREBASE_PROJECT_ID: 'dormex-prod',
-    FIREBASE_APP_ID: '1:123456:web:abcdef',
+    FIREBASE_API_KEY: 'AIzaSyProdSyntheticKey',
+    FIREBASE_PROJECT_ID: 'dormex-sit',
+    FIREBASE_APP_ID: '1:740003635992:web:d3fb9370ca7540670f746d',
+    FIREBASE_DATABASE_URL: 'https://dormex-sit-default-rtdb.firebaseio.com',
+    FIREBASE_ADMIN_PROJECT_ID: 'dormex-sit',
+  });
+  assert.equal(prodCfg.configured, true);
+  assert.equal(prodCfg.environmentMode, 'explicit_env');
+  assert.equal(prodCfg.config?.projectId, 'dormex-sit');
+  assert.equal(prodCfg.config?.firestoreDatabaseId, '(default)');
+  assert.equal(prodCfg.rtdbConfigured, true);
+  assert.equal(prodCfg.projectMismatch, null);
+
+  // 3. Mismatched client vs Admin project IDs MUST fail closed everywhere
+  const mismatchWeb = getPublicFirebaseWebEnvConfig({
+    NODE_ENV: 'production',
+    FIREBASE_API_KEY: 'AIzaSyProdSyntheticKey',
+    FIREBASE_PROJECT_ID: 'project-alpha',
+    FIREBASE_APP_ID: '1:111:web:aaa',
+    FIREBASE_ADMIN_PROJECT_ID: 'project-beta',
+  });
+  assert.equal(mismatchWeb.configured, false);
+  assert.equal(mismatchWeb.config, null);
+  assert.deepEqual(mismatchWeb.projectMismatch, {
+    clientProjectId: 'project-alpha',
+    adminProjectId: 'project-beta',
+  });
+
+  const mismatchStartup = validateStartupConfiguration({
+    NODE_ENV: 'production',
+    FIREBASE_API_KEY: 'AIzaSyProdSyntheticKey',
+    FIREBASE_PROJECT_ID: 'project-alpha',
+    FIREBASE_APP_ID: '1:111:web:aaa',
+    FIREBASE_ADMIN_PROJECT_ID: 'project-beta',
+    FIREBASE_ADMIN_CLIENT_EMAIL: 'svc@project-beta.iam.gserviceaccount.com',
+    FIREBASE_ADMIN_PRIVATE_KEY: validPem,
     SESSION_SECRET: 'a9f4c28e7b110d5e83a91c4f62d8e0b7a3c1f94d8e2b5a6c',
     APP_URL: 'https://accommodation.example.edu',
   });
-  assert.equal(prodEmu.valid, false);
-  assert.ok(prodEmu.errors.some((e) => e.code === 'EMULATOR_FORBIDDEN_IN_PRODUCTION'));
+  assert.equal(mismatchStartup.valid, false);
+  assert.ok(mismatchStartup.errors.some((e) => e.code === 'FIREBASE_PROJECT_ID_MISMATCH'));
+
+  await assert.rejects(
+    () =>
+      getFirebaseAdminRuntime({
+        NODE_ENV: 'production',
+        FIREBASE_PROJECT_ID: 'project-alpha',
+        FIREBASE_ADMIN_PROJECT_ID: 'project-beta',
+        FIREBASE_ADMIN_CLIENT_EMAIL: 'svc@project-beta.iam.gserviceaccount.com',
+        FIREBASE_ADMIN_PRIVATE_KEY: validPem,
+      }),
+    (err: any) => err?.code === 'FIREBASE_PROJECT_ID_MISMATCH' && err?.status === 503
+  );
 });
+

@@ -127,13 +127,10 @@ All environment variables are authoritatively cataloged in `src/domain/envConfig
 
 | Variable | Purpose | Scope |
 |---|---|---|
-| `VITE_FIREBASE_API_KEY` / `AUTH_DOMAIN` / `PROJECT_ID` / `DATABASE_URL` / `APP_ID` | Public Firebase Web SDK identifiers (Firestore, RTDB, Auth) | Frontend (public) |
-| `VITE_USE_FIREBASE_EMULATORS` / `VITE_FIREBASE_EMULATOR_HOST` | Optional local Firebase Emulator Suite toggle & host (dev/CI only) | Frontend (public) |
-| `VITE_API_BASE_URL` | Optional API origin when pairing the SPA with a local or trusted server | Frontend (public) |
-| `SESSION_SECRET` | HMAC session & CSRF signing key (local/trusted server runtime) | Server |
-| `APP_URL` / `APP_ENV` | Canonical origin URL and environment marker (`development`, `staging`, `production`) | Server |
-| `OBJECT_STORAGE_*` | Optional S3-compatible file store (Firebase Storage requires Blaze billing) | Server |
-| `DEVELOPER_ADMIN_EMAIL` / `DEVELOPER_ADMIN_PASSWORD` | Optional server-side bootstrap owner credentials | Server |
+| `FIREBASE_API_KEY` / `PROJECT_ID` / `APP_ID` / `DATABASE_URL` | Public Firebase Web SDK identifiers (server-served via `GET /api/firebase-config`; zero `VITE_*`) | Server → Client (public) |
+| `FIREBASE_ADMIN_*` | Firebase Admin SDK credentials for Vercel Serverless Functions | Server secret |
+| `APP_URL` / `CRON_SECRET` | Canonical origin URL and bearer secret protecting `/api/cron/expire-turns` | Server |
+| `SESSION_SECRET` | HMAC session & CSRF signing key (Express production only) | Server secret |
 
 ---
 
@@ -160,7 +157,7 @@ npm run ci:verify         # Complete local CI gate
 ## 9. Deployment Architecture
 
 - **Branch Strategy**: Two permanent branches — `staging` (integration & manual QA) and `main` (production). Temporary feature branches merge via PR into `staging`, then promote manually via PR to `main` (zero auto-merge).
-  - **CI/CD**: GitHub Actions (`.github/workflows/ci.yml`, `security.yml`, `scheduled-maintenance.yml`) validates PRs and pushes using the Firebase Emulator Suite (`auth,firestore,database`) without duplicating Vercel deployments.
+  - **CI/CD**: GitHub Actions (`.github/workflows/ci.yml`, `security.yml`, `scheduled-maintenance.yml`) validates PRs and pushes without requiring Firebase secrets or Emulator Suite, and without duplicating Vercel deployments.
 - **Hosting Model**:
   - **Documentation Site (`docs/` → GitHub Pages)**: Hosted independently via `.github/workflows/deploy-docs.yml` (MkDocs Material) at `https://snehil-pandey.github.io/DORMEX-SIT/docs/` once GitHub Pages (**Source: GitHub Actions**) is enabled. Completely isolated from Vercel.
   - **Frontend SPA (`dist/`)**: Vercel (`vercel.json`).

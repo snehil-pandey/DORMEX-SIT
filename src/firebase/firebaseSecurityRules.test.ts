@@ -4,41 +4,28 @@
  *
  * Firebase Security Rules, RTDB Hardening & Spark Boundary Verification Suite.
  *
- * Dual-mode execution:
- * 1. Static / Offline Policy & Lifecycle Verification (always runs locally & in CI):
- *    - Validates `firebase.json`, `firestore.rules`, `firestore.indexes.json`,
- *      `database.rules.json`, `firebase-blueprint.json`, and `.github/workflows/ci.yml`
- *      project-ID consistency (`demo-dormex-rules-test`).
- *    - Asserts deny-by-default rules, zero broad parent grants, custom-claim RBAC
- *      (`accountCategory` + `canonicalRole`), UID binding, non-whitespace `displayName`,
- *      numeric server timestamp (`now`), strict `$other: false`, and Spark trust boundaries.
- *    - Verifies `createRealtimeEventDeduper` duplicate suppression, stale event dropping,
- *      monotonic versioning, and bounded memory without requiring Java.
- * 2. Live Firebase Emulator Integration Tests (runs automatically when
- *    `FIRESTORE_EMULATOR_HOST` and `FIREBASE_DATABASE_EMULATOR_HOST` are set, e.g.
- *    inside `firebase emulators:exec --project demo-dormex-rules-test --only auth,firestore,database`
- *    in GitHub Actions):
- *    - FAILS loudly instead of silently skipping when `REQUIRE_FIREBASE_EMULATOR=true`.
- *    - Tests RTDB and Firestore security boundaries SEPARATELY using `@firebase/rules-unit-testing`.
+ * Static / Offline Policy & Lifecycle Verification (always runs locally & in CI):
+ * - Validates `firebase.json` (no emulator suite config), `firestore.rules`,
+ *   `firestore.indexes.json`, `database.rules.json`, `firebase-blueprint.json`,
+ *   and `.github/workflows/ci.yml`.
+ * - Asserts deny-by-default rules, zero broad parent grants, custom-claim RBAC
+ *   (`accountCategory` + `canonicalRole`), UID binding, non-whitespace `displayName`,
+ *   numeric server timestamp (`now`), strict `$other: false`, and Spark trust boundaries.
+ * - Verifies `createRealtimeEventDeduper` duplicate suppression, stale event dropping,
+ *   monotonic versioning, and bounded memory.
+ *
+ * NOTE: Live Security Rules matrix enforcement (role-based read/write denials across
+ * Auth custom claims) requires explicit manual verification against an isolated test
+ * Firebase project with deployed rules — static checks alone do not prove live rules
+ * behavior.
  */
 
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
-import {
-  assertFails,
-  assertSucceeds,
-  initializeTestEnvironment,
-  type RulesTestEnvironment,
-} from '@firebase/rules-unit-testing';
-import { doc, getDoc, setDoc, updateDoc, deleteDoc } from 'firebase/firestore';
-import { get, ref, remove, serverTimestamp, set } from 'firebase/database';
 import { FIREBASE_SPARK_CAPABILITY_MATRIX } from '../lib/firebaseSparkGuards';
 import { assertSafeRtdbSegment, createRealtimeEventDeduper } from '../lib/firebaseRealtime';
-
-export const RULES_TEST_PROJECT_ID =
-  process.env.FIREBASE_RULES_TEST_PROJECT_ID || 'demo-dormex-rules-test';
 
 const ROOT = process.cwd();
 const firestoreRulesPath = path.join(ROOT, 'firestore.rules');
@@ -59,9 +46,7 @@ test('Firebase root config, rules, indexes, and blueprint exist and parse cleanl
   assert.equal(firebaseJson.firestore?.rules, 'firestore.rules');
   assert.equal(firebaseJson.firestore?.indexes, 'firestore.indexes.json');
   assert.equal(firebaseJson.database?.rules, 'database.rules.json');
-  assert.ok(firebaseJson.emulators?.auth?.port, 'Auth emulator port must be configured');
-  assert.ok(firebaseJson.emulators?.firestore?.port, 'Firestore emulator port must be configured');
-  assert.ok(firebaseJson.emulators?.database?.port, 'RTDB emulator port must be configured');
+  assert.equal(firebaseJson.emulators, undefined, 'firebase.json must not configure removed Firebase Emulator Suite');
 
   const rtdbRules = JSON.parse(fs.readFileSync(rtdbRulesPath, 'utf8'));
   assert.equal(rtdbRules.rules?.['.read'], false, 'RTDB root must deny reads by default');
@@ -80,23 +65,18 @@ test('Firebase root config, rules, indexes, and blueprint exist and parse cleanl
   );
 });
 
-test('CI workflow stays Firebase-independent and emulator project ID stays demo-scoped', () => {
+test('CI workflow stays Firebase-secret-independent and free of emulator jobs', () => {
   assert.ok(fs.existsSync(ciWorkflowPath), '.github/workflows/ci.yml must exist');
   const ciYaml = fs.readFileSync(ciWorkflowPath, 'utf8');
   assert.equal(
     ciYaml.includes('firebase-emulator-and-rules'),
     false,
-    'Ordinary CI validation must stay independent of Firebase Emulator Suite'
+    'CI workflow must not reference removed Firebase Emulator Suite jobs'
   );
   assert.equal(
     ciYaml.includes('FIREBASE_SERVICE_ACCOUNT'),
     false,
     'Ordinary CI validation must not require Firebase service-account secrets'
-  );
-  assert.equal(
-    RULES_TEST_PROJECT_ID.startsWith('demo-'),
-    true,
-    'Local emulator test project ID must use Firebase demo- prefix so production projects are never contacted'
   );
 });
 
@@ -227,385 +207,3 @@ test('RTDB path segment validator blocks traversal, slashes, empty, and oversize
     assert.throws(() => assertSafeRtdbSegment('scope', bad), /Invalid RTDB path segment/);
   }
 });
-
-const firestoreEmulatorHost = process.env.FIRESTORE_EMULATOR_HOST;
-const rtdbEmulatorHost = process.env.FIREBASE_DATABASE_EMULATOR_HOST;
-const authEmulatorHost = process.env.FIREBASE_AUTH_EMULATOR_HOST;
-const requireEmulator = process.env.REQUIRE_FIREBASE_EMULATOR === 'true';
-
-const emulatorReady = Boolean(firestoreEmulatorHost && rtdbEmulatorHost);
-if (requireEmulator && (!emulatorReady || !authEmulatorHost)) {
-  test('CI requires Auth, Firestore, and RTDB Emulator Suite hosts', () => {
-    assert.fail(
-      'REQUIRE_FIREBASE_EMULATOR=true, but FIREBASE_AUTH_EMULATOR_HOST / FIRESTORE_EMULATOR_HOST / FIREBASE_DATABASE_EMULATOR_HOST are not all set.'
-    );
-  });
-}
-
-async function createRulesTestEnv(): Promise<RulesTestEnvironment> {
-  const [fsHost, fsPortRaw] = firestoreEmulatorHost!.split(':');
-  const [dbHost, dbPortRaw] = rtdbEmulatorHost!.split(':');
-  return initializeTestEnvironment({
-    projectId: RULES_TEST_PROJECT_ID,
-    firestore: {
-      host: fsHost,
-      port: Number(fsPortRaw || 8080),
-      rules: fs.readFileSync(firestoreRulesPath, 'utf8'),
-    },
-    database: {
-      host: dbHost,
-      port: Number(dbPortRaw || 9000),
-      rules: fs.readFileSync(rtdbRulesPath, 'utf8'),
-    },
-  });
-}
-
-test(
-  'Live RTDB Emulator security rules matrix (reads, writes, validation, concurrency & lifecycle)',
-  {
-    skip: !emulatorReady
-      ? 'Firebase Emulator Suite not running in this environment (runs mandatorily in CI with REQUIRE_FIREBASE_EMULATOR=true).'
-      : false,
-  },
-  async () => {
-    const testEnv = await createRulesTestEnv();
-    try {
-      await testEnv.withSecurityRulesDisabled(async (ctx) => {
-        const db = ctx.database();
-        await set(ref(db, 'livePools/tenant_a/pool_1'), { waitingCount: 3, updatedAt: 100 });
-        await set(ref(db, 'livePools/tenant_b/pool_1'), { waitingCount: 5, updatedAt: 100 });
-        await set(ref(db, 'liveSeats/tenant_a/bldg_1'), { availableCount: 12, updatedAt: 100 });
-        await set(ref(db, 'userSignals/tenant_a/uid_stu_a'), { refreshAt: 100 });
-      });
-
-      const unauth = testEnv.unauthenticatedContext();
-      const studentA = testEnv.authenticatedContext('uid_stu_a', {
-        tenantId: 'tenant_a',
-        accountCategory: 'ORDINARY_USER',
-        canonicalRole: 'STUDENT',
-        studentId: 'stu_1',
-      });
-      const studentB = testEnv.authenticatedContext('uid_stu_b', {
-        tenantId: 'tenant_b',
-        accountCategory: 'ORDINARY_USER',
-        canonicalRole: 'STUDENT',
-        studentId: 'stu_2',
-      });
-      const officeA = testEnv.authenticatedContext('uid_off_a', {
-        tenantId: 'tenant_a',
-        accountCategory: 'OFFICE_PERSONNEL',
-        canonicalRole: 'HOSTEL_OFFICE',
-      });
-      const wardenA = testEnv.authenticatedContext('uid_wrd_a', {
-        tenantId: 'tenant_a',
-        accountCategory: 'OFFICE_PERSONNEL',
-        canonicalRole: 'WARDEN',
-      });
-      const bogusRoleStaffA = testEnv.authenticatedContext('uid_bad_role', {
-        tenantId: 'tenant_a',
-        accountCategory: 'OFFICE_PERSONNEL',
-        canonicalRole: 'UNAPPROVED_ROLE',
-      });
-      const missingTenantUser = testEnv.authenticatedContext('uid_no_tenant', {
-        accountCategory: 'ORDINARY_USER',
-        canonicalRole: 'STUDENT',
-      });
-
-      // --- Read Tests ---
-      await assertFails(get(ref(unauth.database(), 'livePools/tenant_a/pool_1')));
-      await assertFails(get(ref(unauth.database(), 'liveSeats/tenant_a/bldg_1')));
-      await assertFails(get(ref(unauth.database(), 'userSignals/tenant_a/uid_stu_a')));
-
-      await assertSucceeds(get(ref(studentA.database(), 'livePools/tenant_a/pool_1')));
-      await assertSucceeds(get(ref(studentA.database(), 'liveSeats/tenant_a/bldg_1')));
-      await assertSucceeds(get(ref(studentA.database(), 'userSignals/tenant_a/uid_stu_a')));
-
-      // Missing tenant claim, wrong tenant, cross-user userSignals & unmapped root path denied
-      await assertFails(get(ref(missingTenantUser.database(), 'livePools/tenant_a/pool_1')));
-      await assertFails(get(ref(missingTenantUser.database(), 'liveSeats/tenant_a/bldg_1')));
-      await assertFails(get(ref(missingTenantUser.database(), 'userSignals/tenant_a/uid_no_tenant')));
-      await assertFails(get(ref(studentA.database(), 'userSignals/tenant_a/uid_other')));
-      await assertFails(get(ref(studentA.database(), 'unmappedRoot/tenant_a/item_1')));
-
-      // Cross-tenant & unauthorized role reads denied
-      await assertFails(get(ref(studentB.database(), 'livePools/tenant_a/pool_1')));
-      await assertFails(get(ref(studentB.database(), 'liveSeats/tenant_a/bldg_1')));
-      await assertFails(get(ref(officeA.database(), 'livePools/tenant_b/pool_1')));
-      await assertFails(get(ref(studentA.database(), 'presence/tenant_a/floor_1/uid_off_a')));
-      await assertFails(get(ref(officeA.database(), 'userSignals/tenant_a/uid_stu_a')));
-      await assertFails(get(ref(bogusRoleStaffA.database(), 'presence/tenant_a/floor_1/uid_off_a')));
-
-      // Parent-level reads cannot bypass scoped authorization
-      await assertFails(get(ref(studentA.database(), 'livePools/tenant_a')));
-      await assertFails(get(ref(studentA.database(), 'liveSeats/tenant_a')));
-      await assertFails(get(ref(officeA.database(), 'presence/tenant_a')));
-      await assertFails(get(ref(officeA.database(), 'presence/tenant_a/floor_1')));
-      await assertFails(get(ref(studentA.database(), 'userSignals/tenant_a')));
-
-      // --- Write Tests ---
-      await assertFails(set(ref(studentA.database(), 'livePools/tenant_a/pool_1'), { waitingCount: 99 }));
-      await assertFails(set(ref(officeA.database(), 'livePools/tenant_a/pool_1'), { waitingCount: 99 }));
-      await assertFails(set(ref(officeA.database(), 'liveSeats/tenant_a/bldg_1'), { availableCount: 99 }));
-      await assertFails(set(ref(studentA.database(), 'userSignals/tenant_a/uid_stu_a'), { refreshAt: 999 }));
-
-      // Student & invalid-role staff denied presence writes; UID impersonation & cross-tenant denied
-      await assertFails(
-        set(ref(studentA.database(), 'presence/tenant_a/floor_1/uid_stu_a'), {
-          displayName: 'Student A',
-          updatedAt: serverTimestamp(),
-        })
-      );
-      await assertFails(
-        set(ref(bogusRoleStaffA.database(), 'presence/tenant_a/floor_1/uid_bad_role'), {
-          displayName: 'Bad Role',
-          updatedAt: serverTimestamp(),
-        })
-      );
-      await assertFails(
-        set(ref(officeA.database(), 'presence/tenant_a/floor_1/uid_wrd_a'), {
-          displayName: 'Impersonate Warden',
-          updatedAt: serverTimestamp(),
-        })
-      );
-      await assertFails(
-        set(ref(officeA.database(), 'presence/tenant_b/floor_1/uid_off_a'), {
-          displayName: 'Cross Tenant',
-          updatedAt: serverTimestamp(),
-        })
-      );
-
-      // Valid own presence write succeeds
-      const officePresenceRef = ref(officeA.database(), 'presence/tenant_a/floor_1/uid_off_a');
-      await assertSucceeds(
-        set(officePresenceRef, {
-          displayName: 'Office Coordinator',
-          updatedAt: serverTimestamp(),
-        })
-      );
-      await assertSucceeds(get(ref(wardenA.database(), 'presence/tenant_a/floor_1/uid_off_a')));
-
-      // Payload validation failures
-      await assertFails(
-        set(officePresenceRef, { displayName: 'Missing Timestamp' })
-      );
-      await assertFails(
-        set(officePresenceRef, { updatedAt: serverTimestamp() })
-      );
-      await assertFails(
-        set(officePresenceRef, { displayName: '   ', updatedAt: serverTimestamp() })
-      );
-      await assertFails(
-        set(officePresenceRef, { displayName: 'A'.repeat(121), updatedAt: serverTimestamp() })
-      );
-      await assertFails(
-        set(officePresenceRef, { displayName: 12345, updatedAt: serverTimestamp() })
-      );
-      await assertFails(
-        set(officePresenceRef, { displayName: 'Bad TS Type', updatedAt: 'now' })
-      );
-      await assertFails(
-        set(officePresenceRef, { displayName: 'Forged TS', updatedAt: Date.now() - 60_000 })
-      );
-      await assertFails(
-        set(officePresenceRef, {
-          displayName: 'Extra Field',
-          updatedAt: serverTimestamp(),
-          injectedRole: 'SUPER_ADMIN',
-        })
-      );
-
-      // --- Concurrency & Disconnect/Cleanup Lifecycle ---
-      const wardenPresenceRef = ref(wardenA.database(), 'presence/tenant_a/floor_1/uid_wrd_a');
-      await assertSucceeds(
-        Promise.all([
-          set(officePresenceRef, { displayName: 'Office Updated', updatedAt: serverTimestamp() }),
-          set(wardenPresenceRef, { displayName: 'Warden Active', updatedAt: serverTimestamp() }),
-        ])
-      );
-      // Repeated write + owner remove (matches onDisconnect().remove())
-      await assertSucceeds(
-        set(officePresenceRef, { displayName: 'Office Reconnected', updatedAt: serverTimestamp() })
-      );
-      await assertFails(remove(ref(wardenA.database(), 'presence/tenant_a/floor_1/uid_off_a')));
-      await assertSucceeds(remove(officePresenceRef));
-    } finally {
-      await testEnv.cleanup();
-    }
-  }
-);
-
-test(
-  'Live Firestore Emulator security rules matrix (independent from RTDB)',
-  {
-    skip: !emulatorReady
-      ? 'Firebase Emulator Suite not running in this environment (runs mandatorily in CI with REQUIRE_FIREBASE_EMULATOR=true).'
-      : false,
-  },
-  async () => {
-    const testEnv = await createRulesTestEnv();
-    try {
-      await testEnv.withSecurityRulesDisabled(async (ctx) => {
-        const db = ctx.firestore();
-        await setDoc(doc(db, 'tenants/tenant_a'), { tenantId: 'tenant_a', institutionName: 'Alpha' });
-        await setDoc(doc(db, 'tenants/tenant_a/seats/seat_1'), { tenantId: 'tenant_a', status: 'AVAILABLE' });
-        await setDoc(doc(db, 'tenants/tenant_b/seats/seat_2'), { tenantId: 'tenant_b', status: 'AVAILABLE' });
-        await setDoc(doc(db, 'tenants/tenant_a/students/stu_1'), {
-          id: 'stu_1',
-          tenantId: 'tenant_a',
-          isEligibleForAllocation: true,
-          assignedPriorityRank: 10,
-          quotaCategory: 'STANDARD',
-          allocatedSeatId: null,
-          documentsVerified: true,
-          applicationStatus: 'VERIFIED',
-          wishlistRoomNumbers: [],
-        });
-        await setDoc(doc(db, 'tenants/tenant_a/notifications/n_1'), {
-          tenantId: 'tenant_a',
-          recipientStudentId: 'stu_1',
-          read: false,
-        });
-        await setDoc(doc(db, 'tenants/tenant_a/auditEvents/ev_1'), { tenantId: 'tenant_a', eventHash: 'abc' });
-      });
-
-      const unauth = testEnv.unauthenticatedContext();
-      const studentA = testEnv.authenticatedContext('uid_stu_a', {
-        tenantId: 'tenant_a',
-        accountCategory: 'ORDINARY_USER',
-        canonicalRole: 'STUDENT',
-        studentId: 'stu_1',
-      });
-      const studentB = testEnv.authenticatedContext('uid_stu_b', {
-        tenantId: 'tenant_b',
-        accountCategory: 'ORDINARY_USER',
-        canonicalRole: 'STUDENT',
-        studentId: 'stu_2',
-      });
-      const officeA = testEnv.authenticatedContext('uid_off_a', {
-        tenantId: 'tenant_a',
-        accountCategory: 'OFFICE_PERSONNEL',
-        canonicalRole: 'HOSTEL_OFFICE',
-      });
-
-      // Unauthenticated & cross-tenant denied
-      await assertFails(getDoc(doc(unauth.firestore(), 'tenants/tenant_a/seats/seat_1')));
-      await assertSucceeds(getDoc(doc(studentA.firestore(), 'tenants/tenant_a/seats/seat_1')));
-      await assertFails(getDoc(doc(studentB.firestore(), 'tenants/tenant_a/seats/seat_1')));
-      await assertFails(getDoc(doc(officeA.firestore(), 'tenants/tenant_b/seats/seat_2')));
-
-      // Privileged writes blocked even for office staff
-      await assertFails(updateDoc(doc(studentA.firestore(), 'tenants/tenant_a/seats/seat_1'), { status: 'OCCUPIED' }));
-      await assertFails(updateDoc(doc(officeA.firestore(), 'tenants/tenant_a/seats/seat_1'), { status: 'OCCUPIED' }));
-      await assertFails(setDoc(doc(officeA.firestore(), 'tenants/tenant_a/waitingRoom/w1'), { tenantId: 'tenant_a' }));
-      await assertFails(deleteDoc(doc(officeA.firestore(), 'tenants/tenant_a/auditEvents/ev_1')));
-      await assertFails(setDoc(doc(officeA.firestore(), 'platform/settings'), { hacked: true }));
-
-      // Student preference update allowed; privilege escalation blocked
-      await assertSucceeds(
-        updateDoc(doc(studentA.firestore(), 'tenants/tenant_a/students/stu_1'), {
-          wishlistRoomNumbers: ['A-101'],
-        })
-      );
-      await assertFails(
-        updateDoc(doc(studentA.firestore(), 'tenants/tenant_a/students/stu_1'), {
-          assignedPriorityRank: 1,
-        })
-      );
-
-      // Notification read-only toggle allowed; extra field denied
-      await assertSucceeds(
-        updateDoc(doc(studentA.firestore(), 'tenants/tenant_a/notifications/n_1'), { read: true })
-      );
-      await assertFails(
-        updateDoc(doc(studentA.firestore(), 'tenants/tenant_a/notifications/n_1'), {
-          read: false,
-          title: 'Forged',
-        })
-      );
-
-      // Complaint creation rules
-      await assertSucceeds(
-        setDoc(doc(studentA.firestore(), 'tenants/tenant_a/complaints/c_ok'), {
-          id: 'c_ok',
-          tenantId: 'tenant_a',
-          studentId: 'stu_1',
-          status: 'OPEN',
-          category: 'MAINTENANCE',
-          title: 'Fan issue',
-          description: 'Ceiling fan wobble',
-          createdAt: '2026-12-26T00:00:00.000Z',
-        })
-      );
-      await assertFails(
-        setDoc(doc(studentA.firestore(), 'tenants/tenant_a/complaints/c_bad_status'), {
-          id: 'c_bad_status',
-          tenantId: 'tenant_a',
-          studentId: 'stu_1',
-          status: 'RESOLVED',
-          category: 'MAINTENANCE',
-          title: 'Escalated',
-          description: 'Should be rejected',
-          createdAt: '2026-12-26T00:00:00.000Z',
-        })
-      );
-      await assertFails(
-        setDoc(doc(studentA.firestore(), 'tenants/tenant_a/complaints/c_bad_category'), {
-          id: 'c_bad_category',
-          tenantId: 'tenant_a',
-          studentId: 'stu_1',
-          status: 'OPEN',
-          category: 'X'.repeat(80),
-          title: 'Too long category',
-          description: 'Should fail category length bound',
-          createdAt: '2026-12-26T00:00:00.000Z',
-        })
-      );
-      await assertFails(
-        setDoc(doc(studentA.firestore(), 'tenants/tenant_a/complaints/c_extra_field'), {
-          id: 'c_extra_field',
-          tenantId: 'tenant_a',
-          studentId: 'stu_1',
-          status: 'OPEN',
-          title: 'Extra field',
-          description: 'Should reject injected privilege field',
-          createdAt: '2026-12-26T00:00:00.000Z',
-          assignedByAdmin: true,
-        })
-      );
-      await assertFails(
-        setDoc(doc(studentA.firestore(), 'tenants/tenant_a/complaints/c_spoof_student'), {
-          id: 'c_spoof_student',
-          tenantId: 'tenant_a',
-          studentId: 'stu_other',
-          status: 'OPEN',
-          title: 'Spoofed studentId',
-          description: 'Cannot file complaint on behalf of another student',
-          createdAt: '2026-12-26T00:00:00.000Z',
-        })
-      );
-      await assertFails(
-        setDoc(doc(studentA.firestore(), 'tenants/tenant_a/complaints/c_missing_created'), {
-          id: 'c_missing_created',
-          tenantId: 'tenant_a',
-          studentId: 'stu_1',
-          status: 'OPEN',
-          title: 'Missing timestamp',
-          description: 'createdAt is required by firestore.rules',
-        })
-      );
-      await assertFails(
-        setDoc(doc(studentA.firestore(), 'tenants/tenant_a/complaints/c_short_title'), {
-          id: 'c_short_title',
-          tenantId: 'tenant_a',
-          studentId: 'stu_1',
-          status: 'OPEN',
-          title: 'Hi',
-          description: 'Title shorter than minimum bound of 3 chars',
-          createdAt: '2026-12-26T00:00:00.000Z',
-        })
-      );
-    } finally {
-      await testEnv.cleanup();
-    }
-  }
-);

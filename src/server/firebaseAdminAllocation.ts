@@ -193,6 +193,21 @@ export async function getFirebaseAdminRuntime(
     );
   }
 
+  const effectiveEnv = envOverride ?? process.env;
+  const explicitWebProjectId = (effectiveEnv.FIREBASE_PROJECT_ID || '').trim();
+  if (explicitWebProjectId && explicitWebProjectId !== cfg.projectId) {
+    console.error('[firebase-admin]', {
+      stage: 'ENV_VALIDATION',
+      code: 'FIREBASE_PROJECT_ID_MISMATCH',
+      message: 'FIREBASE_PROJECT_ID does not match FIREBASE_ADMIN_PROJECT_ID.',
+    });
+    throw new ServerlessHttpError(
+      'FIREBASE_PROJECT_ID_MISMATCH',
+      'Client FIREBASE_PROJECT_ID and server FIREBASE_ADMIN_PROJECT_ID must match.',
+      503
+    );
+  }
+
   if (cachedAdminBundle && cachedAdminBundle.projectId === cfg.projectId) {
     return { store: cachedAdminBundle.store, auth: cachedAdminBundle.auth };
   }

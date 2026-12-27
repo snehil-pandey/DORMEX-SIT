@@ -41,7 +41,7 @@
   ```bash
   npm run test:core
   ```
-- **Run Firebase Security Rules & Spark Guard Suite (use Firebase Emulator Suite for live rule assertions)**:
+- **Run Firebase Security Rules Static Validation & Spark Guard Suite**:
   ```bash
   npm run test:firebase-rules
   ```

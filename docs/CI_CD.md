@@ -24,7 +24,7 @@ All GitHub Actions workflows live in `.github/workflows/` and strictly comply wi
 | `FIREBASE_SERVICE_ACCOUNT_DORMEX_SIT` | `deploy-firebase-hosting.yml` | Service-account JSON granted least-privilege Firebase Hosting deployment IAM role (deployment only — not used by CI tests). Never committed to Git; written to a temporary `chmod 600` file and deleted via `trap`. |
 | `CRON_SECRET` *(deferred / optional)* | `scheduled-turns.yml` | Only required if you re-enable the scheduled sweep against a confirmed production backend URL. |
 
-> **Verification Trade-off:** Because `ci.yml` intentionally runs without Firebase Emulator Suite, CI statically validates `firestore.rules` and `database.rules.json` structure and invariants but cannot verify runtime authorization enforcement. Run `firebase emulators:exec --project demo-dormex-rules-test --only auth,firestore,database` locally (with Java 21) whenever changing security rules.
+> **Verification Trade-off:** Firebase Emulator Suite has been removed from this repository. CI statically validates `firestore.rules` and `database.rules.json` structure and invariants (`npm run test:firebase-rules`), which cannot prove live runtime authorization enforcement. Manually verify role-based rule assertions against an isolated non-production Firebase test project (such as the AI Studio project `spheric-freehold-9drm3`) with deployed rules whenever changing security rules.
 
 ## 3. Firebase Hosting Preview vs. Production Safety
 

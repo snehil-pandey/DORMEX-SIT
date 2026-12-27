@@ -50,14 +50,10 @@ Use separate Firebase projects and secrets between **Preview** and **Production*
 
 ---
 
-## 2. Local Development Variables (`.env`)
+## 2. AI Studio Development Preview vs. Local Express
 
-For isolated local Express development (`npm run dev`), **no variables are strictly required** (`NODE_ENV` defaults to `development`, `PORT` defaults to `3000`, and `SESSION_SECRET` generates an ephemeral in-memory key).
-
-| Variable | Scope | Format | Purpose |
-| :--- | :--- | :--- | :--- |
-| `USE_FIREBASE_EMULATORS` | Local/CI only | `true` \| `false` | Connects Auth (`9099`), Firestore (`8080`), and RTDB (`9000`) to local emulators. Keep unset/`false` in Vercel. |
-| `FIREBASE_EMULATOR_HOST` | Local/CI only | Loopback/hostname (default `127.0.0.1`) | Host interface for local Firebase emulators. |
+- **AI Studio development preview (`NODE_ENV=development`, non-Vercel):** Automatically reads the applet-bound `firebase-applet-config.json` (`spheric-freehold-9drm3`, Firestore DB `ai-studio-dormexconfigurab-c97f4991-af8a-43f8-a8d6-39864ec4c929`) when explicit `FIREBASE_*` env vars are unset. No emulator variables or production Admin credentials are required to start the preview.
+- **Vercel production (`NODE_ENV=production`):** Never reads `firebase-applet-config.json`. Requires explicit `FIREBASE_*` and `FIREBASE_ADMIN_*` variables targeting `dormex-sit`, and rejects any mismatch between `FIREBASE_PROJECT_ID` and `FIREBASE_ADMIN_PROJECT_ID`.
 
 ---
 
@@ -74,7 +70,8 @@ For isolated local Express development (`npm run dev`), **no variables are stric
 
 ## 4. Removed / Replaced Variables
 
-- **Replaced by non-`VITE_*` runtime config**: `VITE_FIREBASE_API_KEY`, `VITE_FIREBASE_PROJECT_ID`, `VITE_FIREBASE_APP_ID`, `VITE_FIREBASE_DATABASE_URL`, `VITE_USE_FIREBASE_EMULATORS`, `VITE_FIREBASE_EMULATOR_HOST`.
+- **Removed Firebase Emulator Suite vars**: `USE_FIREBASE_EMULATORS`, `FIREBASE_EMULATOR_HOST`, `VITE_USE_FIREBASE_EMULATORS`, `VITE_FIREBASE_EMULATOR_HOST`.
+- **Replaced by non-`VITE_*` runtime config**: `VITE_FIREBASE_API_KEY`, `VITE_FIREBASE_PROJECT_ID`, `VITE_FIREBASE_APP_ID`, `VITE_FIREBASE_DATABASE_URL`.
 - **Auto-derived / unused**: `VITE_FIREBASE_AUTH_DOMAIN`, `FIREBASE_AUTH_DOMAIN`, `VITE_FIREBASE_MESSAGING_SENDER_ID`, `VITE_API_BASE_URL`.
 - **MongoDB / PostgreSQL / Cloud Run**: `DATABASE_URL`, `MONGODB_URI`, `MONGODB_TEST_URI`, `AUTO_MIGRATE_ON_STARTUP`, `K_SERVICE`, `PROD_APP_URL`.
 - **GitHub App & Webhooks**: `GITHUB_REPOSITORY`, `GITHUB_APP_ID`, `GITHUB_PRIVATE_KEY`, `GITHUB_APP_INSTALLATION_ID`, `GITHUB_WEBHOOK_SECRET`, `GITHUB_APP_TOKEN`, `GITHUB_TOKEN`, `GITHUB_BASE_BRANCH`, `GITHUB_BRANCH`.

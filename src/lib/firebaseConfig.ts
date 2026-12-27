@@ -18,21 +18,29 @@ export interface FirebasePublicConfig {
   databaseURL: string;
   projectId: string;
   appId: string;
+  firestoreDatabaseId?: string;
 }
+
+export type FirebaseClientEnvironmentMode =
+  | 'explicit_env'
+  | 'aistudio_applet_config'
+  | 'unconfigured';
 
 export interface FirebaseConfigStatus {
   configured: boolean;
-  useEmulators: boolean;
-  emulatorHost: string;
+  environmentMode: FirebaseClientEnvironmentMode;
+  rtdbConfigured: boolean;
   missingFields: string[];
+  projectMismatch: { clientProjectId: string; adminProjectId: string } | null;
   config: FirebasePublicConfig | null;
 }
 
 const DEFAULT_UNCONFIGURED_STATUS: FirebaseConfigStatus = {
   configured: false,
-  useEmulators: false,
-  emulatorHost: '127.0.0.1',
+  environmentMode: 'unconfigured',
+  rtdbConfigured: false,
   missingFields: ['FIREBASE_API_KEY', 'FIREBASE_PROJECT_ID', 'FIREBASE_APP_ID'],
+  projectMismatch: null,
   config: null,
 };
 
@@ -66,28 +74,57 @@ export async function loadRuntimeFirebaseConfig(
         return runtimeStatus;
       }
       const payload = (await response.json()) as Partial<FirebaseConfigStatus>;
-      if (payload.configured && payload.config?.apiKey && payload.config?.projectId && payload.config?.appId) {
+      const envMode: FirebaseClientEnvironmentMode =
+        payload.environmentMode === 'explicit_env' ||
+        payload.environmentMode === 'aistudio_applet_config'
+          ? payload.environmentMode
+          : 'unconfigured';
+      const mismatch =
+        payload.projectMismatch &&
+        typeof payload.projectMismatch.clientProjectId === 'string' &&
+        typeof payload.projectMismatch.adminProjectId === 'string'
+          ? payload.projectMismatch
+          : null;
+
+      if (
+        !mismatch &&
+        payload.configured &&
+        payload.config?.apiKey &&
+        payload.config?.projectId &&
+        payload.config?.appId
+      ) {
+        const databaseURL = payload.config.databaseURL || '';
+        const firestoreDatabaseId =
+          typeof payload.config.firestoreDatabaseId === 'string' &&
+          payload.config.firestoreDatabaseId.trim()
+            ? payload.config.firestoreDatabaseId.trim()
+            : '(default)';
         runtimeStatus = {
           configured: true,
-          useEmulators: Boolean(payload.useEmulators),
-          emulatorHost: payload.emulatorHost || '127.0.0.1',
+          environmentMode: envMode === 'unconfigured' ? 'explicit_env' : envMode,
+          rtdbConfigured: Boolean(databaseURL),
           missingFields: [],
+          projectMismatch: null,
           config: {
             apiKey: payload.config.apiKey,
             authDomain: payload.config.authDomain || `${payload.config.projectId}.firebaseapp.com`,
-            databaseURL: payload.config.databaseURL || '',
+            databaseURL,
             projectId: payload.config.projectId,
             appId: payload.config.appId,
+            firestoreDatabaseId,
           },
         };
       } else {
         runtimeStatus = {
           configured: false,
-          useEmulators: Boolean(payload.useEmulators),
-          emulatorHost: payload.emulatorHost || '127.0.0.1',
+          environmentMode: envMode,
+          rtdbConfigured: false,
           missingFields: Array.isArray(payload.missingFields)
             ? payload.missingFields
-            : DEFAULT_UNCONFIGURED_STATUS.missingFields,
+            : mismatch
+              ? []
+              : DEFAULT_UNCONFIGURED_STATUS.missingFields,
+          projectMismatch: mismatch,
           config: null,
         };
       }

@@ -108,7 +108,6 @@ export class DurableTransactionalRepository implements PlatformRepository {
     this.state.storageCapabilities = buildRuntimeStorageCapabilities({
       firebaseConfigured: diag.configured,
       firebaseProjectIdRedacted: diag.projectIdRedacted,
-      usingEmulators: diag.usingEmulators,
     });
     return diag;
   }

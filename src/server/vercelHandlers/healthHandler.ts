@@ -8,6 +8,7 @@
 import {
   applyCorsAndCheckOrigin,
   getFirebaseAdminEnvConfig,
+  getPublicFirebaseWebEnvConfig,
   sendJson,
   type VercelLikeRequest,
   type VercelLikeResponse,
@@ -26,11 +27,14 @@ export async function handleHealth(
 
   applyCorsAndCheckOrigin(req, res);
   const adminCfg = getFirebaseAdminEnvConfig();
+  const webCfg = getPublicFirebaseWebEnvConfig();
 
   sendJson(res, 200, {
-    ok: true,
+    ok: !webCfg.projectMismatch,
     runtime: 'vercel_serverless',
     provider: 'firebase',
+    firebaseEnvironmentMode: webCfg.environmentMode,
+    firebaseProjectMismatch: Boolean(webCfg.projectMismatch),
     firebaseAdminConfigured: adminCfg.configured,
     missingAdminVariables: adminCfg.missingFields,
     firebaseAdminPrivateKeyFormat: adminCfg.privateKeyFormat,

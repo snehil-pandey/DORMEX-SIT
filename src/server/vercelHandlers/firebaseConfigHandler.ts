@@ -29,11 +29,12 @@ export async function handleFirebaseConfig(
   const publicCfg = getPublicFirebaseWebEnvConfig();
 
   sendJson(res, 200, {
-    ok: true,
+    ok: !publicCfg.projectMismatch,
     configured: publicCfg.configured,
-    useEmulators: publicCfg.useEmulators,
-    emulatorHost: publicCfg.emulatorHost,
+    environmentMode: publicCfg.environmentMode,
+    rtdbConfigured: publicCfg.rtdbConfigured,
     missingFields: publicCfg.missingFields,
+    projectMismatch: publicCfg.projectMismatch,
     config: publicCfg.config,
   });
 }

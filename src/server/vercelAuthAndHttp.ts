@@ -14,6 +14,8 @@
  */
 
 import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 
 export interface VercelLikeRequest extends IncomingMessage {
@@ -408,99 +410,163 @@ export function getFirebaseAdminEnvConfig(
   };
 }
 
+export type FirebaseEnvironmentMode =
+  | 'explicit_env'
+  | 'aistudio_applet_config'
+  | 'unconfigured';
+
+export interface PublicFirebaseWebConfigPayload {
+  apiKey: string;
+  authDomain: string;
+  projectId: string;
+  appId: string;
+  databaseURL: string;
+  firestoreDatabaseId: string;
+}
+
+export interface PublicFirebaseWebEnvConfigResult {
+  configured: boolean;
+  environmentMode: FirebaseEnvironmentMode;
+  rtdbConfigured: boolean;
+  missingFields: string[];
+  projectMismatch: { clientProjectId: string; adminProjectId: string } | null;
+  config: PublicFirebaseWebConfigPayload | null;
+}
+
+const isPlaceholderValue = (v: string): boolean => !v || /^your[-_]/i.test(v);
+
+function loadAiStudioAppletFirebaseConfig(): PublicFirebaseWebConfigPayload | null {
+  const candidatePath = path.resolve(process.cwd(), 'firebase-applet-config.json');
+  try {
+    if (!fs.existsSync(candidatePath)) return null;
+    const raw = JSON.parse(fs.readFileSync(candidatePath, 'utf8')) as Record<string, unknown>;
+    const apiKey = typeof raw.apiKey === 'string' ? raw.apiKey.trim() : '';
+    const projectId = typeof raw.projectId === 'string' ? raw.projectId.trim() : '';
+    const appId = typeof raw.appId === 'string' ? raw.appId.trim() : '';
+    const authDomain =
+      typeof raw.authDomain === 'string' && raw.authDomain.trim()
+        ? raw.authDomain.trim()
+        : `${projectId}.firebaseapp.com`;
+    const databaseURL = typeof raw.databaseURL === 'string' ? raw.databaseURL.trim() : '';
+    const firestoreDatabaseId =
+      typeof raw.firestoreDatabaseId === 'string' && raw.firestoreDatabaseId.trim()
+        ? raw.firestoreDatabaseId.trim()
+        : '(default)';
+
+    if (
+      isPlaceholderValue(apiKey) ||
+      isPlaceholderValue(projectId) ||
+      isPlaceholderValue(appId) ||
+      projectId === 'remixed-project-id' ||
+      firestoreDatabaseId === 'remixed-firestore-database-id'
+    ) {
+      return null;
+    }
+
+    return {
+      apiKey,
+      authDomain,
+      projectId,
+      appId,
+      databaseURL,
+      firestoreDatabaseId,
+    };
+  } catch {
+    return null;
+  }
+}
+
 /**
- * Reads public Firebase Web SDK identifiers strictly from server-side non-VITE_*
- * environment variables so zero VITE_* variables are required in Vercel or builds.
- * Never returns private keys, service-account emails, or CRON_SECRET.
+ * Reads public Firebase Web SDK identifiers with strict environment separation:
+ * 1. Explicit env vars (`FIREBASE_API_KEY`, `FIREBASE_PROJECT_ID`, `FIREBASE_APP_ID`,
+ *    optional `FIREBASE_DATABASE_URL`) — always used on Vercel production/preview.
+ * 2. Bound AI Studio `firebase-applet-config.json` — ONLY in non-production, non-Vercel
+ *    runtimes when no explicit `FIREBASE_*` env vars are set and `envOverride` is omitted.
+ *
+ * Never falls back between different Firebase projects, never uses `firebase-applet-config.json`
+ * in production, and never exposes private keys, service-account emails, or CRON_SECRET.
  */
 export function getPublicFirebaseWebEnvConfig(
   envOverride?: Record<string, string | undefined>
-): {
-  configured: boolean;
-  useEmulators: boolean;
-  emulatorHost: string;
-  missingFields: string[];
-  config: {
-    apiKey: string;
-    authDomain: string;
-    projectId: string;
-    appId: string;
-    databaseURL: string;
-  } | null;
-} {
-  const apiKey = (
-    (envOverride ? envOverride.FIREBASE_API_KEY : process.env.FIREBASE_API_KEY) || ''
-  ).trim();
-  const projectId = (
-    (envOverride
-      ? envOverride.FIREBASE_PROJECT_ID || envOverride.FIREBASE_ADMIN_PROJECT_ID
-      : process.env.FIREBASE_PROJECT_ID || process.env.FIREBASE_ADMIN_PROJECT_ID) || ''
-  ).trim();
-  const appId = (
-    (envOverride ? envOverride.FIREBASE_APP_ID : process.env.FIREBASE_APP_ID) || ''
-  ).trim();
-  const databaseURL = (
-    (envOverride
-      ? envOverride.FIREBASE_DATABASE_URL || envOverride.FIREBASE_ADMIN_DATABASE_URL
-      : process.env.FIREBASE_DATABASE_URL || process.env.FIREBASE_ADMIN_DATABASE_URL) || ''
-  ).trim();
-  const isProd =
-    ((envOverride ? envOverride.NODE_ENV : process.env.NODE_ENV) || '')
-      .trim()
-      .toLowerCase() === 'production';
-  const useEmulators =
-    !isProd &&
-    ((envOverride ? envOverride.USE_FIREBASE_EMULATORS : process.env.USE_FIREBASE_EMULATORS) || '')
-      .trim()
-      .toLowerCase() === 'true';
-  const emulatorHost =
-    ((envOverride ? envOverride.FIREBASE_EMULATOR_HOST : process.env.FIREBASE_EMULATOR_HOST) || '')
-      .trim() || '127.0.0.1';
+): PublicFirebaseWebEnvConfigResult {
+  const env = envOverride ?? process.env;
+  const apiKey = (env.FIREBASE_API_KEY || '').trim();
+  const explicitWebProjectId = (env.FIREBASE_PROJECT_ID || '').trim();
+  const explicitAdminProjectId = (env.FIREBASE_ADMIN_PROJECT_ID || '').trim();
+  const projectId = explicitWebProjectId || explicitAdminProjectId;
+  const appId = (env.FIREBASE_APP_ID || '').trim();
+  const databaseURL = (env.FIREBASE_DATABASE_URL || env.FIREBASE_ADMIN_DATABASE_URL || '').trim();
+  const isProd = (env.NODE_ENV || '').trim().toLowerCase() === 'production';
+  const isVercel = Boolean((env.VERCEL || env.VERCEL_ENV || '').trim());
 
-  const isPlaceholder = (v: string) => !v || /^your[-_]/i.test(v);
-
-  if (useEmulators && !isPlaceholder(projectId)) {
+  // Hard guard: never silently mix distinct client and Admin SDK Firebase projects.
+  if (
+    !isPlaceholderValue(explicitWebProjectId) &&
+    !isPlaceholderValue(explicitAdminProjectId) &&
+    explicitWebProjectId !== explicitAdminProjectId
+  ) {
     return {
-      configured: true,
-      useEmulators: true,
-      emulatorHost,
+      configured: false,
+      environmentMode: 'explicit_env',
+      rtdbConfigured: false,
       missingFields: [],
-      config: {
-        apiKey: apiKey || 'demo-emulator-api-key',
-        authDomain: `${projectId}.firebaseapp.com`,
-        projectId,
-        appId: appId || `1:000000000000:web:${projectId}`,
-        databaseURL: databaseURL || `http://${emulatorHost}:9000?ns=${projectId}-default-rtdb`,
+      projectMismatch: {
+        clientProjectId: explicitWebProjectId,
+        adminProjectId: explicitAdminProjectId,
       },
+      config: null,
     };
   }
 
+  const hasAnyExplicitFirebaseEnv = Boolean(
+    apiKey || explicitWebProjectId || explicitAdminProjectId || appId || databaseURL
+  );
+
+  // AI Studio development binding: ONLY when non-production, non-Vercel, no envOverride,
+  // and no explicit FIREBASE_* env vars are overriding the environment.
+  if (!envOverride && !isProd && !isVercel && !hasAnyExplicitFirebaseEnv) {
+    const appletConfig = loadAiStudioAppletFirebaseConfig();
+    if (appletConfig) {
+      return {
+        configured: true,
+        environmentMode: 'aistudio_applet_config',
+        rtdbConfigured: Boolean(appletConfig.databaseURL),
+        missingFields: [],
+        projectMismatch: null,
+        config: appletConfig,
+      };
+    }
+  }
+
   const missingFields: string[] = [];
-  if (isPlaceholder(apiKey)) missingFields.push('FIREBASE_API_KEY');
-  if (isPlaceholder(projectId)) missingFields.push('FIREBASE_PROJECT_ID');
-  if (isPlaceholder(appId)) missingFields.push('FIREBASE_APP_ID');
+  if (isPlaceholderValue(apiKey)) missingFields.push('FIREBASE_API_KEY');
+  if (isPlaceholderValue(projectId)) missingFields.push('FIREBASE_PROJECT_ID');
+  if (isPlaceholderValue(appId)) missingFields.push('FIREBASE_APP_ID');
 
   if (missingFields.length > 0) {
     return {
       configured: false,
-      useEmulators: false,
-      emulatorHost,
+      environmentMode: 'unconfigured',
+      rtdbConfigured: false,
       missingFields,
+      projectMismatch: null,
       config: null,
     };
   }
 
   return {
     configured: true,
-    useEmulators: false,
-    emulatorHost,
+    environmentMode: 'explicit_env',
+    rtdbConfigured: Boolean(databaseURL),
     missingFields: [],
+    projectMismatch: null,
     config: {
       apiKey,
       authDomain: `${projectId}.firebaseapp.com`,
       projectId,
       appId,
       databaseURL,
+      firestoreDatabaseId: '(default)',
     },
   };
 }

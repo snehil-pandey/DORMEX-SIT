@@ -496,11 +496,12 @@ export async function createDormexServer(options?: {
     const publicCfg = getPublicFirebaseWebEnvConfig();
     res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
     res.status(200).json({
-      ok: true,
+      ok: !publicCfg.projectMismatch,
       configured: publicCfg.configured,
-      useEmulators: publicCfg.useEmulators,
-      emulatorHost: publicCfg.emulatorHost,
+      environmentMode: publicCfg.environmentMode,
+      rtdbConfigured: publicCfg.rtdbConfigured,
       missingFields: publicCfg.missingFields,
+      projectMismatch: publicCfg.projectMismatch,
       config: publicCfg.config,
     });
   });
@@ -508,13 +509,18 @@ export async function createDormexServer(options?: {
   // Firebase Configuration Diagnostic (Returns ONLY safe non-secret flags; zero credentials)
   app.get('/api/diagnostics/firebase', (_req: Request, res: Response) => {
     const diag = repository.getPersistenceDiagnostics();
+    const publicCfg = getPublicFirebaseWebEnvConfig();
+    const activeProjectId = publicCfg.config?.projectId || null;
     res.status(isShuttingDown ? 503 : 200).json({
-      ok: !isShuttingDown,
+      ok: !isShuttingDown && !publicCfg.projectMismatch,
       provider: 'firebase',
-      configured: diag.configured,
+      environmentMode: publicCfg.environmentMode,
+      configured: diag.configured || publicCfg.configured,
       connected: diag.connected,
-      emulatorMode: diag.usingEmulators,
-      projectIdRedacted: diag.projectIdRedacted,
+      rtdbConfigured: publicCfg.rtdbConfigured,
+      firestoreDatabaseId: publicCfg.config?.firestoreDatabaseId || null,
+      projectMismatch: Boolean(publicCfg.projectMismatch),
+      projectIdRedacted: diag.projectIdRedacted || (activeProjectId ? `${activeProjectId.slice(0, 4)}***` : null),
       timestamp: new Date().toISOString(),
     });
   });
@@ -3700,7 +3706,6 @@ export async function createDormexServer(options?: {
           provider: 'firebase',
           configured: diag.configured,
           connected: diag.connected,
-          emulatorMode: diag.usingEmulators,
           projectIdRedacted: diag.projectIdRedacted,
           appliedMigrations: diag.appliedMigrations,
           collectionCount: collectionSummaries.length,

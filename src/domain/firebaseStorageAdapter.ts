@@ -123,7 +123,6 @@ export const FIREBASE_SCHEMA_MIGRATIONS: readonly FirebaseSchemaMigration[] = [
 export interface FirebaseConnectionDiagnostics {
   configured: boolean;
   connected: boolean;
-  usingEmulators: boolean;
   projectIdRedacted: string | null;
   databaseMode: 'firebase_client_sdk' | 'isolated_local_test';
   appliedMigrations: Array<{ version: string; appliedAt: string }>;
@@ -133,13 +132,11 @@ export interface FirebaseConnectionDiagnostics {
 
 export function buildFirebaseDiagnostics(): FirebaseConnectionDiagnostics {
   const projectId = (process.env.FIREBASE_PROJECT_ID || process.env.FIREBASE_ADMIN_PROJECT_ID || '').trim();
-  const useEmulators = (process.env.USE_FIREBASE_EMULATORS || '').trim().toLowerCase() === 'true';
   const configured = Boolean(projectId && !/^your[-_]/i.test(projectId));
 
   return {
     configured,
     connected: false, // Server-side Admin SDK intentionally absent under zero-billing Spark target
-    usingEmulators: configured && useEmulators,
     projectIdRedacted: configured ? `${projectId.slice(0, 4)}***` : null,
     databaseMode: 'isolated_local_test',
     appliedMigrations: FIREBASE_SCHEMA_MIGRATIONS.map((m) => ({
