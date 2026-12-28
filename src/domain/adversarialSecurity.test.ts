@@ -35,8 +35,6 @@ import { createDormexServer } from '../../server';
 import { createCleanSystemConfigurationState, createInitialPlatformState } from './seed';
 import { appendAuditEvent, redactAuditRecord, verifyAuditChain } from './auditChain';
 import {
-  approveAuthorityAssignment,
-  approveTemporaryDelegation,
   authorizeMultiRoleOperation,
   computeEffectivePermissionsForUser,
   createScopedTemporaryDelegation,
@@ -51,12 +49,6 @@ import {
   sendSeparatedNotification,
   upsertResourceGovernance,
 } from './governanceEngine';
-import {
-  configureHierarchySchema,
-  linkBuildingToHierarchy,
-  upsertCampusNode,
-  upsertOrgUnitNode,
-} from './hierarchyEngine';
 import { sanitizeImportedSvg, saveFloorPlanRevisionDraft } from './revisionEngine';
 import { executeAuthorizedFilterQuery, exportFilteredQueryToCsv } from './filterEngine';
 import { ObjectStorageService } from './objectStorage';
@@ -209,7 +201,7 @@ async function provisionTwoIndependentInstitutions(baseUrl: string) {
 test('Part B: Multi-tenant isolation attacks across two independently provisioned institutions', async () => {
   const harness = await createIsolatedServerHarness(false);
   try {
-    const { devCookie, devCsrf, alpha, beta } = await provisionTwoIndependentInstitutions(harness.baseUrl);
+    const { devCookie, alpha, beta } = await provisionTwoIndependentInstitutions(harness.baseUrl);
 
     // 1. Alpha creates a building + office staff + student
     const bldgRes = await fetch(`${harness.baseUrl}/api/v1/institutions/${alpha.tenantId}/buildings/proposals`, {

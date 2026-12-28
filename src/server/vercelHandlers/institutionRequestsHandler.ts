@@ -20,6 +20,7 @@ import {
   type VercelLikeResponse,
 } from '../vercelAuthAndHttp.js';
 import { getFirebaseAdminRuntime } from '../firebaseAdminAllocation.js';
+import { createLinkedApprovalForAccessRequestTx } from './developerLifecycleHandler.js';
 import { extractQueryParam, handlePreflight, safeDecodePathSegment } from './routeUtils.js';
 
 const RESERVED_SLUGS = new Set([
@@ -194,6 +195,7 @@ export async function handleSubmitInstitutionRequest(
       };
 
       tx.set(`institutionAccessRequests/${reqId}`, record);
+      createLinkedApprovalForAccessRequestTx(tx, record);
       return record;
     });
   } catch (err) {

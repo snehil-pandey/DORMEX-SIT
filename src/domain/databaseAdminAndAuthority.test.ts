@@ -19,7 +19,6 @@ import { createDormexServer } from '../../server';
 import { runDataIntegrityChecks } from './databaseAdminEngine';
 import { createCleanSystemConfigurationState } from './seed';
 import {
-  configureTenantUserOnboardingPolicy,
   createOrdinaryUserAccount,
   setRoleStatusInStudio,
   upsertRoleInThreeTierStudio,

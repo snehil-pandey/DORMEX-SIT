@@ -13,7 +13,7 @@
  */
 
 import crypto from 'crypto';
-import express, { Express, NextFunction, Request, Response } from 'express';
+import { Express, NextFunction, Request, Response } from 'express';
 import {
   appendAuditEvent,
   approveRoomChangeTransfer,

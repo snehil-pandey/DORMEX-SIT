@@ -59,6 +59,10 @@
       "destination": "/api/auth?__route=/api/v1/auth/session"
     },
     {
+      "source": "/api/v1/auth/logout",
+      "destination": "/api/auth?__route=/api/v1/auth/logout"
+    },
+    {
       "source": "/api/v1/developer/auth/status",
       "destination": "/api/auth?__route=/api/v1/developer/auth/status"
     },
@@ -73,6 +77,10 @@
     {
       "source": "/api/v1/developer/auth/logout",
       "destination": "/api/auth?__route=/api/v1/developer/auth/logout"
+    },
+    {
+      "source": "/api/v1/developer/auth/accept-invite",
+      "destination": "/api/auth?__route=/api/v1/developer/auth/accept-invite"
     },
     {
       "source": "/api/allocation/waiting-room",
@@ -115,12 +123,48 @@
       "destination": "/api/admin?__route=/api/v1/developer/requests"
     },
     {
+      "source": "/api/v1/developer/requests/:requestId",
+      "destination": "/api/admin?__route=/api/v1/developer/requests/:requestId"
+    },
+    {
+      "source": "/api/v1/developer/requests/:requestId/sync-github",
+      "destination": "/api/admin?__route=/api/v1/developer/requests/:requestId/sync-github"
+    },
+    {
+      "source": "/api/developer/export-json",
+      "destination": "/api/admin?__route=/api/developer/export-json"
+    },
+    {
       "source": "/api/v1/developer/modules",
       "destination": "/api/admin?__route=/api/v1/developer/modules"
     },
     {
       "source": "/api/v1/developer/audit",
       "destination": "/api/admin?__route=/api/v1/developer/audit"
+    },
+    {
+      "source": "/api/v1/developer/templates",
+      "destination": "/api/admin?__route=/api/v1/developer/templates"
+    },
+    {
+      "source": "/api/v1/developer/support-access",
+      "destination": "/api/admin?__route=/api/v1/developer/support-access"
+    },
+    {
+      "source": "/api/v1/developer/institutions/:tenantId/support-access/request",
+      "destination": "/api/admin?__route=/api/v1/developer/institutions/:tenantId/support-access/request"
+    },
+    {
+      "source": "/api/v1/developer/institutions/:tenantId/suspend",
+      "destination": "/api/admin?__route=/api/v1/developer/institutions/:tenantId/suspend"
+    },
+    {
+      "source": "/api/v1/developer/institutions/:tenantId/activate",
+      "destination": "/api/admin?__route=/api/v1/developer/institutions/:tenantId/activate"
+    },
+    {
+      "source": "/api/v1/developer/institutions/:tenantId/handover/:action",
+      "destination": "/api/admin?__route=/api/v1/developer/institutions/:tenantId/handover/:action"
     },
     {
       "source": "/api/v1/developer/control-plane/:path*",

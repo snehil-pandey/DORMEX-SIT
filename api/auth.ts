@@ -12,6 +12,7 @@
 
 import {
   handleServerlessError,
+  sendJson,
   type VercelLikeRequest,
   type VercelLikeResponse,
 } from '../src/server/vercelAuthAndHttp.js';
@@ -35,6 +36,10 @@ export default async function handler(
       await handleAuthSession(req, res);
       return;
     }
+    if (pathname === '/api/v1/auth/logout') {
+      await handleDeveloperAuthLogout(req, res);
+      return;
+    }
     if (pathname === '/api/v1/developer/auth/status') {
       await handleDeveloperAuthStatus(req, res);
       return;
@@ -49,6 +54,17 @@ export default async function handler(
     }
     if (pathname === '/api/v1/developer/auth/logout') {
       await handleDeveloperAuthLogout(req, res);
+      return;
+    }
+    if (pathname === '/api/v1/developer/auth/accept-invite') {
+      sendJson(res, 400, {
+        ok: false,
+        error: {
+          code: 'FIREBASE_AUTH_REQUIRED',
+          message:
+            'Platform developer invitations are activated through verified Firebase Authentication. Ask the Platform Owner to provision your Firebase Auth email account and sign in on the Developer Login tab.',
+        },
+      });
       return;
     }
 

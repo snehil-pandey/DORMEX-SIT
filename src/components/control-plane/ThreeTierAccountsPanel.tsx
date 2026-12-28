@@ -26,6 +26,16 @@ const SAMPLE_USERS_CSV = `name,email,registrationNumber,yearNumber,department
 Aarav Sharma,aarav.sharma@campus.edu,1SI25CS101,1,Computer Science
 Diya Nair,diya.nair@campus.edu,1SI25EC102,1,Electronics`;
 
+async function parseJsonSafe(res: Response): Promise<any> {
+  const raw = await res.text();
+  if (!raw) return null;
+  try {
+    return JSON.parse(raw);
+  } catch {
+    return null;
+  }
+}
+
 export const ThreeTierAccountsPanel: React.FC<ThreeTierAccountsPanelProps> = ({
   mode,
   csrfToken,
@@ -96,10 +106,28 @@ export const ThreeTierAccountsPanel: React.FC<ThreeTierAccountsPanelProps> = ({
           { credentials: 'include' }
         ),
       ]);
-      const instRolesData = await instRolesRes.json();
-      const catRolesData = await catRolesRes.json();
-      if (instRolesRes.ok && instRolesData.ok) setInstitutionalRoles(instRolesData.roles || []);
-      if (catRolesRes.ok && catRolesData.ok) setUserCategoryRoles(catRolesData.roles || []);
+      const [instRolesData, catRolesData] = await Promise.all([
+        parseJsonSafe(instRolesRes),
+        parseJsonSafe(catRolesRes),
+      ]);
+      if (!instRolesRes.ok || !instRolesData?.ok) {
+        onNotify(
+          'err',
+          instRolesData?.error?.message ||
+            `Failed to load institutional roles (HTTP ${instRolesRes.status}).`
+        );
+      } else {
+        setInstitutionalRoles(instRolesData.roles || []);
+      }
+      if (!catRolesRes.ok || !catRolesData?.ok) {
+        onNotify(
+          'err',
+          catRolesData?.error?.message ||
+            `Failed to load user category roles (HTTP ${catRolesRes.status}).`
+        );
+      } else {
+        setUserCategoryRoles(catRolesData.roles || []);
+      }
 
       if (mode === 'office-personnel') {
         const [perRes, hierRes] = await Promise.all([
@@ -112,17 +140,38 @@ export const ThreeTierAccountsPanel: React.FC<ThreeTierAccountsPanelProps> = ({
             { credentials: 'include' }
           ),
         ]);
-        const perData = await perRes.json();
-        const hierData = await hierRes.json();
-        if (perRes.ok && perData.ok) setPersonnel(perData.officePersonnel || []);
-        if (hierRes.ok && hierData.ok) setBuildings(hierData.buildings || []);
+        const [perData, hierData] = await Promise.all([
+          parseJsonSafe(perRes),
+          parseJsonSafe(hierRes),
+        ]);
+        if (!perRes.ok || !perData?.ok) {
+          onNotify(
+            'err',
+            perData?.error?.message || `Failed to load office personnel (HTTP ${perRes.status}).`
+          );
+        } else {
+          setPersonnel(perData.officePersonnel || []);
+        }
+        if (!hierRes.ok || !hierData?.ok) {
+          onNotify(
+            'err',
+            hierData?.error?.message || `Failed to load buildings hierarchy (HTTP ${hierRes.status}).`
+          );
+        } else {
+          setBuildings(hierData.buildings || []);
+        }
       } else {
         const usrRes = await fetch(
           `/api/v1/developer/control-plane/institutions/${encodeURIComponent(selectedTenantId)}/users`,
           { credentials: 'include' }
         );
-        const usrData = await usrRes.json();
-        if (usrRes.ok && usrData.ok) {
+        const usrData = await parseJsonSafe(usrRes);
+        if (!usrRes.ok || !usrData?.ok) {
+          onNotify(
+            'err',
+            usrData?.error?.message || `Failed to load ordinary users (HTTP ${usrRes.status}).`
+          );
+        } else {
           setOrdinaryUsers(usrData.users || []);
           const pol = usrData.onboardingPolicy;
           if (pol) {
@@ -155,9 +204,9 @@ export const ThreeTierAccountsPanel: React.FC<ThreeTierAccountsPanelProps> = ({
       credentials: 'include',
       body: JSON.stringify(body),
     });
-    const data = await res.json();
-    if (!res.ok || !data.ok) {
-      throw new Error(data.error?.message || `Request failed (${res.status}).`);
+    const data = await parseJsonSafe(res);
+    if (!res.ok || !data?.ok) {
+      throw new Error(data?.error?.message || `Request failed (HTTP ${res.status}).`);
     }
     return data;
   };

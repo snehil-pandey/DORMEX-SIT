@@ -5,8 +5,8 @@
  * First-Class Database Administration Center (/dev/database).
  *
  * Connected strictly to `/api/v1/developer/control-plane/database/*` backed by
- * MongoDB Atlas & transactional domain rules.
- * - Never fabricates Atlas metrics or PITR claims.
+ * Firebase Firestore & transactional domain rules.
+ * - Never fabricates Firestore metrics or PITR claims.
  * - Sensitive credential/session/token fields are redacted server-side.
  * - Protected ledgers reject direct modification (403 PROTECTED_LEDGER_IMMUTABLE).
  * - Snapshot restore requires explicit preview + "CONFIRM_RESTORE" + audit reason
@@ -38,6 +38,16 @@ interface DatabaseAdminPanelProps {
   csrfToken: string;
   institutions: TenantBrandingConfig[];
   onNotify: (type: 'ok' | 'err', text: string) => void;
+}
+
+async function parseDbJsonSafe(res: Response): Promise<Record<string, any> | null> {
+  const ct = res.headers.get('content-type') || '';
+  if (!ct.toLowerCase().includes('application/json')) return null;
+  try {
+    return (await res.json()) as Record<string, any>;
+  } catch {
+    return null;
+  }
 }
 
 type DbSubTab = 'overview' | 'explorer' | 'query' | 'integrity' | 'transfer' | 'snapshots';
@@ -241,7 +251,10 @@ export const DatabaseAdminPanel: React.FC<DatabaseAdminPanelProps> = ({
       credentials: 'include',
       body: body !== undefined ? JSON.stringify(body) : undefined,
     });
-    const data = await res.json();
+    const data = await parseDbJsonSafe(res);
+    if (!data) {
+      throw new Error(`Database endpoint returned non-JSON response (HTTP ${res.status}).`);
+    }
     if (!res.ok || !data.ok) {
       throw new Error(data.error?.message || `Database request failed (${res.status}).`);
     }
@@ -257,7 +270,8 @@ export const DatabaseAdminPanel: React.FC<DatabaseAdminPanelProps> = ({
         )}/documents/${encodeURIComponent(docId)}`,
         { credentials: 'include' }
       );
-      const data = await res.json();
+      const data = await parseDbJsonSafe(res);
+      if (!data) throw new Error(`Document endpoint returned non-JSON response (HTTP ${res.status}).`);
       if (!res.ok || !data.ok) throw new Error(data.error?.message || 'Unable to inspect document.');
       setInspectedDoc(data.document);
     } catch (err) {
@@ -371,7 +385,8 @@ export const DatabaseAdminPanel: React.FC<DatabaseAdminPanelProps> = ({
       const res = await fetch('/api/v1/developer/control-plane/database/integrity-checks', {
         credentials: 'include',
       });
-      const data = await res.json();
+      const data = await parseDbJsonSafe(res);
+      if (!data) throw new Error(`Integrity check returned non-JSON response (HTTP ${res.status}).`);
       if (!res.ok || !data.ok) throw new Error(data.error?.message || 'Integrity check failed.');
       setIntegrityReport(data.report);
       onNotify(
@@ -426,7 +441,8 @@ export const DatabaseAdminPanel: React.FC<DatabaseAdminPanelProps> = ({
       const res = await fetch(`/api/v1/developer/control-plane/database/export?${qs.toString()}`, {
         credentials: 'include',
       });
-      const data = await res.json();
+      const data = await parseDbJsonSafe(res);
+      if (!data) throw new Error(`Export returned non-JSON response (HTTP ${res.status}).`);
       if (!res.ok || !data.ok) throw new Error(data.error?.message || 'Export failed.');
       const blob = new Blob([data.content], { type: data.contentType });
       const url = URL.createObjectURL(blob);

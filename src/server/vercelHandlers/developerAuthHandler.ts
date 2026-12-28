@@ -50,6 +50,11 @@ import {
   type DocRecord,
 } from '../firebaseAdminAllocation.js';
 import { handlePreflight } from './routeUtils.js';
+import {
+  prepareAuditHeadTx,
+  syncAccessRequestDecisionTx,
+  writeAuditTx,
+} from './developerLifecycleHandler.js';
 
 const SESSION_COOKIE_NAME = 'dormex_fb_session';
 const CSRF_COOKIE_NAME = 'dormex_csrf';
@@ -602,25 +607,22 @@ export async function handleDeveloperInstitutionRequestReview(
       ? body.decisionNotes.trim().slice(0, 1000)
       : `Marked ${status} by platform developer.`;
 
-  const updated = await store.runTransaction(async (tx) => {
-    const existing = await tx.get(`institutionAccessRequests/${requestId}`);
-    if (!existing) {
-      throw new ServerlessHttpError('REQUEST_NOT_FOUND', 'Institution access request not found.', 404);
-    }
-    const nowIso = new Date().toISOString();
-    const patch = {
-      status,
-      reviewedByDeveloperId: actor.uid,
-      reviewDecisionNotes: decisionNotes,
-      updatedAt: nowIso,
-    };
-    tx.update(`institutionAccessRequests/${requestId}`, patch);
-    const merged: DocRecord = { ...existing, ...patch };
-    const { accessCodeHash: _hidden, ...rest } = merged;
-    return rest;
-  });
+  const result = await store.runTransaction((tx) =>
+    syncAccessRequestDecisionTx(
+      tx,
+      requestId,
+      status as 'UNDER_REVIEW' | 'APPROVED' | 'REJECTED',
+      actor,
+      decisionNotes
+    )
+  );
 
-  sendJson(res, 200, { ok: true, institutionRequest: updated });
+  sendJson(res, 200, {
+    ok: true,
+    institutionRequest: result.institutionRequest,
+    institution: result.tenant,
+    approvalId: result.approvalId,
+  });
 }
 
 export async function handleDeveloperOverview(
@@ -638,20 +640,28 @@ export async function handleDeveloperOverview(
       tx.list('tenants'),
       tx.list('institutionAccessRequests'),
     ]);
+    const insts = tenants.filter(
+      (t) => t.id !== '__PLATFORM__' && t.id !== PLATFORM_FIRESTORE_TENANT_ID
+    );
+    const activeInstitutions = insts.filter((t) => t.data.lifecycleState === 'ACTIVE').length;
+    const pendingAccessRequests = accessReqs.filter(
+      (r) =>
+        r.data.status === 'REQUESTED' ||
+        r.data.status === 'PENDING_REVIEW' ||
+        r.data.status === 'UNDER_REVIEW'
+    ).length;
     return {
-      institutionsCount: tenants.filter(
-        (t) => t.id !== '__PLATFORM__' && t.id !== PLATFORM_FIRESTORE_TENANT_ID
-      ).length,
-      activeInstitutionsCount: tenants.filter(
-        (t) =>
-          t.id !== '__PLATFORM__' &&
-          t.id !== PLATFORM_FIRESTORE_TENANT_ID &&
-          t.data.lifecycleState === 'ACTIVE'
-      ).length,
-      pendingAccessRequestsCount: accessReqs.filter(
-        (r) => r.data.status === 'REQUESTED' || r.data.status === 'UNDER_REVIEW'
-      ).length,
+      institutionsCount: insts.length,
+      activeInstitutionsCount: activeInstitutions,
+      pendingAccessRequestsCount: pendingAccessRequests,
       totalAccessRequestsCount: accessReqs.length,
+      counts: {
+        totalInstitutions: insts.length,
+        activeInstitutions,
+        pendingAccessRequests,
+        openPlatformRequests: 0,
+        pendingGitHubSync: 0,
+      },
     };
   });
   sendJson(res, 200, {
@@ -714,6 +724,56 @@ export async function handleDeveloperInstitutionsList(
   });
 }
 
+const VALID_DEV_REQUEST_STATES = new Set([
+  'SUBMITTED',
+  'ISSUE_CREATED',
+  'UNDER_REVIEW',
+  'ACCEPTED',
+  'NEEDS_INFORMATION',
+  'REJECTED',
+  'IN_PROGRESS',
+  'RESOLVED',
+  'CLOSED',
+]);
+
+const PLATFORM_MODULE_DEFINITIONS: ReadonlyArray<{ key: string; label: string }> = [
+  { key: 'allocationEngine', label: '20/15/5 Allocation Engine & Waiting Room' },
+  { key: 'floorPlanVisualizer', label: 'Interactive Floor Plan & Revision Governance' },
+  { key: 'hierarchyAndRoles', label: 'Organization Hierarchy & RBAC Authority Graph' },
+  { key: 'policyEngine', label: 'Configurable Allocation & Disciplinary Policy Engine' },
+  { key: 'feeLifecycle', label: 'Fee Verification, Key Dispatch & Clearance' },
+  { key: 'complaintsAndTransfers', label: 'Complaints, Room Changes & Support Desk' },
+  { key: 'brandingStudio', label: 'Tenant Branding & Terminology Studio' },
+  { key: 'auditAndCompliance', label: 'Append-Only Hash-Chained Audit Ledger' },
+];
+
+const EXPORT_SENSITIVE_KEY_RE =
+  /(password|passwd|secret|token|private_?key|csrf|session_?hash|api_?key|credential|salt)/i;
+
+function deepRedactForExport(value: unknown, depth = 0): unknown {
+  if (depth > 8 || value === null || value === undefined) return value;
+  if (Array.isArray(value)) {
+    return value.slice(0, 200).map((item) => deepRedactForExport(item, depth + 1));
+  }
+  if (typeof value === 'object') {
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+      out[k] = EXPORT_SENSITIVE_KEY_RE.test(k) ? '[REDACTED]' : deepRedactForExport(v, depth + 1);
+    }
+    return out;
+  }
+  return value;
+}
+
+function isSafeHttpsUrl(raw: string): boolean {
+  try {
+    const u = new URL(raw);
+    return u.protocol === 'https:';
+  } catch {
+    return false;
+  }
+}
+
 export async function handleDeveloperPlatformRequestsList(
   req: VercelLikeRequest,
   res: VercelLikeResponse
@@ -723,8 +783,168 @@ export async function handleDeveloperPlatformRequestsList(
     sendJson(res, 405, { ok: false, error: { code: 'METHOD_NOT_ALLOWED', message: 'Use GET.' } });
     return;
   }
-  await requirePlatformStaffRequest(req, res);
-  sendJson(res, 200, { ok: true, requests: [] });
+  const { store } = await requirePlatformStaffRequest(req, res);
+  const rows = store.listBounded
+    ? await store.listBounded('platformRequests', 100)
+    : await store.runTransaction(async (tx) => (await tx.list('platformRequests')).slice(0, 100));
+  const requests = rows
+    .map((r) => ({
+      id: r.id,
+      ...r.data,
+      internalDeveloperNotes: Array.isArray(r.data.internalDeveloperNotes)
+        ? r.data.internalDeveloperNotes
+        : [],
+      publicReplies: Array.isArray(r.data.publicReplies) ? r.data.publicReplies : [],
+    }))
+    .sort((a, b) =>
+      String((b as DocRecord).updatedAt || (b as DocRecord).submittedAt || '').localeCompare(
+        String((a as DocRecord).updatedAt || (a as DocRecord).submittedAt || '')
+      )
+    );
+  sendJson(res, 200, { ok: true, requests });
+}
+
+export async function handleDeveloperPlatformRequestUpdate(
+  req: VercelLikeRequest,
+  res: VercelLikeResponse,
+  requestId: string
+): Promise<void> {
+  if (handlePreflight(req, res)) return;
+  if (req.method !== 'PATCH') {
+    sendJson(res, 405, { ok: false, error: { code: 'METHOD_NOT_ALLOWED', message: 'Use PATCH.' } });
+    return;
+  }
+  const { store, actor } = await requirePlatformStaffRequest(req, res, { isMutation: true });
+  const cleanId = requestId.trim();
+  if (!cleanId || cleanId.includes('/') || cleanId.length > 160 || /^__.*__$/.test(cleanId)) {
+    throw new ServerlessHttpError('INVALID_REQUEST_ID', 'Invalid platform request ID.', 400);
+  }
+  const body = (await readJsonBody(req)) as Record<string, unknown>;
+  const lifecycleState =
+    typeof body.lifecycleState === 'string' ? body.lifecycleState.trim().toUpperCase() : '';
+  if (lifecycleState && !VALID_DEV_REQUEST_STATES.has(lifecycleState)) {
+    throw new ServerlessHttpError(
+      'INVALID_LIFECYCLE_STATE',
+      `Unsupported request lifecycle state '${lifecycleState}'.`,
+      400
+    );
+  }
+  const internalNote =
+    typeof body.internalNote === 'string' ? body.internalNote.trim().slice(0, 2000) : '';
+  const publicReply =
+    typeof body.publicReply === 'string' ? body.publicReply.trim().slice(0, 2000) : '';
+  const pullRequestUrl =
+    typeof body.pullRequestUrl === 'string' ? body.pullRequestUrl.trim().slice(0, 500) : '';
+  if (pullRequestUrl && !isSafeHttpsUrl(pullRequestUrl)) {
+    throw new ServerlessHttpError(
+      'INVALID_PULL_REQUEST_URL',
+      'Pull request URL must be a valid https:// link.',
+      400
+    );
+  }
+
+  const updated = await store.runTransaction(async (tx) => {
+    const existing = await tx.get(`platformRequests/${cleanId}`);
+    if (!existing) {
+      throw new ServerlessHttpError(
+        'REQUEST_NOT_FOUND',
+        `Platform request '${cleanId}' not found.`,
+        404
+      );
+    }
+    const auditCtx = await prepareAuditHeadTx(tx, PLATFORM_FIRESTORE_TENANT_ID);
+    const now = new Date().toISOString();
+    const notes = Array.isArray(existing.internalDeveloperNotes)
+      ? [...existing.internalDeveloperNotes]
+      : [];
+    if (internalNote) {
+      notes.push({
+        id: `note_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`,
+        authorId: actor.uid,
+        authorName: actor.email || actor.uid || 'Platform Developer',
+        body: internalNote,
+        createdAt: now,
+      });
+    }
+    const replies = Array.isArray(existing.publicReplies) ? [...existing.publicReplies] : [];
+    if (publicReply) {
+      replies.push({
+        id: `rep_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`,
+        authorId: actor.uid,
+        authorName: actor.email || actor.uid || 'Platform Support',
+        body: publicReply,
+        createdAt: now,
+      });
+    }
+    const nextDoc: DocRecord = {
+      ...existing,
+      id: cleanId,
+      lifecycleState: lifecycleState || existing.lifecycleState || 'UNDER_REVIEW',
+      internalDeveloperNotes: notes,
+      publicReplies: replies,
+      ...(pullRequestUrl ? { pullRequestUrl } : {}),
+      updatedAt: now,
+      updatedByUid: actor.uid,
+    };
+    tx.set(`platformRequests/${cleanId}`, nextDoc);
+    writeAuditTx(tx, auditCtx, {
+      actor,
+      action: 'PLATFORM_REQUEST_UPDATED',
+      outcome: 'SUCCESS',
+      category: 'GOVERNANCE',
+      targetId: cleanId,
+      reason: `Updated platform request ${String(existing.requestRef || cleanId)} to ${String(nextDoc.lifecycleState)}.`,
+    });
+    return nextDoc;
+  });
+
+  sendJson(res, 200, { ok: true, request: updated });
+}
+
+export async function handleDeveloperPlatformRequestSyncGitHub(
+  req: VercelLikeRequest,
+  res: VercelLikeResponse,
+  requestId: string
+): Promise<void> {
+  if (handlePreflight(req, res)) return;
+  if (req.method !== 'POST') {
+    sendJson(res, 405, { ok: false, error: { code: 'METHOD_NOT_ALLOWED', message: 'Use POST.' } });
+    return;
+  }
+  const { store } = await requirePlatformStaffRequest(req, res, { isMutation: true });
+  const cleanId = requestId.trim();
+  if (!cleanId || cleanId.includes('/') || cleanId.length > 160 || /^__.*__$/.test(cleanId)) {
+    throw new ServerlessHttpError('INVALID_REQUEST_ID', 'Invalid platform request ID.', 400);
+  }
+  const githubSync = await store.runTransaction(async (tx) => {
+    const existing = await tx.get(`platformRequests/${cleanId}`);
+    if (!existing) {
+      throw new ServerlessHttpError(
+        'REQUEST_NOT_FOUND',
+        `Platform request '${cleanId}' not found.`,
+        404
+      );
+    }
+    const existingIssue =
+      existing.githubIssue && typeof existing.githubIssue === 'object'
+        ? (existing.githubIssue as DocRecord)
+        : {};
+    const nextSync: DocRecord = {
+      ...existingIssue,
+      syncStatus: 'SKIPPED_NOT_CONFIGURED',
+      lastSyncAttemptAt: new Date().toISOString(),
+      lastSyncError:
+        'Optional GitHub App integration is not enabled on this serverless deployment. Track triage directly in the internal Request Desk.',
+    };
+    tx.set(`platformRequests/${cleanId}`, {
+      ...existing,
+      id: cleanId,
+      githubIssue: nextSync,
+      updatedAt: new Date().toISOString(),
+    });
+    return nextSync;
+  });
+  sendJson(res, 200, { ok: true, githubSync });
 }
 
 export async function handleDeveloperModulesList(
@@ -736,12 +956,86 @@ export async function handleDeveloperModulesList(
     sendJson(res, 405, { ok: false, error: { code: 'METHOD_NOT_ALLOWED', message: 'Use GET.' } });
     return;
   }
-  await requirePlatformStaffRequest(req, res);
+  const { store } = await requirePlatformStaffRequest(req, res);
+  const adminCfg = getFirebaseAdminEnvConfig();
+  const tenants = store.listBounded
+    ? await store.listBounded('tenants', 100)
+    : await store.runTransaction(async (tx) => (await tx.list('tenants')).slice(0, 100));
+  const instDocs = tenants
+    .filter((t) => t.id !== '__PLATFORM__' && t.id !== PLATFORM_FIRESTORE_TENANT_ID)
+    .map((t) => t.data);
+
+  const modules = PLATFORM_MODULE_DEFINITIONS.map((def) => {
+    const enabledInstitutionCount = instDocs.filter((doc) => {
+      const mods = doc.enabledModules;
+      if (Array.isArray(mods)) return mods.includes(def.key);
+      if (mods && typeof mods === 'object') return Boolean((mods as DocRecord)[def.key]);
+      return false;
+    }).length;
+    return {
+      key: def.key,
+      label: def.label,
+      enabledInstitutionCount,
+    };
+  });
+
   sendJson(res, 200, {
     ok: true,
-    storageCapabilities: [],
-    modules: [],
+    storageCapabilities: [
+      {
+        provider: 'firebase_firestore',
+        displayName: 'Firebase Firestore (Serverless)',
+        activeReplicaSetOrPool: adminCfg.firestoreDatabaseId,
+        connectionStatus: adminCfg.configured ? 'CONNECTED' : 'UNCONFIGURED',
+        supportsAcidTransactions: true,
+        supportsAtomicRevisionPublishing: true,
+        supportsConcurrentProductionAllocation: true,
+      },
+    ],
+    modules,
   });
+}
+
+export async function handleDeveloperExportJson(
+  req: VercelLikeRequest,
+  res: VercelLikeResponse
+): Promise<void> {
+  if (handlePreflight(req, res)) return;
+  if (req.method !== 'GET' && req.method !== 'HEAD') {
+    sendJson(res, 405, { ok: false, error: { code: 'METHOD_NOT_ALLOWED', message: 'Use GET.' } });
+    return;
+  }
+  const { store } = await requirePlatformStaffRequest(req, res);
+  const collections = [
+    { key: 'tenants', path: 'tenants' },
+    { key: 'institutionAccessRequests', path: 'institutionAccessRequests' },
+    { key: 'platformRequests', path: 'platformRequests' },
+    { key: 'platformApprovals', path: 'platformApprovals' },
+    { key: 'platformRoles', path: 'platformRoles' },
+    { key: 'platformFeatureFlags', path: 'platformFeatureFlags' },
+    { key: 'platformTemplates', path: 'platformTemplates' },
+    { key: 'auditEvents', path: `tenants/${PLATFORM_FIRESTORE_TENANT_ID}/auditEvents` },
+  ];
+  const entries = await Promise.all(
+    collections.map(async (col) => {
+      const rows = store.listBounded
+        ? await store.listBounded(col.path, 100)
+        : await store.runTransaction(async (tx) => (await tx.list(col.path)).slice(0, 100));
+      return [
+        col.key,
+        rows.map((r) => deepRedactForExport({ id: r.id, ...r.data })),
+      ] as const;
+    })
+  );
+  const payload: Record<string, unknown> = {
+    schemaVersion: 'dormex_portable_export_v1',
+    exportedAt: new Date().toISOString(),
+    storageProvider: 'firebase_firestore',
+    boundedPerCollectionLimit: 100,
+    collections: Object.fromEntries(entries),
+  };
+  res.setHeader('Cache-Control', 'no-store');
+  sendJson(res, 200, payload);
 }
 
 export async function handleDeveloperAuditList(
@@ -754,9 +1048,11 @@ export async function handleDeveloperAuditList(
     return;
   }
   const { store } = await requirePlatformStaffRequest(req, res);
-  const events = await store.runTransaction((tx) =>
-    tx.list(`tenants/${PLATFORM_FIRESTORE_TENANT_ID}/auditEvents`)
-  );
+  const events = store.listBounded
+    ? await store.listBounded(`tenants/${PLATFORM_FIRESTORE_TENANT_ID}/auditEvents`, 100)
+    : await store.runTransaction((tx) =>
+        tx.list(`tenants/${PLATFORM_FIRESTORE_TENANT_ID}/auditEvents`)
+      );
   const sorted = events
     .map((e) => ({ id: e.id, ...e.data }))
     .sort((a, b) => Number((b as DocRecord).seq || 0) - Number((a as DocRecord).seq || 0))

@@ -24,6 +24,16 @@ interface PlatformConfigStudioPanelProps {
 
 type StudioSubTab = 'roles' | 'flags' | 'academic' | 'fields' | 'templates';
 
+async function parseJsonSafe(res: Response): Promise<any> {
+  const raw = await res.text();
+  if (!raw) return null;
+  try {
+    return JSON.parse(raw);
+  } catch {
+    return null;
+  }
+}
+
 export const PlatformConfigStudioPanel: React.FC<PlatformConfigStudioPanelProps> = ({
   csrfToken,
   institutions,
@@ -102,17 +112,34 @@ export const PlatformConfigStudioPanel: React.FC<PlatformConfigStudioPanelProps>
         fetch('/api/v1/developer/control-plane/permission-registry', { credentials: 'include' }),
         fetch(`/api/v1/developer/control-plane/roles${roleQs}`, { credentials: 'include' }),
       ]);
-      const data = await studioRes.json();
-      if (studioRes.ok && data.ok) {
+      const [data, regData, rolesData] = await Promise.all([
+        parseJsonSafe(studioRes),
+        parseJsonSafe(regRes),
+        parseJsonSafe(rolesRes),
+      ]);
+      if (!studioRes.ok || !data?.ok) {
+        onNotify(
+          'err',
+          data?.error?.message || `Failed to load platform studio (HTTP ${studioRes.status}).`
+        );
+      } else {
         setStudio(data.studio);
       }
-      if (regRes.ok) {
-        const regData = await regRes.json();
-        if (regData.ok) setPermRegistry(regData.registry);
+      if (!regRes.ok || !regData?.ok) {
+        onNotify(
+          'err',
+          regData?.error?.message || `Failed to load permission registry (HTTP ${regRes.status}).`
+        );
+      } else {
+        setPermRegistry(regData.registry);
       }
-      if (rolesRes.ok) {
-        const rolesData = await rolesRes.json();
-        if (rolesData.ok) setStudioRoles(rolesData.roles || []);
+      if (!rolesRes.ok || !rolesData?.ok) {
+        onNotify(
+          'err',
+          rolesData?.error?.message || `Failed to load roles directory (HTTP ${rolesRes.status}).`
+        );
+      } else {
+        setStudioRoles(rolesData.roles || []);
       }
     } catch (err) {
       onNotify('err', (err as Error).message);
@@ -135,9 +162,9 @@ export const PlatformConfigStudioPanel: React.FC<PlatformConfigStudioPanelProps>
       credentials: 'include',
       body: JSON.stringify(body),
     });
-    const data = await res.json();
-    if (!res.ok || !data.ok) {
-      throw new Error(data.error?.message || `Request failed (${res.status}).`);
+    const data = await parseJsonSafe(res);
+    if (!res.ok || !data?.ok) {
+      throw new Error(data?.error?.message || `Request failed (HTTP ${res.status}).`);
     }
     return data;
   };
@@ -152,9 +179,9 @@ export const PlatformConfigStudioPanel: React.FC<PlatformConfigStudioPanelProps>
       credentials: 'include',
       body: JSON.stringify(body),
     });
-    const data = await res.json();
-    if (!res.ok || !data.ok) {
-      throw new Error(data.error?.message || `Request failed (${res.status}).`);
+    const data = await parseJsonSafe(res);
+    if (!res.ok || !data?.ok) {
+      throw new Error(data?.error?.message || `Request failed (HTTP ${res.status}).`);
     }
     return data;
   };
@@ -201,7 +228,7 @@ export const PlatformConfigStudioPanel: React.FC<PlatformConfigStudioPanelProps>
         onNotify('ok', `Updated ${roleNamespace} definition '${roleName}'.`);
       } else {
         await postJson('/api/v1/developer/control-plane/roles', payload);
-        onNotify('ok', `Persisted ${roleNamespace} template '${roleName}' to MongoDB.`);
+        onNotify('ok', `Persisted ${roleNamespace} template '${roleName}' to Firestore.`);
       }
       resetRoleForm();
       await loadStudio();

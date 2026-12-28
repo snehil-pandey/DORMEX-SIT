@@ -20,6 +20,16 @@ interface OrganizationHierarchyPanelProps {
   onNotify: (type: 'ok' | 'err', text: string) => void;
 }
 
+async function parseJsonSafe(res: Response): Promise<any> {
+  const raw = await res.text();
+  if (!raw) return null;
+  try {
+    return JSON.parse(raw);
+  } catch {
+    return null;
+  }
+}
+
 const ORG_UNIT_TYPES = [
   'CAMPUS',
   'SCHOOL',
@@ -86,15 +96,21 @@ export const OrganizationHierarchyPanel: React.FC<OrganizationHierarchyPanelProp
     if (!tid) return;
     setLoading(true);
     try {
-      const [hRes, sRes] = await Promise.all([
+      const [hResp, sResp] = await Promise.all([
         fetch(`/api/v1/developer/control-plane/institutions/${encodeURIComponent(tid)}/hierarchy`, {
           credentials: 'include',
-        }).then((r) => r.json()),
+        }),
         fetch(`/api/v1/developer/control-plane/studio?tenantId=${encodeURIComponent(tid)}`, {
           credentials: 'include',
-        }).then((r) => r.json()),
+        }),
       ]);
-      if (hRes.ok) {
+      const [hRes, sRes] = await Promise.all([parseJsonSafe(hResp), parseJsonSafe(sResp)]);
+      if (!hResp.ok || !hRes?.ok) {
+        onNotify(
+          'err',
+          hRes?.error?.message || `Failed to load institution hierarchy (HTTP ${hResp.status}).`
+        );
+      } else {
         setHierarchy(hRes.hierarchy);
         const rootUnit = hRes.hierarchy?.orgUnits?.find((u: any) => !u.parentId && !u.parentUnitId);
         if (rootUnit) setUnitParentId((prev) => prev || rootUnit.id);
@@ -103,7 +119,12 @@ export const OrganizationHierarchyPanel: React.FC<OrganizationHierarchyPanelProp
           setAuthUserId((prev) => prev || hRes.hierarchy.users[0].id);
         }
       }
-      if (sRes.ok) {
+      if (!sResp.ok || !sRes?.ok) {
+        onNotify(
+          'err',
+          sRes?.error?.message || `Failed to load studio roles (HTTP ${sResp.status}).`
+        );
+      } else {
         const eligibleRoles = (sRes.studio?.roles || []).filter(
           (r: any) => (!r.tenantId || r.tenantId === tid) && r.canonicalKey !== 'DEVELOPER_OBSERVER'
         );
@@ -137,9 +158,9 @@ export const OrganizationHierarchyPanel: React.FC<OrganizationHierarchyPanelProp
       credentials: 'include',
       body: JSON.stringify(body),
     });
-    const data = await res.json();
-    if (!res.ok || !data.ok) {
-      throw new Error(data.error?.message || `Request failed (${res.status}).`);
+    const data = await parseJsonSafe(res);
+    if (!res.ok || !data?.ok) {
+      throw new Error(data?.error?.message || `Request failed (HTTP ${res.status}).`);
     }
     return data;
   };

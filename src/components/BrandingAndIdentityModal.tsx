@@ -12,7 +12,7 @@
 
 import React, { useState } from 'react';
 import { ConfigurationDraftValidation, PlatformStateSnapshot, TenantBrandingConfig } from '../domain/types';
-import { CheckCircle2, Lock, Sliders, X, AlertCircle } from 'lucide-react';
+import { CheckCircle2, Lock, X, AlertCircle } from 'lucide-react';
 
 interface BrandingAndIdentityModalProps {
   state: PlatformStateSnapshot;
@@ -35,9 +35,9 @@ export const BrandingAndIdentityModal: React.FC<BrandingAndIdentityModalProps> =
   // Platform Display Identity State (controlled by Platform Developers / SUPER_ADMIN)
   const [productName, setProductName] = useState(state.platformIdentity.productName);
   const [logoMonogram, setLogoMonogram] = useState(state.platformIdentity.logoMonogram);
-  const [loginPageTitle, setLoginPageTitle] = useState(state.platformIdentity.loginPageTitle);
+  const [loginPageTitle] = useState(state.platformIdentity.loginPageTitle);
   const [emailSenderName, setEmailSenderName] = useState(state.platformIdentity.emailSenderName);
-  const [customDomainPrimary, setCustomDomainPrimary] = useState(state.platformIdentity.customDomainPrimary);
+  const [customDomainPrimary] = useState(state.platformIdentity.customDomainPrimary);
 
   // Tenant Institutional Identity State (controlled by Authorized Institution Administrators)
   const [institutionName, setInstitutionName] = useState(activeTenant.institutionName);

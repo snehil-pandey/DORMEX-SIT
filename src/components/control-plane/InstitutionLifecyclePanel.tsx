@@ -126,24 +126,39 @@ export const InstitutionLifecyclePanel: React.FC<InstitutionLifecyclePanelProps>
 
   const selectedTenant = institutions.find((i) => i.tenantId === selectedTenantId) || null;
 
+  const parseJsonSafe = async (res: Response): Promise<Record<string, any> | null> => {
+    const raw = await res.text();
+    if (!raw) return null;
+    try {
+      return JSON.parse(raw) as Record<string, any>;
+    } catch {
+      return null;
+    }
+  };
+
   const loadSelectedDetails = useCallback(async (tid: string) => {
     if (!tid) return;
     setDetailLoading(true);
     try {
-      const [rdRes, auRes, prRes] = await Promise.all([
+      const [rdRaw, auRaw, prRaw] = await Promise.all([
         fetch(`/api/v1/developer/control-plane/institutions/${encodeURIComponent(tid)}/readiness`, {
           credentials: 'include',
-        }).then((r) => r.json()),
+        }),
         fetch(`/api/v1/developer/control-plane/institutions/${encodeURIComponent(tid)}/audit?limit=40`, {
           credentials: 'include',
-        }).then((r) => r.json()),
+        }),
         fetch(`/api/v1/developer/control-plane/provisioning-runs?tenantId=${encodeURIComponent(tid)}`, {
           credentials: 'include',
-        }).then((r) => r.json()),
+        }),
       ]);
-      if (rdRes.ok) setReadiness(rdRes.readiness);
-      if (auRes.ok) setInstAudit(auRes.auditTrail || []);
-      if (prRes.ok) setProvRuns(prRes.provisioningRuns || []);
+      const [rdRes, auRes, prRes] = await Promise.all([
+        parseJsonSafe(rdRaw),
+        parseJsonSafe(auRaw),
+        parseJsonSafe(prRaw),
+      ]);
+      if (rdRaw.ok && rdRes?.ok) setReadiness(rdRes.readiness);
+      if (auRaw.ok && auRes?.ok) setInstAudit(auRes.auditTrail || []);
+      if (prRaw.ok && prRes?.ok) setProvRuns(prRes.provisioningRuns || []);
     } catch {
       // handled cleanly by empty state
     } finally {
@@ -180,7 +195,10 @@ export const InstitutionLifecyclePanel: React.FC<InstitutionLifecyclePanelProps>
       credentials: 'include',
       body: JSON.stringify(body),
     });
-    const data = await res.json();
+    const data = await parseJsonSafe(res);
+    if (!data) {
+      throw new Error(`Endpoint returned non-JSON response (HTTP ${res.status}).`);
+    }
     if (!res.ok || !data.ok) {
       throw new Error(data.error?.message || `Request failed (${res.status}).`);
     }
@@ -1164,41 +1182,62 @@ export const InstitutionLifecyclePanel: React.FC<InstitutionLifecyclePanelProps>
       {/* Incoming Public Onboarding Applications */}
       {accessRequests.length > 0 && (
         <div className="border border-slate-300 dark:border-slate-800 bg-white dark:bg-slate-950">
-          <div className="px-4 py-3 bg-slate-50 dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 font-mono text-[11px] uppercase text-slate-600 dark:text-slate-400">
-            Public Institution Onboarding Applications ({accessRequests.length})
+          <div className="px-4 py-3 bg-slate-50 dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 font-mono text-[11px] uppercase text-slate-600 dark:text-slate-400 flex flex-wrap items-center justify-between gap-2">
+            <span>Public Institution Onboarding Applications ({accessRequests.length})</span>
+            <button
+              type="button"
+              onClick={() => onNavigate('/dev/approvals')}
+              className="text-blue-700 dark:text-blue-400 hover:underline font-semibold cursor-pointer"
+            >
+              Open Approval Center →
+            </button>
           </div>
           <div className="divide-y divide-slate-200 dark:divide-slate-800 text-xs">
-            {accessRequests.map((req) => (
-              <div key={req.id} className="p-4 flex flex-wrap items-center justify-between gap-3">
-                <div>
-                  <div className="font-semibold">
-                    {req.institutionName}{' '}
-                    <span className="font-mono text-[10px] text-slate-500">({req.requestRef})</span>
+            {accessRequests.map((req) => {
+              const reviewable = ['REQUESTED', 'PENDING_REVIEW', 'SUBMITTED', 'UNDER_REVIEW'].includes(
+                String(req.status || '').toUpperCase()
+              );
+              return (
+                <div key={req.id} className="p-4 flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <div className="font-semibold">
+                      {req.institutionName}{' '}
+                      <span className="font-mono text-[10px] text-slate-500">({req.requestRef})</span>
+                    </div>
+                    <div className="font-mono text-[11px] text-slate-500 mt-0.5">
+                      /i/{req.requestedSlug} · {req.officialEmail} · Status:{' '}
+                      <strong className="text-slate-800 dark:text-slate-200">{req.status}</strong>
+                    </div>
                   </div>
-                  <div className="font-mono text-[11px] text-slate-500 mt-0.5">
-                    /{req.requestedSlug} · {req.officialEmail} · Status: {req.status}
-                  </div>
+                  {reviewable ? (
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => void onReviewPublicAccessRequest(req.id, 'APPROVED')}
+                        className="px-3 py-1.5 bg-emerald-700 hover:bg-emerald-800 text-white font-semibold cursor-pointer"
+                      >
+                        Approve &amp; Create Institution
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void onReviewPublicAccessRequest(req.id, 'REJECTED')}
+                        className="px-3 py-1.5 border border-rose-400 text-rose-700 font-semibold cursor-pointer"
+                      >
+                        Reject
+                      </button>
+                    </div>
+                  ) : req.status === 'APPROVED' && req.provisionedTenantId ? (
+                    <button
+                      type="button"
+                      onClick={() => setSelectedTenantId(req.provisionedTenantId)}
+                      className="px-3 py-1.5 bg-blue-700 hover:bg-blue-800 text-white font-semibold cursor-pointer"
+                    >
+                      Open in Provisioning →
+                    </button>
+                  ) : null}
                 </div>
-                {req.status === 'PENDING_REVIEW' && (
-                  <div className="flex items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() => void onReviewPublicAccessRequest(req.id, 'APPROVED')}
-                      className="px-3 py-1.5 bg-emerald-700 text-white font-semibold cursor-pointer"
-                    >
-                      Approve
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => void onReviewPublicAccessRequest(req.id, 'REJECTED')}
-                      className="px-3 py-1.5 border border-rose-400 text-rose-700 font-semibold cursor-pointer"
-                    >
-                      Reject
-                    </button>
-                  </div>
-                )}
-              </div>
-            ))}
+              );
+            })}
           </div>
         </div>
       )}

@@ -34,22 +34,9 @@ import {
 import { validateHierarchyRevision } from '../domain/revisionEngine';
 import {
   AlertTriangle,
-  Building2,
-  CheckCircle2,
-  FileCheck,
-  GitBranch,
-  Key,
-  Layers,
-  Lock,
   Network,
-  Plus,
   Search,
-  Send,
-  Shield,
-  ShieldAlert,
   Trash2,
-  UserCheck,
-  Users,
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
@@ -159,7 +146,7 @@ export const HierarchyAndRoleBuilder: React.FC<HierarchyAndRoleBuilderProps> = (
 
   const [subordinateUserId, setSubordinateUserId] = useState('');
   const [supervisorUserId, setSupervisorUserId] = useState('');
-  const [reportingScopeBuildingId, setReportingScopeBuildingId] = useState('');
+  const [reportingScopeBuildingId] = useState('');
 
   const tenantRevisions = useMemo(
     () => (state.hierarchyRevisions || []).filter((r) => r.tenantId === tenant.tenantId),

@@ -33,12 +33,15 @@ import {
 } from '../src/server/vercelHandlers/adminHandlers.js';
 import {
   handleDeveloperAuditList,
+  handleDeveloperExportJson,
   handleDeveloperHealth,
   handleDeveloperInstitutionRequestReview,
   handleDeveloperInstitutionRequestsList,
   handleDeveloperInstitutionsList,
   handleDeveloperModulesList,
   handleDeveloperOverview,
+  handleDeveloperPlatformRequestSyncGitHub,
+  handleDeveloperPlatformRequestUpdate,
   handleDeveloperPlatformRequestsList,
 } from '../src/server/vercelHandlers/developerAuthHandler.js';
 import {
@@ -47,6 +50,8 @@ import {
   handleDeveloperControlPlaneNotImplemented,
   handleDeveloperControlPlaneOperations,
 } from '../src/server/vercelHandlers/developerControlPlaneHandler.js';
+import { handleDeveloperLifecycleDispatch } from '../src/server/vercelHandlers/developerLifecycleHandler.js';
+import { handleDeveloperWorkspaceDispatch } from '../src/server/vercelHandlers/developerWorkspaceHandler.js';
 
 export default async function handler(
   req: VercelLikeRequest,
@@ -90,6 +95,30 @@ export default async function handler(
       await handleDeveloperPlatformRequestsList(req, res);
       return;
     }
+    const devReqSyncMatch = /^\/api\/v1\/developer\/requests\/([^/]+)\/sync-github$/.exec(
+      pathname
+    );
+    if (devReqSyncMatch) {
+      await handleDeveloperPlatformRequestSyncGitHub(
+        req,
+        res,
+        safeDecodePathSegment(devReqSyncMatch[1])
+      );
+      return;
+    }
+    const devReqMatch = /^\/api\/v1\/developer\/requests\/([^/]+)$/.exec(pathname);
+    if (devReqMatch) {
+      await handleDeveloperPlatformRequestUpdate(
+        req,
+        res,
+        safeDecodePathSegment(devReqMatch[1])
+      );
+      return;
+    }
+    if (pathname === '/api/developer/export-json') {
+      await handleDeveloperExportJson(req, res);
+      return;
+    }
     if (pathname === '/api/v1/developer/modules') {
       await handleDeveloperModulesList(req, res);
       return;
@@ -112,6 +141,19 @@ export default async function handler(
     ) {
       await handleDeveloperControlPlaneDatabase(req, res, pathname);
       return;
+    }
+    if (
+      pathname === '/api/v1/developer/support-access' ||
+      pathname === '/api/v1/developer/templates' ||
+      /^\/api\/v1\/developer\/institutions\/[^/]+\/(support-access\/request|suspend|activate|handover\/validate|handover\/initiate)$/.test(
+        pathname
+      ) ||
+      pathname.startsWith('/api/v1/developer/control-plane/')
+    ) {
+      const handled =
+        (await handleDeveloperLifecycleDispatch(req, res, pathname)) ||
+        (await handleDeveloperWorkspaceDispatch(req, res, pathname));
+      if (handled) return;
     }
     if (pathname.startsWith('/api/v1/developer/control-plane/')) {
       await handleDeveloperControlPlaneNotImplemented(req, res, pathname);

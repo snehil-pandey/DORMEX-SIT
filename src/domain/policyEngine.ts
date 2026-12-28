@@ -30,7 +30,6 @@ import {
   AllocationPolicyConfig,
   AllocationRoundRecord,
   CapacityResourcePolicyConfig,
-  HostelEligibilityRuleConfig,
   InstitutionalPolicyConfigPayload,
   InstitutionalPolicyDomain,
   PenaltyCaseRecord,

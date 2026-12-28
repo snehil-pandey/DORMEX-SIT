@@ -13,7 +13,6 @@
  * - Strict tenant isolation, role/permission checks, optimistic concurrency control (CAS), and audit logging.
  */
 
-import crypto from 'crypto';
 import { appendAuditEvent, DomainRuleError } from './auditChain';
 import { authorizeMultiRoleOperation, computeEffectivePermissionsForUser } from './authorizationEngine';
 import {

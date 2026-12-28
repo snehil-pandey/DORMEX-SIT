@@ -111,6 +111,16 @@ export const OperatorsAndSupportPanel: React.FC<OperatorsAndSupportPanelProps> =
     }
   }, [institutions, supTenantId]);
 
+  const parseJsonSafe = async (res: Response): Promise<Record<string, any> | null> => {
+    const raw = await res.text();
+    if (!raw) return null;
+    try {
+      return JSON.parse(raw) as Record<string, any>;
+    } catch {
+      return null;
+    }
+  };
+
   const loadData = useCallback(async () => {
     setLoading(true);
     try {
@@ -121,25 +131,33 @@ export const OperatorsAndSupportPanel: React.FC<OperatorsAndSupportPanelProps> =
             credentials: 'include',
           }),
         ]);
-        const data = await opRes.json();
-        if (opRes.ok && data.ok) {
+        const data = await parseJsonSafe(opRes);
+        if (opRes.ok && data?.ok) {
           setOperators(data.operators || []);
+        } else {
+          onNotify(
+            'err',
+            data?.error?.message || `Unable to load platform operators (HTTP ${opRes.status}).`
+          );
         }
-        if (rolesRes.ok) {
-          const rolesData = await rolesRes.json();
-          if (rolesData.ok) {
-            setCustomPlatformRoles(
-              (rolesData.roles || []).filter((r: any) => !r.isSystemProtected && r.status === 'ACTIVE')
-            );
-          }
+        const rolesData = await parseJsonSafe(rolesRes);
+        if (rolesRes.ok && rolesData?.ok) {
+          setCustomPlatformRoles(
+            (rolesData.roles || []).filter((r: any) => !r.isSystemProtected && r.status === 'ACTIVE')
+          );
         }
       } else {
         const res = await fetch('/api/v1/developer/support-access', {
           credentials: 'include',
         });
-        const data = await res.json();
-        if (res.ok && data.ok) {
+        const data = await parseJsonSafe(res);
+        if (res.ok && data?.ok) {
           setSupportGrants(data.grants || data.supportAccessGrants || []);
+        } else {
+          onNotify(
+            'err',
+            data?.error?.message || `Unable to load support grants (HTTP ${res.status}).`
+          );
         }
       }
     } catch (err) {
@@ -163,7 +181,10 @@ export const OperatorsAndSupportPanel: React.FC<OperatorsAndSupportPanelProps> =
       credentials: 'include',
       body: JSON.stringify(body),
     });
-    const data = await res.json();
+    const data = await parseJsonSafe(res);
+    if (!data) {
+      throw new Error(`Endpoint returned non-JSON response (HTTP ${res.status}).`);
+    }
     if (!res.ok || !data.ok) {
       throw new Error(data.error?.message || `Request failed (${res.status}).`);
     }
@@ -307,7 +328,13 @@ export const OperatorsAndSupportPanel: React.FC<OperatorsAndSupportPanelProps> =
         `/api/v1/developer/control-plane/institutions/${encodeURIComponent(tenantId)}/support-inspect?operation=${encodeURIComponent(operation)}`,
         { credentials: 'include' }
       );
-      const data = await res.json();
+      const ct = res.headers.get('content-type') || '';
+      const data = ct.toLowerCase().includes('application/json')
+        ? ((await res.json()) as { ok?: boolean; error?: { message?: string } })
+        : null;
+      if (!data) {
+        throw new Error(`Inspection endpoint returned non-JSON response (HTTP ${res.status}).`);
+      }
       if (!res.ok || !data.ok) {
         throw new Error(data.error?.message || 'Inspection denied.');
       }

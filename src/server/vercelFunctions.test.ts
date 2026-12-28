@@ -2057,4 +2057,278 @@ test('23. Firestore Database Admin Center routes fail closed, redact secrets, ne
   );
 });
 
+test('24. developer lifecycle, approval, operator, and support routes fail closed and sync request approvals to tenant drafts', async () => {
+  const adminHandler = (await import('../../api/admin.js')).default;
+  const { createLinkedApprovalForAccessRequestTx, syncAccessRequestDecisionTx } = await import(
+    './vercelHandlers/developerLifecycleHandler.js'
+  );
 
+  // 1. All newly wired control-plane & support endpoints fail closed (401/503 JSON, never 501)
+  const protectedRoutes: { method: string; url: string }[] = [
+    { method: 'GET', url: '/api/v1/developer/control-plane/operators' },
+    { method: 'POST', url: '/api/v1/developer/control-plane/operators/invite' },
+    { method: 'GET', url: '/api/v1/developer/control-plane/roles' },
+    { method: 'GET', url: '/api/v1/developer/control-plane/permission-registry' },
+    { method: 'GET', url: '/api/v1/developer/control-plane/approvals' },
+    { method: 'POST', url: '/api/v1/developer/control-plane/institutions/draft' },
+    { method: 'GET', url: '/api/v1/developer/control-plane/provisioning-runs' },
+    { method: 'GET', url: '/api/v1/developer/support-access' },
+  ];
+  for (const { method, url } of protectedRoutes) {
+    let statusCode = 0;
+    let body = '';
+    await adminHandler(
+      {
+        method,
+        url,
+        headers: { host: 'dormex-sit-five.vercel.app' },
+      } as any,
+      {
+        setHeader() {},
+        getHeader() {
+          return undefined;
+        },
+        status(code: number) {
+          statusCode = code;
+          return this;
+        },
+        json(obj: unknown) {
+          body = JSON.stringify(obj);
+        },
+        end(chunk?: string) {
+          if (chunk) body += chunk;
+        },
+      } as any
+    );
+    assert.ok(
+      statusCode === 401 || statusCode === 503,
+      `Expected 401 or 503 (never 501) for ${method} ${url}, got ${statusCode}`
+    );
+    const json = JSON.parse(body);
+    assert.equal(json.ok, false);
+  }
+
+  // 2. Submitting an institution access request links an approval record, and approving it
+  //    atomically creates an APPROVED tenant draft with zero fake students and updates both ledgers
+  //    under STRICT Firestore reads-before-writes transaction semantics.
+  const { store, dump } = createInMemoryTransactionalStore(undefined, {
+    strictReadBeforeWrite: true,
+  });
+  const reqDoc = {
+    id: 'ireq_test_01',
+    requestRef: 'DORMEX-REQ-2026-TEST01',
+    institutionName: 'Test Engineering Institute',
+    requestedSlug: 'test-eng',
+    institutionType: 'UNIVERSITY',
+    officialEmail: 'registrar@test-eng.edu',
+    contactFullName: 'Dr. Test Registrar',
+    contactRoleTitle: 'Registrar',
+    estimatedStudents: 500,
+    estimatedBuildings: 4,
+    desiredModules: ['allocationEngine', 'floorPlanVisualizer'],
+    notes: 'Ready for onboarding review',
+    status: 'REQUESTED',
+    submittedAt: new Date().toISOString(),
+    updatedAt: new Date().toISOString(),
+    reviewedByDeveloperId: null,
+    reviewDecisionNotes: null,
+    provisionedTenantId: null,
+    provisionedSlug: null,
+  };
+  await store.runTransaction(async (tx) => {
+    tx.set(`institutionAccessRequests/${reqDoc.id}`, reqDoc);
+    createLinkedApprovalForAccessRequestTx(tx, reqDoc);
+  });
+
+  const snapBefore = dump();
+  assert.ok(
+    snapBefore['platformApprovals/appr_ireq_ireq_test_01'],
+    'Linked platformApprovals doc must be created on request submission'
+  );
+  assert.equal(snapBefore['platformApprovals/appr_ireq_ireq_test_01'].status, 'SUBMITTED');
+
+  const actor = makePlatformActor();
+  const approved = await store.runTransaction((tx) =>
+    syncAccessRequestDecisionTx(tx, reqDoc.id, 'APPROVED', actor, 'Verified institute credentials.')
+  );
+  assert.equal(approved.institutionRequest.status, 'APPROVED');
+  assert.ok(approved.tenant, 'Approving request must create an APPROVED tenant');
+  assert.equal(approved.tenant?.lifecycleState, 'APPROVED');
+  assert.equal(approved.tenant?.studentCount, 0, 'Approved tenant must never auto-populate fake students');
+  assert.equal(approved.institutionRequest.provisionedSlug, 'test-eng');
+
+  const snapAfter = dump();
+  assert.equal(snapAfter['platformApprovals/appr_ireq_ireq_test_01'].status, 'APPROVED');
+  assert.ok(
+    Object.keys(snapAfter).some((k) => k.startsWith('tenants/platform/auditEvents/')),
+    'Approval decision must append platform audit record'
+  );
+
+  // 3. InstitutionLifecyclePanel must allow reviewing REQUESTED statuses (not PENDING_REVIEW only)
+  const lifecycleUi = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/components/control-plane/InstitutionLifecyclePanel.tsx'),
+    'utf8'
+  );
+  assert.equal(
+    lifecycleUi.includes("req.status === 'PENDING_REVIEW' &&"),
+    false,
+    'InstitutionLifecyclePanel must not hide Approve/Reject buttons for REQUESTED applications'
+  );
+  assert.ok(
+    lifecycleUi.includes("'REQUESTED'") && lifecycleUi.includes('Approve &amp; Create Institution'),
+    'InstitutionLifecyclePanel must display Approve button for REQUESTED applications'
+  );
+
+  // 4. vercel.json routes support-access to api/admin while preserving <= 12 Hobby functions
+  const vercelCfg = JSON.parse(fs.readFileSync(path.resolve(process.cwd(), 'vercel.json'), 'utf8'));
+  assert.ok(
+    vercelCfg.rewrites.some((r: any) => r.source === '/api/v1/developer/support-access'),
+    'vercel.json must rewrite /api/v1/developer/support-access'
+  );
+});
+
+test('25. workspace API routes (hierarchy, studio, templates, three-tier accounts, jobs, handover, accept-invite) fail closed without 501 or HTML 404 and UI panels avoid silent errors', async () => {
+  const adminHandler = (await import('../../api/admin.js')).default;
+  const authHandler = (await import('../../api/auth.js')).default;
+
+  const invoke = async (handler: typeof adminHandler, method: string, url: string) => {
+    let statusCode = 0;
+    let body = '';
+    await handler(
+      {
+        method,
+        url,
+        query: { __route: url.split('?')[0] },
+        headers: { host: 'dormex-sit-five.vercel.app' },
+      } as any,
+      {
+        setHeader() {},
+        getHeader() {
+          return undefined;
+        },
+        status(code: number) {
+          statusCode = code;
+          return this;
+        },
+        json(obj: unknown) {
+          body = JSON.stringify(obj);
+        },
+        end(chunk?: string) {
+          if (chunk) body += chunk;
+        },
+      } as any
+    );
+    return { statusCode, json: JSON.parse(body) };
+  };
+
+  const workspaceRoutes: { method: string; url: string }[] = [
+    { method: 'GET', url: '/api/v1/developer/control-plane/institutions/t1/hierarchy' },
+    { method: 'POST', url: '/api/v1/developer/control-plane/institutions/t1/campuses' },
+    { method: 'POST', url: '/api/v1/developer/control-plane/institutions/t1/org-units' },
+    { method: 'PATCH', url: '/api/v1/developer/control-plane/institutions/t1/org-units/u1' },
+    { method: 'POST', url: '/api/v1/developer/control-plane/institutions/t1/buildings' },
+    { method: 'POST', url: '/api/v1/developer/control-plane/institutions/t1/authority-assignments' },
+    { method: 'POST', url: '/api/v1/developer/control-plane/institutions/t1/reporting-edges' },
+    { method: 'GET', url: '/api/v1/developer/control-plane/studio?tenantId=t1' },
+    { method: 'POST', url: '/api/v1/developer/control-plane/feature-flags' },
+    { method: 'POST', url: '/api/v1/developer/control-plane/feature-flags/flag_a/override' },
+    { method: 'POST', url: '/api/v1/developer/control-plane/institutions/t1/academic-setup' },
+    { method: 'POST', url: '/api/v1/developer/control-plane/institutions/t1/custom-fields' },
+    { method: 'GET', url: '/api/v1/developer/templates' },
+    { method: 'POST', url: '/api/v1/developer/templates' },
+    { method: 'GET', url: '/api/v1/developer/control-plane/institutions/t1/office-personnel' },
+    { method: 'POST', url: '/api/v1/developer/control-plane/institutions/t1/office-personnel' },
+    { method: 'PATCH', url: '/api/v1/developer/control-plane/institutions/t1/office-personnel/op1' },
+    { method: 'GET', url: '/api/v1/developer/control-plane/institutions/t1/users' },
+    { method: 'POST', url: '/api/v1/developer/control-plane/institutions/t1/users' },
+    { method: 'PATCH', url: '/api/v1/developer/control-plane/institutions/t1/users/u1/lifecycle' },
+    { method: 'PATCH', url: '/api/v1/developer/control-plane/institutions/t1/onboarding-policy' },
+    { method: 'POST', url: '/api/v1/developer/control-plane/institutions/t1/users/import/preview' },
+    { method: 'POST', url: '/api/v1/developer/control-plane/institutions/t1/users/import/execute' },
+    { method: 'POST', url: '/api/v1/developer/control-plane/jobs/j1/retry' },
+    { method: 'POST', url: '/api/v1/developer/institutions/t1/suspend' },
+    { method: 'POST', url: '/api/v1/developer/institutions/t1/activate' },
+    { method: 'POST', url: '/api/v1/developer/institutions/t1/handover/validate' },
+    { method: 'POST', url: '/api/v1/developer/institutions/t1/handover/initiate' },
+    { method: 'PATCH', url: '/api/v1/developer/requests/req_1' },
+    { method: 'POST', url: '/api/v1/developer/requests/req_1/sync-github' },
+    { method: 'GET', url: '/api/developer/export-json' },
+    { method: 'POST', url: '/api/v1/developer/control-plane/database/aggregate' },
+    { method: 'POST', url: '/api/v1/developer/control-plane/database/import/preview' },
+    { method: 'POST', url: '/api/v1/developer/control-plane/database/import/execute' },
+    { method: 'POST', url: '/api/v1/developer/control-plane/database/maintenance' },
+    { method: 'POST', url: '/api/v1/developer/control-plane/database/collections/tenants/indexes' },
+    { method: 'POST', url: '/api/v1/developer/control-plane/database/snapshots/snap_1/restore-preview' },
+    { method: 'POST', url: '/api/v1/developer/control-plane/database/snapshots/snap_1/restore' },
+  ];
+  for (const { method, url } of workspaceRoutes) {
+    const out = await invoke(adminHandler, method, url);
+    assert.ok(
+      out.statusCode === 401 || out.statusCode === 503,
+      `Expected 401 or 503 (never 501/404) for ${method} ${url}, got ${out.statusCode}`
+    );
+    assert.equal(out.json.ok, false);
+  }
+
+  // accept-invite returns structured JSON directing invited staff to Firebase Auth
+  const acceptRes = await invoke(authHandler, 'POST', '/api/v1/developer/auth/accept-invite');
+  assert.equal(acceptRes.statusCode, 400);
+  assert.equal(acceptRes.json.error?.code, 'FIREBASE_AUTH_REQUIRED');
+
+  // Verify UI panels avoid stale MongoDB wording & raw unsafe .json()
+  for (const panelFile of [
+    'src/components/control-plane/OrganizationHierarchyPanel.tsx',
+    'src/components/control-plane/PlatformConfigStudioPanel.tsx',
+    'src/components/control-plane/ThreeTierAccountsPanel.tsx',
+  ]) {
+    const src = fs.readFileSync(path.resolve(process.cwd(), panelFile), 'utf8');
+    assert.equal(src.includes('.json()'), false, `${panelFile} must use parseJsonSafe instead of raw .json()`);
+    assert.equal(src.includes('to MongoDB'), false, `${panelFile} must reference Firestore, not MongoDB`);
+  }
+
+  // Verify DeveloperControlPlane has 0 raw .json() calls (uses shared parseApiJsonSafe),
+  // and DatabaseAdminPanel / OperatorsAndSupportPanel only call .json() inside their 1 content-type-guarded helper
+  for (const [guardedFile, expectedCount] of [
+    ['src/components/DeveloperControlPlane.tsx', 0],
+    ['src/components/control-plane/DatabaseAdminPanel.tsx', 1],
+    ['src/components/control-plane/OperatorsAndSupportPanel.tsx', 1],
+  ] as const) {
+    const src = fs.readFileSync(path.resolve(process.cwd(), guardedFile), 'utf8');
+    const jsonCalls = src.match(/\.json\(\)/g) || [];
+    assert.equal(
+      jsonCalls.length,
+      expectedCount,
+      `${guardedFile} must contain exactly ${expectedCount} .json() call(s), found ${jsonCalls.length}`
+    );
+  }
+
+  // Verify vercel.json rewrites cover all developer/control-plane/auth routes and api/ count stays <= 12
+  const vercelCfg = JSON.parse(fs.readFileSync(path.resolve(process.cwd(), 'vercel.json'), 'utf8'));
+  for (const requiredSource of [
+    '/api/v1/auth/logout',
+    '/api/v1/developer/requests/:requestId',
+    '/api/v1/developer/requests/:requestId/sync-github',
+    '/api/developer/export-json',
+    '/api/v1/developer/templates',
+    '/api/v1/developer/institutions/:tenantId/suspend',
+    '/api/v1/developer/institutions/:tenantId/activate',
+    '/api/v1/developer/institutions/:tenantId/handover/:action',
+    '/api/v1/developer/auth/accept-invite',
+  ]) {
+    assert.ok(
+      vercelCfg.rewrites.some((r: any) => r.source === requiredSource),
+      `vercel.json missing rewrite for ${requiredSource}`
+    );
+  }
+
+  const apiFiles: string[] = [];
+  const walkApi = (dir: string) => {
+    for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, ent.name);
+      if (ent.isDirectory()) walkApi(full);
+      else if (ent.name.endsWith('.ts') && ent.name !== 'tsconfig.json') apiFiles.push(full);
+    }
+  };
+  walkApi(path.resolve(process.cwd(), 'api'));
+  assert.ok(apiFiles.length <= 12, `Vercel Hobby limit exceeded: ${apiFiles.length} functions in api/`);
+});

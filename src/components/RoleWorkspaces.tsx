@@ -31,34 +31,7 @@ import { HierarchyAndRoleBuilder } from './HierarchyAndRoleBuilder';
 import { GovernanceWorkspace } from './GovernanceWorkspace';
 import { PolicyEngineWorkspace } from './PolicyEngineWorkspace';
 import { SegmentedTabs } from './ui/DormexUI';
-import {
-  AlertTriangle,
-  ArrowRight,
-  Award,
-  Building2,
-  CheckCircle2,
-  ClipboardCheck,
-  Clock,
-  CreditCard,
-  FileCheck2,
-  FileText,
-  Key,
-  Layers,
-  Lock,
-  Network,
-  Palette,
-  Plus,
-  RefreshCw,
-  Shield,
-  ShieldAlert,
-  Sliders,
-  Upload,
-  UserCheck,
-  UserMinus,
-  UserPlus,
-  Users,
-  Wrench,
-} from 'lucide-react';
+import { Building2, Users } from 'lucide-react';
 
 interface CommonWorkspaceProps {
   state: PlatformStateSnapshot;
@@ -132,7 +105,7 @@ export const ChiefWardenWorkspace: React.FC<CommonWorkspaceProps> = ({
   // Real Creation Form: 20/15/5 Allocation Cycle
   const [cycleName, setCycleName] = useState('');
   const [academicSession, setAcademicSession] = useState('');
-  const [turnDurationSeconds, setTurnDurationSeconds] = useState(900);
+  const [turnDurationSeconds] = useState(900);
 
   // Real Creation Form: Propose / Initialize Building
   const [bldgCode, setBldgCode] = useState('');
@@ -155,7 +128,7 @@ export const ChiefWardenWorkspace: React.FC<CommonWorkspaceProps> = ({
 
   // White-Label Branding Form State
   const [productName, setProductName] = useState(state.platformIdentity.productName);
-  const [logoMonogram, setLogoMonogram] = useState(state.platformIdentity.logoMonogram);
+  const [logoMonogram] = useState(state.platformIdentity.logoMonogram);
   const [institutionName, setInstitutionName] = useState(tenant.institutionName);
   const [systemDisplayName, setSystemDisplayName] = useState(tenant.systemDisplayName);
   const [buildingSingular, setBuildingSingular] = useState(tenant.terminology.buildingSingular);
@@ -1355,7 +1328,7 @@ export const HostelOfficeWorkspace: React.FC<CommonWorkspaceProps> = ({
   const tenantCycles = state.cycles.filter((c) => c.tenantId === tenant.tenantId);
   const activeCycle = tenantCycles[0] || null;
 
-  const [selectedBuildingId, setSelectedBuildingId] = useState<string>(tenantBuildings[0]?.id || '');
+  const [selectedBuildingId] = useState<string>(tenantBuildings[0]?.id || '');
   const selectedBuilding =
     tenantBuildings.find((b) => b.id === selectedBuildingId) || tenantBuildings[0] || null;
 
@@ -1364,10 +1337,10 @@ export const HostelOfficeWorkspace: React.FC<CommonWorkspaceProps> = ({
   const [stuRegNo, setStuRegNo] = useState('');
   const [stuEmail, setStuEmail] = useState('');
   const [stuDept, setStuDept] = useState('');
-  const [stuYear, setStuYear] = useState(2);
+  const [stuYear] = useState(2);
   const [stuGender, setStuGender] = useState<'MALE' | 'FEMALE'>('MALE');
   const [stuCgpa, setStuCgpa] = useState('8.50');
-  const [stuDistanceKm, setStuDistanceKm] = useState('250');
+  const [stuDistanceKm] = useState('250');
   const [stuQuota, setStuQuota] = useState<'GENERAL' | 'MERIT_SCHOLAR' | 'ACCESSIBILITY_PRIORITY'>('GENERAL');
   const [stuPool, setStuPool] = useState<'GENERAL' | 'MERIT'>('GENERAL');
   const [stuPassword, setStuPassword] = useState('');

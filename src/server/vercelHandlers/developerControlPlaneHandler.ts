@@ -337,9 +337,22 @@ export async function handleDeveloperControlPlaneOperations(
   const webCfg = getPublicFirebaseWebEnvConfig();
   const adminCfg = getFirebaseAdminEnvConfig();
 
-  const [tenantsRaw, accessReqs, auditEventsSample, totalAuditEvents] = await Promise.all([
+  const [
+    tenantsRaw,
+    accessReqs,
+    approvalsRaw,
+    provRunsRaw,
+    supportGrantsRaw,
+    customRolesCount,
+    auditEventsSample,
+    totalAuditEvents,
+  ] = await Promise.all([
     boundedList(store, 'tenants', 50),
     boundedList(store, 'institutionAccessRequests', 50),
+    boundedList(store, 'platformApprovals', 50),
+    boundedList(store, 'provisioningRuns', 50),
+    boundedList(store, 'supportAccessGrants', 50),
+    boundedCount(store, 'platformRoles'),
     boundedList(store, `tenants/${PLATFORM_FIRESTORE_TENANT_ID}/auditEvents`, 30),
     boundedCount(store, `tenants/${PLATFORM_FIRESTORE_TENANT_ID}/auditEvents`),
   ]);
@@ -389,6 +402,35 @@ export async function handleDeveloperControlPlaneOperations(
 
   const projectId = webCfg.config?.projectId || adminCfg.projectId || null;
 
+  const pendingAccessReqIds = new Set(
+    accessReqs
+      .filter((r) => {
+        const s = String(r.data.status || '');
+        return s === 'REQUESTED' || s === 'PENDING_REVIEW' || s === 'UNDER_REVIEW';
+      })
+      .map((r) => `appr_ireq_${r.id}`)
+  );
+  for (const a of approvalsRaw) {
+    const s = String(a.data.status || '');
+    if (s === 'SUBMITTED' || s === 'UNDER_REVIEW' || s === 'CHANGES_REQUESTED' || s === 'ESCALATED') {
+      pendingAccessReqIds.add(a.id);
+    } else {
+      pendingAccessReqIds.delete(a.id);
+    }
+  }
+
+  const failedProvisioningRuns = provRunsRaw.filter((r) =>
+    ['FAILED', 'INTERRUPTED'].includes(String(r.data.status || ''))
+  ).length;
+  const completedProvisioningRuns = provRunsRaw.filter(
+    (r) => String(r.data.status || '') === 'COMPLETED'
+  ).length;
+  const activeSupportGrants = supportGrantsRaw.filter(
+    (g) =>
+      String(g.data.status || '') === 'APPROVED' &&
+      new Date(String(g.data.expiresAt || '')).getTime() > Date.now()
+  ).length;
+
   setPrivateShortCache(res, 15);
   sendJson(res, 200, {
     ok: true,
@@ -404,20 +446,17 @@ export async function handleDeveloperControlPlaneOperations(
         ).length,
         suspendedInstitutions: tenants.filter((t) => t.data.lifecycleState === 'SUSPENDED').length,
         archivedInstitutions: tenants.filter((t) => t.data.lifecycleState === 'ARCHIVED').length,
-        pendingApprovals: accessReqs.filter((r) => {
-          const s = String(r.data.status || '');
-          return s === 'REQUESTED' || s === 'UNDER_REVIEW';
-        }).length,
-        failedProvisioningRuns: 0,
-        completedProvisioningRuns: 0,
-        activeSupportGrants: 0,
-        persistedRolesCount: 0,
-        canonicalGlobalRolesCount: 0,
-        totalUsers: 0,
-        totalStudents: 0,
-        totalBuildings: 0,
+        pendingApprovals: pendingAccessReqIds.size,
+        failedProvisioningRuns,
+        completedProvisioningRuns,
+        activeSupportGrants,
+        persistedRolesCount: customRolesCount,
+        canonicalGlobalRolesCount: 6,
+        totalUsers: tenants.reduce((acc, t) => acc + Number(t.data.userCount || 0), 0),
+        totalStudents: tenants.reduce((acc, t) => acc + Number(t.data.studentCount || 0), 0),
+        totalBuildings: tenants.reduce((acc, t) => acc + Number(t.data.buildingCount || 0), 0),
         totalAuditEvents,
-        failedJobsCount: 0,
+        failedJobsCount: failedProvisioningRuns,
       },
       database: {
         activeProvider: 'firebase_firestore',
@@ -942,6 +981,432 @@ export async function handleDeveloperControlPlaneDatabase(
       content,
     });
     return;
+  }
+
+  // 7. POST /database/aggregate (read-only bounded in-memory pipeline over <= 100 docs)
+  if (subPath === 'aggregate' && req.method === 'POST') {
+    const body = (await readJsonBody(req)) as Record<string, unknown>;
+    const collectionName = typeof body.collectionName === 'string' ? body.collectionName : '';
+    const entry = resolveCatalogEntry(collectionName);
+    const pipeline = Array.isArray(body.pipeline) ? body.pipeline : null;
+    if (!pipeline || pipeline.length === 0 || pipeline.length > 6) {
+      throw httpErr(400, 'INVALID_PIPELINE', 'Pipeline must be an array of 1–6 read-only stages.');
+    }
+    const allowedStages = new Set(['$match', '$group', '$sort', '$limit', '$project']);
+    const rows = await boundedList(store, entry.firestorePath, MAX_BROWSE_WINDOW);
+    let working: DocRecord[] = rows.map((r) => redactSensitiveFields({ id: r.id, ...r.data }) as DocRecord);
+
+    for (const rawStage of pipeline) {
+      if (!rawStage || typeof rawStage !== 'object' || Array.isArray(rawStage)) {
+        throw httpErr(400, 'INVALID_PIPELINE_STAGE', 'Each pipeline stage must be a plain object.');
+      }
+      const keys = Object.keys(rawStage as Record<string, unknown>);
+      if (keys.length !== 1 || !allowedStages.has(keys[0])) {
+        throw httpErr(
+          400,
+          'DISALLOWED_PIPELINE_STAGE',
+          `Stage '${keys[0] || ''}' is blocked. Allowed read-only stages: $match, $group, $sort, $limit, $project.`
+        );
+      }
+      const stageName = keys[0];
+      const stageVal = (rawStage as Record<string, unknown>)[stageName];
+
+      if (stageName === '$match') {
+        if (!stageVal || typeof stageVal !== 'object' || Array.isArray(stageVal)) {
+          throw httpErr(400, 'INVALID_MATCH_STAGE', '$match stage must be an object.');
+        }
+        working = working.filter((doc) =>
+          Object.entries(stageVal as Record<string, unknown>).every(([field, expected]) => {
+            if (FORBIDDEN_DOC_KEYS.has(field) || field.startsWith('$')) return false;
+            return doc[field] === expected;
+          })
+        );
+      } else if (stageName === '$group') {
+        if (!stageVal || typeof stageVal !== 'object' || Array.isArray(stageVal)) {
+          throw httpErr(400, 'INVALID_GROUP_STAGE', '$group stage must be an object.');
+        }
+        const spec = stageVal as Record<string, unknown>;
+        const idExpr = spec._id;
+        const groups = new Map<string, DocRecord[]>();
+        for (const doc of working) {
+          let groupKey: unknown = null;
+          if (typeof idExpr === 'string' && idExpr.startsWith('$')) {
+            const field = idExpr.slice(1);
+            groupKey = FORBIDDEN_DOC_KEYS.has(field) ? null : doc[field] ?? null;
+          } else {
+            groupKey = idExpr ?? null;
+          }
+          const mapKey = JSON.stringify(groupKey);
+          const list = groups.get(mapKey);
+          if (list) list.push(doc);
+          else groups.set(mapKey, [doc]);
+        }
+        working = Array.from(groups.entries()).map(([mapKey, groupDocs]) => {
+          const out: DocRecord = { _id: JSON.parse(mapKey) };
+          for (const [accName, accExpr] of Object.entries(spec)) {
+            if (accName === '_id' || FORBIDDEN_DOC_KEYS.has(accName)) continue;
+            if (accExpr && typeof accExpr === 'object' && !Array.isArray(accExpr)) {
+              const accMap = accExpr as Record<string, unknown>;
+              if ('$sum' in accMap) {
+                const target = accMap.$sum;
+                out[accName] = groupDocs.reduce((sum, d) => {
+                  if (typeof target === 'number') return sum + target;
+                  if (typeof target === 'string' && target.startsWith('$')) {
+                    const n = Number(d[target.slice(1)] ?? 0);
+                    return sum + (Number.isFinite(n) ? n : 0);
+                  }
+                  return sum;
+                }, 0);
+              } else if ('$count' in accMap) {
+                out[accName] = groupDocs.length;
+              } else if ('$avg' in accMap && typeof accMap.$avg === 'string' && accMap.$avg.startsWith('$')) {
+                const field = accMap.$avg.slice(1);
+                const nums = groupDocs.map((d) => Number(d[field])).filter(Number.isFinite);
+                out[accName] = nums.length ? nums.reduce((a, b) => a + b, 0) / nums.length : 0;
+              } else if ('$min' in accMap && typeof accMap.$min === 'string' && accMap.$min.startsWith('$')) {
+                const field = accMap.$min.slice(1);
+                const nums = groupDocs.map((d) => Number(d[field])).filter(Number.isFinite);
+                out[accName] = nums.length ? Math.min(...nums) : null;
+              } else if ('$max' in accMap && typeof accMap.$max === 'string' && accMap.$max.startsWith('$')) {
+                const field = accMap.$max.slice(1);
+                const nums = groupDocs.map((d) => Number(d[field])).filter(Number.isFinite);
+                out[accName] = nums.length ? Math.max(...nums) : null;
+              }
+            }
+          }
+          return out;
+        });
+      } else if (stageName === '$sort') {
+        if (!stageVal || typeof stageVal !== 'object' || Array.isArray(stageVal)) {
+          throw httpErr(400, 'INVALID_SORT_STAGE', '$sort stage must be an object.');
+        }
+        const entries = Object.entries(stageVal as Record<string, unknown>).filter(
+          ([k]) => !FORBIDDEN_DOC_KEYS.has(k)
+        );
+        working = [...working].sort((a, b) => {
+          for (const [k, dir] of entries) {
+            const mult = Number(dir) < 0 ? -1 : 1;
+            const av = a[k];
+            const bv = b[k];
+            if (typeof av === 'number' && typeof bv === 'number') {
+              if (av !== bv) return (av - bv) * mult;
+            } else {
+              const cmp = String(av ?? '').localeCompare(String(bv ?? ''));
+              if (cmp !== 0) return cmp * mult;
+            }
+          }
+          return 0;
+        });
+      } else if (stageName === '$limit') {
+        const cap = Math.min(MAX_PAGE_SIZE, Math.max(1, Math.floor(Number(stageVal || MAX_PAGE_SIZE))));
+        working = working.slice(0, cap);
+      } else if (stageName === '$project') {
+        if (!stageVal || typeof stageVal !== 'object' || Array.isArray(stageVal)) {
+          throw httpErr(400, 'INVALID_PROJECT_STAGE', '$project stage must be an object.');
+        }
+        const proj = stageVal as Record<string, unknown>;
+        const includeFields = Object.entries(proj)
+          .filter(([k, v]) => !FORBIDDEN_DOC_KEYS.has(k) && Boolean(v))
+          .map(([k]) => k);
+        working = working.map((doc) => {
+          const out: DocRecord = {};
+          for (const f of includeFields) {
+            if (Object.prototype.hasOwnProperty.call(doc, f)) out[f] = doc[f];
+          }
+          return out;
+        });
+      }
+    }
+
+    const cappedResults = working.slice(0, MAX_PAGE_SIZE);
+    sendJson(res, 200, {
+      ok: true,
+      collectionName: entry.collectionName,
+      stageCount: pipeline.length,
+      boundedWindow: MAX_BROWSE_WINDOW,
+      resultCount: cappedResults.length,
+      results: cappedResults,
+    });
+    return;
+  }
+
+  // 8. POST /database/collections/:col/indexes (honest Firestore declarative index note)
+  const idxMatch = /^collections\/([^/]+)\/indexes$/.exec(subPath);
+  if (idxMatch && req.method === 'POST') {
+    const collectionName = safeDecodePathSegment(idxMatch[1]);
+    const entry = resolveCatalogEntry(collectionName);
+    const body = (await readJsonBody(req)) as Record<string, unknown>;
+    const field = typeof body.field === 'string' ? body.field.trim() : '';
+    if (!field || FORBIDDEN_DOC_KEYS.has(field)) {
+      throw httpErr(400, 'INVALID_INDEX_FIELD', 'A valid field name is required.');
+    }
+    requireAuditReason(body);
+    throw httpErr(
+      400,
+      'FIRESTORE_INDEXES_DECLARATIVE',
+      `Firestore automatically indexes single fields like '${field}' on '${entry.collectionName}'. Composite indexes must be deployed via firestore.indexes.json or the Firebase Console.`
+    );
+  }
+
+  // 9. POST /database/maintenance (Spark-safe read-only validator check & stale editor prune)
+  if (subPath === 'maintenance' && req.method === 'POST') {
+    const body = (await readJsonBody(req)) as Record<string, unknown>;
+    requireAuditReason(body);
+    const actionType = typeof body.actionType === 'string' ? body.actionType : '';
+    if (actionType === 'PRUNE_STALE_EDITORS') {
+      const staleBeforeMs = Date.now() - 30 * 60 * 1000;
+      const editors = await boundedList(store, 'activeEditors', 50);
+      const staleIds = editors
+        .filter((e) => {
+          const ts = Date.parse(String(e.data.lastHeartbeatAt || e.data.updatedAt || ''));
+          return Number.isFinite(ts) ? ts < staleBeforeMs : true;
+        })
+        .map((e) => e.id);
+      if (staleIds.length > 0) {
+        await store.runTransaction(async (tx) => {
+          for (const id of staleIds) {
+            tx.delete(`activeEditors/${id}`);
+          }
+        });
+      }
+      sendJson(res, 200, {
+        ok: true,
+        actionType,
+        details: { inspected: editors.length, prunedStaleEditors: staleIds.length },
+      });
+      return;
+    }
+    if (actionType === 'RECONCILE_VALIDATORS') {
+      const counts = await Promise.all(
+        FIRESTORE_COLLECTION_CATALOG.map((col) => boundedCount(store, col.firestorePath))
+      );
+      const summary = Object.fromEntries(
+        FIRESTORE_COLLECTION_CATALOG.map((col, idx) => [col.collectionName, counts[idx]])
+      );
+      sendJson(res, 200, {
+        ok: true,
+        actionType,
+        details: {
+          mode: 'READ_ONLY_FIRESTORE_AUDIT',
+          collectionsChecked: FIRESTORE_COLLECTION_CATALOG.length,
+          counts: summary,
+        },
+      });
+      return;
+    }
+    throw httpErr(400, 'INVALID_MAINTENANCE_ACTION', `Unsupported maintenance action '${actionType}'.`);
+  }
+
+  // 10. POST /database/import/preview | /database/import/execute (bounded <= 50 rows)
+  if ((subPath === 'import/preview' || subPath === 'import/execute') && req.method === 'POST') {
+    const body = (await readJsonBody(req)) as Record<string, unknown>;
+    const collectionName = typeof body.collectionName === 'string' ? body.collectionName : '';
+    const entry = resolveCatalogEntry(collectionName);
+    if (!entry.mutable) {
+      throw httpErr(
+        403,
+        'PROTECTED_LEDGER_IMMUTABLE',
+        entry.protectionReason || `Collection '${entry.collectionName}' cannot be imported directly.`
+      );
+    }
+    const format = body.format === 'csv' ? 'csv' : 'json';
+    const rawContent = typeof body.rawContent === 'string' ? body.rawContent.trim() : '';
+    const duplicateMode =
+      body.duplicateMode === 'UPSERT' || body.duplicateMode === 'FAIL_ON_DUPLICATE'
+        ? body.duplicateMode
+        : 'SKIP';
+    if (!rawContent) {
+      throw httpErr(400, 'EMPTY_IMPORT_CONTENT', 'Provide JSON array or CSV rows to import.');
+    }
+
+    let rawRows: unknown[] = [];
+    if (format === 'json') {
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(rawContent);
+      } catch {
+        throw httpErr(400, 'INVALID_JSON', 'Import content is not valid JSON.');
+      }
+      if (!Array.isArray(parsed)) {
+        throw httpErr(400, 'INVALID_JSON', 'JSON import content must be an array of documents.');
+      }
+      rawRows = parsed;
+    } else {
+      const lines = rawContent.split(/\r?\n/).filter((l) => l.trim().length > 0);
+      if (lines.length < 2) {
+        throw httpErr(400, 'INVALID_CSV', 'CSV import requires a header row and at least one data row.');
+      }
+      const splitLine = (line: string): string[] => {
+        const out: string[] = [];
+        let cur = '';
+        let inQuotes = false;
+        for (let i = 0; i < line.length; i += 1) {
+          const ch = line[i];
+          if (ch === '"' && inQuotes && line[i + 1] === '"') {
+            cur += '"';
+            i += 1;
+          } else if (ch === '"') {
+            inQuotes = !inQuotes;
+          } else if (ch === ',' && !inQuotes) {
+            out.push(cur.trim());
+            cur = '';
+          } else {
+            cur += ch;
+          }
+        }
+        out.push(cur.trim());
+        return out;
+      };
+      const headers = splitLine(lines[0]);
+      rawRows = lines.slice(1).map((line) => {
+        const vals = splitLine(line);
+        const obj: DocRecord = {};
+        headers.forEach((h, idx) => {
+          if (h && !FORBIDDEN_DOC_KEYS.has(h)) obj[h] = vals[idx] ?? '';
+        });
+        return obj;
+      });
+    }
+
+    const MAX_IMPORT_BATCH = 50;
+    if (rawRows.length > MAX_IMPORT_BATCH) {
+      throw httpErr(
+        400,
+        'IMPORT_LIMIT_EXCEEDED',
+        `Serverless Spark import is bounded to ${MAX_IMPORT_BATCH} rows per batch.`
+      );
+    }
+
+    const validDocs: Array<{ id: string; doc: DocRecord }> = [];
+    const errors: Array<{ rowIndex: number; message: string }> = [];
+    rawRows.forEach((item, idx) => {
+      try {
+        const clean = assertSafePlainDocument(item);
+        const explicitId =
+          typeof clean.id === 'string' && clean.id.trim()
+            ? assertSafeDocId(clean.id)
+            : `imp_${Date.now()}_${idx}_${crypto.randomBytes(2).toString('hex')}`;
+        clean.id = explicitId;
+        validDocs.push({ id: explicitId, doc: clean });
+      } catch (err) {
+        errors.push({ rowIndex: idx + 1, message: (err as Error).message });
+      }
+    });
+
+    if (subPath === 'import/preview') {
+      const existingRows = await boundedList(store, entry.firestorePath, MAX_BROWSE_WINDOW);
+      const existingIds = new Set(existingRows.map((r) => r.id));
+      const duplicateCount = validDocs.filter((d) => existingIds.has(d.id)).length;
+      sendJson(res, 200, {
+        ok: true,
+        preview: {
+          collectionName: entry.collectionName,
+          totalRows: rawRows.length,
+          validRows: validDocs.length,
+          invalidRows: errors.length,
+          duplicateCount,
+          duplicateMode,
+          errors: errors.slice(0, 20),
+          sample: validDocs.slice(0, 5).map((d) => redactSensitiveFields(d.doc)),
+        },
+      });
+      return;
+    }
+
+    requireAuditReason(body);
+    if (errors.length > 0) {
+      throw httpErr(
+        400,
+        'IMPORT_VALIDATION_FAILED',
+        `Fix ${errors.length} invalid row(s) before executing import.`
+      );
+    }
+    const result = await store.runTransaction(async (tx) => {
+      const existingDocs = new Map<string, DocRecord | null>();
+      for (const item of validDocs) {
+        existingDocs.set(item.id, await tx.get(`${entry.firestorePath}/${item.id}`));
+      }
+      if (duplicateMode === 'FAIL_ON_DUPLICATE') {
+        const dups = validDocs.filter((d) => existingDocs.get(d.id));
+        if (dups.length > 0) {
+          throw httpErr(
+            409,
+            'IMPORT_DUPLICATE_CONFLICT',
+            `Aborted: ${dups.length} document ID(s) already exist.`
+          );
+        }
+      }
+      const now = new Date().toISOString();
+      let insertedCount = 0;
+      let updatedCount = 0;
+      let skippedCount = 0;
+      for (const item of validDocs) {
+        const exists = Boolean(existingDocs.get(item.id));
+        if (exists && duplicateMode === 'SKIP') {
+          skippedCount += 1;
+          continue;
+        }
+        tx.set(`${entry.firestorePath}/${item.id}`, {
+          ...item.doc,
+          updatedAt: now,
+          updatedByUid: actor.uid,
+        });
+        if (exists) updatedCount += 1;
+        else insertedCount += 1;
+      }
+      return { insertedCount, updatedCount, skippedCount };
+    });
+
+    sendJson(res, 200, {
+      ok: true,
+      collectionName: entry.collectionName,
+      ...result,
+    });
+    return;
+  }
+
+  // 11. POST /database/snapshots/:id/restore-preview | /restore (honest metadata checkpoint handling)
+  const snapRestoreMatch = /^snapshots\/([^/]+)\/(restore-preview|restore)$/.exec(subPath);
+  if (snapRestoreMatch && req.method === 'POST') {
+    const snapshotId = assertSafeDocId(safeDecodePathSegment(snapRestoreMatch[1]));
+    const action = snapRestoreMatch[2];
+    const snap = await store.runTransaction((tx) =>
+      tx.get(`platformDatabaseSnapshots/${snapshotId}`)
+    );
+    if (!snap) {
+      throw httpErr(404, 'SNAPSHOT_NOT_FOUND', `Snapshot '${snapshotId}' not found.`);
+    }
+    if (action === 'restore-preview') {
+      const cols = Array.isArray(snap.selectedCollections)
+        ? snap.selectedCollections.filter((c): c is string => typeof c === 'string' && COLLECTION_BY_NAME.has(c))
+        : FIRESTORE_COLLECTION_CATALOG.map((c) => c.collectionName);
+      const liveCounts = await Promise.all(
+        cols.map((name) => boundedCount(store, resolveCatalogEntry(name).firestorePath))
+      );
+      const snapCounts = (snap.collectionCounts || {}) as Record<string, number>;
+      sendJson(res, 200, {
+        ok: true,
+        preview: {
+          snapshotId,
+          label: snap.label,
+          storageMode: snap.storageMode || 'METADATA_CHECKPOINT_FIRESTORE',
+          restorableInPlace: false,
+          note:
+            'This Spark/Vercel checkpoint records collection counts and a SHA-256 verification hash only. Full point-in-time document restore requires Firestore Blaze PITR or gcloud firestore import.',
+          collectionDiffs: cols.map((name, idx) => ({
+            collectionName: name,
+            snapshotCount: Number(snapCounts[name] ?? 0),
+            currentCount: liveCounts[idx],
+          })),
+        },
+      });
+      return;
+    }
+    throw httpErr(
+      400,
+      'METADATA_CHECKPOINT_ONLY',
+      'Metadata checkpoints cannot overwrite live Firestore collections. Use Firestore Blaze PITR or gcloud firestore import for full disaster recovery.'
+    );
   }
 
   // Mongo-specific / Blaze-only endpoints respond cleanly with honest 501 JSON

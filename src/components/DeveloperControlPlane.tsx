@@ -26,7 +26,6 @@ import {
   ArrowLeft,
   Boxes,
   Building2,
-  CheckCircle2,
   ClipboardCheck,
   Database,
   GitBranch,
@@ -37,7 +36,6 @@ import {
   Lock,
   LogOut,
   Network,
-  Plus,
   RefreshCw,
   Server,
   Shield,
@@ -192,24 +190,6 @@ export const DeveloperControlPlane: React.FC<DeveloperControlPlaneProps> = ({
     }
   }, [routeRequestId]);
 
-  // Institution Provisioning form state
-  const [showProvisionForm, setShowProvisionForm] = useState(false);
-  const [provSourceReqId, setProvSourceReqId] = useState<string | null>(null);
-  const [provInstName, setProvInstName] = useState('');
-  const [provSlug, setProvSlug] = useState('');
-  const [provDisplayName, setProvDisplayName] = useState('');
-  const [provLogoText, setProvLogoText] = useState('');
-  const [provAdminName, setProvAdminName] = useState('');
-  const [provAdminEmail, setProvAdminEmail] = useState('');
-  const [provAdminPassword, setProvAdminPassword] = useState('');
-  const [provisionedCreds, setProvisionedCreds] = useState<{
-    institutionName: string;
-    slug: string;
-    email: string;
-    temporaryPassword: string;
-    loginPath: string;
-  } | null>(null);
-
   // Platform Request Triage state
   const [triageState, setTriageState] = useState<PlatformRequestLifecycleState>('UNDER_REVIEW');
   const [triageNote, setTriageNote] = useState('');
@@ -227,8 +207,13 @@ export const DeveloperControlPlane: React.FC<DeveloperControlPlaneProps> = ({
       const res = await fetch('/api/v1/developer/control-plane/audit/verify-chain', {
         credentials: 'include',
       });
-      const data = await res.json();
-      if (!res.ok || !data.ok) {
+      const data = await parseApiJsonSafe(res);
+      if (!data) {
+        setBanner({
+          type: 'err',
+          text: describeNonJsonFailure(res, '/api/v1/developer/control-plane/audit/verify-chain'),
+        });
+      } else if (!res.ok || !data.ok) {
         setBanner({ type: 'err', text: data.error?.message || 'Audit hash-chain verification failed.' });
       } else {
         setChainVerification(data);
@@ -342,12 +327,36 @@ export const DeveloperControlPlane: React.FC<DeveloperControlPlaneProps> = ({
     setAuthError(null);
     setAuthSubmitting(true);
     try {
-      const res = await fetch('/api/v1/developer/auth/login', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        credentials: 'include',
-        body: JSON.stringify({ email: loginEmail, password: loginPassword }),
-      });
+      let res: Response;
+      if (authMode === 'firebase_auth') {
+        const services = await ensureFirebaseServices();
+        if (!services) {
+          throw new Error(
+            'Firebase Authentication is not configured in this environment. Check /api/firebase-config.'
+          );
+        }
+        const cred = await signInWithEmailAndPassword(services.auth, loginEmail.trim(), loginPassword);
+        const idToken = await cred.user.getIdToken(true);
+        if (!idToken) {
+          throw new Error('Firebase Authentication did not return a valid ID token.');
+        }
+        res = await fetch('/api/v1/developer/auth/login', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${idToken}`,
+          },
+          credentials: 'include',
+          body: JSON.stringify({}),
+        });
+      } else {
+        res = await fetch('/api/v1/developer/auth/login', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          credentials: 'include',
+          body: JSON.stringify({ email: loginEmail, password: loginPassword }),
+        });
+      }
       const data = await parseApiJsonSafe(res);
       if (!data) {
         setAuthError(describeNonJsonFailure(res, '/api/v1/developer/auth/login'));
@@ -409,133 +418,19 @@ export const DeveloperControlPlane: React.FC<DeveloperControlPlaneProps> = ({
     if (!data) {
       setBanner({ type: 'err', text: describeNonJsonFailure(res, `/api/v1/developer/institution-requests/${reqId}/review`) });
     } else if (res.ok && data.ok) {
-      setBanner({ type: 'ok', text: `Access request marked ${status}.` });
+      setBanner({
+        type: 'ok',
+        text:
+          status === 'APPROVED' && data.institution?.slug
+            ? `Approved and created '${data.institution.institutionName}' (/i/${data.institution.slug}) in APPROVED state — ready for 10-step provisioning.`
+            : `Access request marked ${status}.`,
+      });
       await loadDeveloperData();
     } else {
       setBanner({ type: 'err', text: data.error?.message || 'Failed to review request.' });
     }
   };
 
-  const startProvisionFromRequest = (req: DevAccessRequestRow) => {
-    setProvSourceReqId(req.id);
-    setProvInstName(req.institutionName);
-    setProvSlug(req.requestedSlug);
-    setProvDisplayName(`${req.institutionName} Accommodation Portal`);
-    setProvLogoText(req.requestedSlug.toUpperCase().slice(0, 4));
-    setProvAdminName(req.contactFullName);
-    setProvAdminEmail(req.officialEmail);
-    setProvAdminPassword('');
-    setProvisionedCreds(null);
-    setShowProvisionForm(true);
-  };
-
-  const handleProvisionInstitution = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!currentAuth) return;
-    setBanner(null);
-    const res = await fetch('/api/v1/developer/institutions', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'X-CSRF-Token': currentAuth.csrfToken,
-      },
-      credentials: 'include',
-      body: JSON.stringify({
-        sourceRequestId: provSourceReqId || undefined,
-        institutionName: provInstName,
-        slug: provSlug,
-        systemDisplayName: provDisplayName || undefined,
-        institutionLogoText: provLogoText || undefined,
-        adminFullName: provAdminName,
-        adminEmail: provAdminEmail,
-        adminPassword: provAdminPassword || undefined,
-      }),
-    });
-    const data = await res.json();
-    if (res.ok && data.ok) {
-      setProvisionedCreds({
-        institutionName: data.institution.institutionName,
-        slug: data.institution.slug,
-        email: data.initialAdmin.email,
-        temporaryPassword: data.initialAdmin.temporaryPassword,
-        loginPath: data.initialAdmin.loginPath,
-      });
-      setShowProvisionForm(false);
-      setBanner({
-        type: 'ok',
-        text: `Provisioned '${data.institution.institutionName}' at /i/${data.institution.slug}/login.`,
-      });
-      await loadDeveloperData();
-    } else {
-      setBanner({ type: 'err', text: data.error?.message || 'Provisioning failed.' });
-    }
-  };
-
-  const handleToggleInstitutionLifecycle = async (tenantId: string, action: 'suspend' | 'activate') => {
-    if (!currentAuth) return;
-    const res = await fetch(
-      `/api/v1/developer/institutions/${encodeURIComponent(tenantId)}/${action}`,
-      {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'X-CSRF-Token': currentAuth.csrfToken,
-        },
-        credentials: 'include',
-        body: JSON.stringify({
-          reason: action === 'suspend' ? 'Suspended via /devographics portal.' : 'Reactivated via /devographics portal.',
-        }),
-      }
-    );
-    const data = await res.json();
-    if (res.ok && data.ok) {
-      setBanner({ type: 'ok', text: `Institution lifecycle updated to ${data.institution.lifecycleState}.` });
-      await loadDeveloperData();
-    } else {
-      setBanner({ type: 'err', text: data.error?.message || 'Unable to update institution status.' });
-    }
-  };
-
-  const handleDeveloperHandoverAction = async (
-    tenantId: string,
-    action: 'validate' | 'initiate' | 'request-support'
-  ) => {
-    if (!currentAuth) return;
-    const url =
-      action === 'request-support'
-        ? `/api/v1/developer/institutions/${encodeURIComponent(tenantId)}/support-access/request`
-        : `/api/v1/developer/institutions/${encodeURIComponent(tenantId)}/handover/${action}`;
-    const body =
-      action === 'request-support'
-        ? {
-            purpose: 'Time-limited technical diagnostics requested via Developer Control Plane.',
-            scope: 'READ_DIAGNOSTICS',
-            durationMinutes: 60,
-          }
-        : { notes: `Executed ${action} from Developer Control Plane.` };
-    const res = await fetch(url, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'X-CSRF-Token': currentAuth.csrfToken,
-      },
-      credentials: 'include',
-      body: JSON.stringify(body),
-    });
-    const data = await res.json();
-    if (res.ok && data.ok) {
-      setBanner({
-        type: 'ok',
-        text:
-          action === 'request-support'
-            ? 'Submitted time-limited support access request awaiting institutional Chief Warden approval.'
-            : `Handover transition '${action}' completed cleanly.`,
-      });
-      await loadDeveloperData();
-    } else {
-      setBanner({ type: 'err', text: data.message || data.error?.message || 'Handover action failed.' });
-    }
-  };
 
   const handleUpdatePlatformRequest = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -554,12 +449,23 @@ export const DeveloperControlPlane: React.FC<DeveloperControlPlaneProps> = ({
         pullRequestUrl: triagePrUrl || undefined,
       }),
     });
-    const data = await res.json();
+    const data = (await parseApiJsonSafe(res)) as {
+      ok?: boolean;
+      request?: { requestRef?: string; lifecycleState?: string };
+      error?: { message?: string };
+    } | null;
+    if (!data) {
+      setBanner({ type: 'err', text: describeNonJsonFailure(res, `/api/v1/developer/requests/${selectedReqId}`) });
+      return;
+    }
     if (res.ok && data.ok) {
       setTriageNote('');
       setTriageReply('');
       setTriagePrUrl('');
-      setBanner({ type: 'ok', text: `Updated ${data.request.requestRef} to ${data.request.lifecycleState}.` });
+      setBanner({
+        type: 'ok',
+        text: `Updated ${data.request?.requestRef || selectedReqId} to ${data.request?.lifecycleState || triageState}.`,
+      });
       await loadDeveloperData();
     } else {
       setBanner({ type: 'err', text: data.error?.message || 'Update failed.' });
@@ -576,11 +482,19 @@ export const DeveloperControlPlane: React.FC<DeveloperControlPlaneProps> = ({
       },
       credentials: 'include',
     });
-    const data = await res.json();
+    const data = (await parseApiJsonSafe(res)) as {
+      ok?: boolean;
+      githubSync?: { syncStatus?: string; lastSyncError?: string };
+      error?: { message?: string };
+    } | null;
+    if (!data) {
+      setBanner({ type: 'err', text: describeNonJsonFailure(res, `/api/v1/developer/requests/${reqId}/sync-github`) });
+      return;
+    }
     if (res.ok && data.ok) {
       setBanner({
         type: 'ok',
-        text: `GitHub sync status: ${data.githubSync.syncStatus}${data.githubSync.lastSyncError ? ` — ${data.githubSync.lastSyncError}` : ''}`,
+        text: `GitHub sync status: ${data.githubSync?.syncStatus || 'UNKNOWN'}${data.githubSync?.lastSyncError ? ` — ${data.githubSync.lastSyncError}` : ''}`,
       });
       await loadDeveloperData();
     } else {
@@ -590,7 +504,11 @@ export const DeveloperControlPlane: React.FC<DeveloperControlPlaneProps> = ({
 
   const handleExportPortableJson = async () => {
     const res = await fetch('/api/developer/export-json', { credentials: 'include' });
-    const data = await res.json();
+    const data = (await parseApiJsonSafe(res)) as { error?: { message?: string } } | null;
+    if (!data) {
+      setBanner({ type: 'err', text: describeNonJsonFailure(res, '/api/developer/export-json') });
+      return;
+    }
     if (res.ok) {
       const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
       const url = URL.createObjectURL(blob);
@@ -600,6 +518,8 @@ export const DeveloperControlPlane: React.FC<DeveloperControlPlaneProps> = ({
       a.click();
       URL.revokeObjectURL(url);
       setBanner({ type: 'ok', text: 'Redacted portable JSON archive exported.' });
+    } else {
+      setBanner({ type: 'err', text: data.error?.message || `Export failed (HTTP ${res.status}).` });
     }
   };
 
@@ -992,33 +912,6 @@ export const DeveloperControlPlane: React.FC<DeveloperControlPlaneProps> = ({
             }`}
           >
             {banner.text}
-          </div>
-        )}
-
-        {!routeNotFoundPath && provisionedCreds && (
-          <div className="p-5 border border-emerald-400 dark:border-emerald-800 bg-emerald-50/70 dark:bg-emerald-950/30 space-y-2 text-xs">
-            <div className="flex items-center gap-2 font-mono font-bold text-emerald-900 dark:text-emerald-300 uppercase">
-              <CheckCircle2 className="w-4 h-4" />
-              <span>Institution Provisioned — Save Founding Chief Warden Credentials</span>
-            </div>
-            <div className="grid grid-cols-1 sm:grid-cols-4 gap-3 font-mono pt-1">
-              <div>
-                <div className="text-[10px] text-slate-500">INSTITUTION</div>
-                <div className="font-semibold">{provisionedCreds.institutionName}</div>
-              </div>
-              <div>
-                <div className="text-[10px] text-slate-500">PORTAL LOGIN PATH</div>
-                <div className="font-semibold text-blue-700 dark:text-blue-400">{provisionedCreds.loginPath}</div>
-              </div>
-              <div>
-                <div className="text-[10px] text-slate-500">CHIEF WARDEN EMAIL</div>
-                <div className="font-semibold select-all">{provisionedCreds.email}</div>
-              </div>
-              <div>
-                <div className="text-[10px] text-slate-500">INITIAL PASSWORD</div>
-                <div className="font-semibold select-all">{provisionedCreds.temporaryPassword}</div>
-              </div>
-            </div>
           </div>
         )}
 

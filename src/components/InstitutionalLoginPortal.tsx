@@ -122,7 +122,22 @@ export const InstitutionalLoginPortal: React.FC<InstitutionalLoginPortalProps> =
           password,
         }),
       });
-      const data = await res.json();
+      const ct = res.headers.get('content-type') || '';
+      const data = ct.toLowerCase().includes('application/json')
+        ? ((await res.json()) as {
+            ok?: boolean;
+            auth?: any;
+            state?: any;
+            redirectPath?: string;
+            error?: { message?: string };
+          })
+        : null;
+      if (!data) {
+        setLoginError(
+          `Institutional authentication endpoint is unavailable on this deployment (HTTP ${res.status}).`
+        );
+        return;
+      }
       if (!res.ok || !data.ok) {
         setLoginError(
           data.error?.message || 'Invalid institutional identifier, institution slug, or password.'

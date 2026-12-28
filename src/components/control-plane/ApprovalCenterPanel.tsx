@@ -69,28 +69,48 @@ export const ApprovalCenterPanel: React.FC<ApprovalCenterPanelProps> = ({
   const [newPriority, setNewPriority] = useState('NORMAL');
   const [newRequireDistinct, setNewRequireDistinct] = useState(false);
 
+  const parseJsonSafe = async (res: Response): Promise<Record<string, any> | null> => {
+    const raw = await res.text();
+    if (!raw) return null;
+    try {
+      return JSON.parse(raw) as Record<string, any>;
+    } catch {
+      return null;
+    }
+  };
+
   const loadData = useCallback(async () => {
     setLoading(true);
     try {
-      const [apRes, opRes] = await Promise.all([
-        fetch('/api/v1/developer/control-plane/approvals', { credentials: 'include' }).then((r) => r.json()),
-        fetch('/api/v1/developer/control-plane/operators', { credentials: 'include' }).then((r) => r.json()),
+      const [apRaw, opRaw] = await Promise.all([
+        fetch('/api/v1/developer/control-plane/approvals', { credentials: 'include' }),
+        fetch('/api/v1/developer/control-plane/operators', { credentials: 'include' }),
       ]);
-      if (apRes.ok) {
-        setApprovals(apRes.approvals || []);
-        if (!selectedId && apRes.approvals?.length > 0) {
-          setSelectedId(apRes.approvals[0].id);
-        }
+      const [apRes, opRes] = await Promise.all([parseJsonSafe(apRaw), parseJsonSafe(opRaw)]);
+      if (apRaw.ok && apRes?.ok) {
+        const list = (apRes.approvals || []) as PlatformApprovalRecord[];
+        setApprovals(list);
+        setSelectedId((prev) => prev || list[0]?.id || null);
+      } else {
+        onNotify(
+          'err',
+          apRes?.error?.message || `Unable to load approvals queue (HTTP ${apRaw.status}).`
+        );
       }
-      if (opRes.ok) {
+      if (opRaw.ok && opRes?.ok) {
         setOperators(opRes.operators || []);
+      } else {
+        onNotify(
+          'err',
+          opRes?.error?.message || `Unable to load platform operators (HTTP ${opRaw.status}).`
+        );
       }
     } catch (err) {
       onNotify('err', (err as Error).message);
     } finally {
       setLoading(false);
     }
-  }, [onNotify, selectedId]);
+  }, [onNotify]);
 
   useEffect(() => {
     void loadData();
@@ -106,7 +126,10 @@ export const ApprovalCenterPanel: React.FC<ApprovalCenterPanelProps> = ({
       credentials: 'include',
       body: JSON.stringify(body),
     });
-    const data = await res.json();
+    const data = await parseJsonSafe(res);
+    if (!data) {
+      throw new Error(`Endpoint returned non-JSON response (HTTP ${res.status}).`);
+    }
     if (!res.ok || !data.ok) {
       throw new Error(data.error?.message || `Action failed (${res.status}).`);
     }

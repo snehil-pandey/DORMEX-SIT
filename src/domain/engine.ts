@@ -1058,7 +1058,13 @@ export function validateAndApplyBrandingConfig(
     if (params.tenantUpdates.enabledModules) {
       tenant.enabledModules = { ...tenant.enabledModules, ...params.tenantUpdates.enabledModules };
     }
-    const { terminology, roleLabels, navigationLabels, enabledModules, ...scalarUpdates } = params.tenantUpdates;
+    const {
+      terminology: _terminology,
+      roleLabels: _roleLabels,
+      navigationLabels: _navigationLabels,
+      enabledModules: _enabledModules,
+      ...scalarUpdates
+    } = params.tenantUpdates;
     Object.assign(tenant, scalarUpdates, {
       updatedAt: nowIso,
       version: tenant.version + 1,
