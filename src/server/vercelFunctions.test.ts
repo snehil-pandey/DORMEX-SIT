@@ -1961,3 +1961,100 @@ test('22. Strict Firebase database separation blocks AI Studio DB/project in pro
   }
 });
 
+test('23. Firestore Database Admin Center routes fail closed, redact secrets, neutralize CSV formulas, stay within Vercel Hobby limits, and prevent onNotify fetch loops', async () => {
+  const {
+    FIRESTORE_COLLECTION_CATALOG,
+    assertSafeDocId,
+    escapeCsvCell,
+    redactSensitiveFields,
+  } = await import('./vercelHandlers/developerControlPlaneHandler');
+  const adminHandler = (await import('../../api/admin')).default;
+
+  // 1. All database admin endpoints enforce auth & return structured JSON (never HTML 404 or bare 501 loop)
+  for (const route of [
+    '/api/v1/developer/control-plane/database/overview',
+    '/api/v1/developer/control-plane/database/snapshots',
+    '/api/v1/developer/control-plane/database/integrity-checks',
+    '/api/v1/developer/control-plane/database/export?collectionName=tenants',
+    '/api/v1/developer/control-plane/audit/verify-chain',
+  ]) {
+    let statusCode = 200;
+    let body = '';
+    await adminHandler(
+      {
+        method: 'GET',
+        url: route,
+        query: { __route: route.split('?')[0] },
+        headers: { host: 'dormex-sit-five.vercel.app' },
+      } as any,
+      {
+        setHeader() {},
+        getHeader() {
+          return undefined;
+        },
+        status(code: number) {
+          statusCode = code;
+          return this;
+        },
+        json(obj: unknown) {
+          body = JSON.stringify(obj);
+        },
+        end(chunk?: string) {
+          if (chunk) body += chunk;
+        },
+      } as any
+    );
+    assert.ok(
+      statusCode === 401 || statusCode === 503,
+      `Expected 401 or 503 for unauthenticated ${route}, got ${statusCode}`
+    );
+    const json = JSON.parse(body);
+    assert.equal(json.ok, false);
+    assert.equal(typeof json.error?.code, 'string');
+  }
+
+  // 2. Allowlisted Firestore catalog includes immutable protection on security ledgers
+  const auditCol = FIRESTORE_COLLECTION_CATALOG.find((c) => c.collectionName === 'auditEvents');
+  const platformCol = FIRESTORE_COLLECTION_CATALOG.find((c) => c.collectionName === 'platform');
+  assert.equal(auditCol?.mutable, false);
+  assert.equal(platformCol?.mutable, false);
+
+  // 3. Deep secret redaction
+  const redacted = redactSensitiveFields({
+    id: 'doc_1',
+    passwordHash: 'scrypt$abc',
+    nested: { apiKey: 'AIzaTest', csrfToken: 'tok_123', normalField: 'ok' },
+    items: [{ sessionHash: 'hash_xyz', label: 'row' }],
+  }) as any;
+  assert.equal(redacted.passwordHash, '[REDACTED]');
+  assert.equal(redacted.nested.apiKey, '[REDACTED]');
+  assert.equal(redacted.nested.csrfToken, '[REDACTED]');
+  assert.equal(redacted.nested.normalField, 'ok');
+  assert.equal(redacted.items[0].sessionHash, '[REDACTED]');
+  assert.equal(redacted.items[0].label, 'row');
+
+  // 4. CSV formula injection neutralization
+  assert.equal(escapeCsvCell('=CMD|"/C calc"!A0'), '"\'=CMD|""/C calc""!A0"');
+  assert.equal(escapeCsvCell('+123'), '"\'+123"');
+  assert.equal(escapeCsvCell('@SUM(A1:A2)'), '"\'@SUM(A1:A2)"');
+  assert.equal(escapeCsvCell('plain text'), '"plain text"');
+
+  // 5. Safe Firestore doc ID validation blocks traversal & reserved __.*__ IDs
+  assert.equal(assertSafeDocId('tenant_sit_01'), 'tenant_sit_01');
+  assert.throws(() => assertSafeDocId('../secrets'));
+  assert.throws(() => assertSafeDocId('a/b'));
+  assert.throws(() => assertSafeDocId('__platform__'));
+
+  // 6. DeveloperControlPlane must never pass inline onNotify arrows that trigger infinite fetch loops
+  const dcpSource = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/components/DeveloperControlPlane.tsx'),
+    'utf8'
+  );
+  assert.equal(
+    dcpSource.includes('onNotify={(type, text) => setBanner'),
+    false,
+    'DeveloperControlPlane must pass memoized handleNotify instead of inline arrow functions'
+  );
+});
+
+

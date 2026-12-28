@@ -42,6 +42,8 @@ import {
   handleDeveloperPlatformRequestsList,
 } from '../src/server/vercelHandlers/developerAuthHandler.js';
 import {
+  handleDeveloperAuditVerifyChain,
+  handleDeveloperControlPlaneDatabase,
   handleDeveloperControlPlaneNotImplemented,
   handleDeveloperControlPlaneOperations,
 } from '../src/server/vercelHandlers/developerControlPlaneHandler.js';
@@ -98,6 +100,17 @@ export default async function handler(
     }
     if (pathname === '/api/v1/developer/control-plane/operations') {
       await handleDeveloperControlPlaneOperations(req, res);
+      return;
+    }
+    if (pathname === '/api/v1/developer/control-plane/audit/verify-chain') {
+      await handleDeveloperAuditVerifyChain(req, res);
+      return;
+    }
+    if (
+      pathname === '/api/v1/developer/control-plane/database' ||
+      pathname.startsWith('/api/v1/developer/control-plane/database/')
+    ) {
+      await handleDeveloperControlPlaneDatabase(req, res, pathname);
       return;
     }
     if (pathname.startsWith('/api/v1/developer/control-plane/')) {

@@ -49,6 +49,12 @@ export interface FirestoreTx {
 export interface TransactionalStore {
   runTransaction<T>(fn: (tx: FirestoreTx) => Promise<T>): Promise<T>;
   mirrorLiveState?(paths: Record<string, DocRecord | null>): Promise<void>;
+  listBounded?(
+    collectionPath: string,
+    limitCount: number,
+    filters?: FirestoreQueryFilter[]
+  ): Promise<Array<{ id: string; data: DocRecord }>>;
+  countDocuments?(collectionPath: string): Promise<number>;
 }
 
 export interface AdminAuthAdapter {
@@ -485,6 +491,23 @@ export async function getFirebaseAdminRuntime(
             }
           })
         );
+      },
+      async listBounded(
+        collectionPath: string,
+        limitCount: number,
+        filters: FirestoreQueryFilter[] = []
+      ) {
+        const safeLimit = Math.min(100, Math.max(1, Math.floor(limitCount || 20)));
+        let ref: FirebaseFirestore.Query = db.collection(collectionPath);
+        for (const f of filters) {
+          ref = ref.where(f.field, f.op, f.value);
+        }
+        const snap = await ref.limit(safeLimit).get();
+        return snap.docs.map((d) => ({ id: d.id, data: d.data() as DocRecord }));
+      },
+      async countDocuments(collectionPath: string) {
+        const agg = await db.collection(collectionPath).count().get();
+        return Number(agg.data().count || 0);
       },
     };
 
@@ -2202,6 +2225,33 @@ export function createInMemoryTransactionalStore(
       } finally {
         release();
       }
+    },
+    async listBounded(
+      collectionPath: string,
+      limitCount: number,
+      filters: FirestoreQueryFilter[] = []
+    ) {
+      assertValidFirestorePath(collectionPath, 'collection');
+      const safeLimit = Math.min(100, Math.max(1, Math.floor(limitCount || 20)));
+      const prefix = collectionPath.endsWith('/') ? collectionPath : `${collectionPath}/`;
+      const out: Array<{ id: string; data: DocRecord }> = [];
+      for (const [k, v] of docs.entries()) {
+        if (!k.startsWith(prefix) || k.slice(prefix.length).includes('/')) continue;
+        if (filters.every((f) => applyOp(v[f.field], f.op, f.value))) {
+          out.push({ id: k.slice(prefix.length), data: structuredClone(v) });
+          if (out.length >= safeLimit) break;
+        }
+      }
+      return out;
+    },
+    async countDocuments(collectionPath: string) {
+      assertValidFirestorePath(collectionPath, 'collection');
+      const prefix = collectionPath.endsWith('/') ? collectionPath : `${collectionPath}/`;
+      let total = 0;
+      for (const k of docs.keys()) {
+        if (k.startsWith(prefix) && !k.slice(prefix.length).includes('/')) total += 1;
+      }
+      return total;
     },
   };
 

@@ -13,7 +13,7 @@
  *   and automatically creates a pre-restore safeguard checkpoint.
  */
 
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArchiveRestore,
@@ -49,6 +49,16 @@ function formatBytes(bytes: number | null | undefined): string {
   return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
 }
 
+async function parseJsonSafe(res: Response): Promise<any> {
+  const raw = await res.text();
+  if (!raw) return null;
+  try {
+    return JSON.parse(raw);
+  } catch {
+    return null;
+  }
+}
+
 export const DatabaseAdminPanel: React.FC<DatabaseAdminPanelProps> = ({
   csrfToken,
   institutions,
@@ -58,8 +68,11 @@ export const DatabaseAdminPanel: React.FC<DatabaseAdminPanelProps> = ({
   const [loading, setLoading] = useState(true);
   const [overview, setOverview] = useState<any>(null);
 
+  const onNotifyRef = useRef(onNotify);
+  onNotifyRef.current = onNotify;
+
   // Collection Explorer State
-  const [selectedCollection, setSelectedCollection] = useState<string>('dormex_institutions');
+  const [selectedCollection, setSelectedCollection] = useState<string>('tenants');
   const [filterTenantId, setFilterTenantId] = useState<string>('');
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [sortBy, setSortBy] = useState<string>('');
@@ -78,10 +91,10 @@ export const DatabaseAdminPanel: React.FC<DatabaseAdminPanelProps> = ({
   const [deleteReason, setDeleteReason] = useState<string>('');
 
   // Query & Aggregate Workbench State
-  const [queryCollection, setQueryCollection] = useState<string>('dormex_users');
+  const [queryCollection, setQueryCollection] = useState<string>('tenants');
   const [queryConditions, setQueryConditions] = useState<
     Array<{ field: string; operator: string; value: string }>
-  >([{ field: 'active', operator: 'eq', value: 'true' }]);
+  >([{ field: 'lifecycleState', operator: 'eq', value: 'ACTIVE' }]);
   const [queryProjection, setQueryProjection] = useState<string>('');
   const [queryLimit, setQueryLimit] = useState<number>(25);
   const [queryResults, setQueryResults] = useState<any>(null);
@@ -99,7 +112,7 @@ export const DatabaseAdminPanel: React.FC<DatabaseAdminPanelProps> = ({
 
   // Integrity, Indexes & Maintenance State
   const [integrityReport, setIntegrityReport] = useState<any>(null);
-  const [indexCollection, setIndexCollection] = useState<string>('dormex_users');
+  const [indexCollection, setIndexCollection] = useState<string>('tenants');
   const [indexField, setIndexField] = useState<string>('');
   const [indexDirection, setIndexDirection] = useState<1 | -1>(1);
   const [indexUnique, setIndexUnique] = useState<boolean>(false);
@@ -109,7 +122,7 @@ export const DatabaseAdminPanel: React.FC<DatabaseAdminPanelProps> = ({
   );
 
   // Export & Import State
-  const [transferCollection, setTransferCollection] = useState<string>('dormex_campuses');
+  const [transferCollection, setTransferCollection] = useState<string>('tenants');
   const [exportFormat, setExportFormat] = useState<'json' | 'csv'>('json');
   const [exportTenantId, setExportTenantId] = useState<string>('');
   const [importFormat, setImportFormat] = useState<'json' | 'csv'>('json');
@@ -125,7 +138,7 @@ export const DatabaseAdminPanel: React.FC<DatabaseAdminPanelProps> = ({
     'FULL_PLATFORM'
   );
   const [snapTenantId, setSnapTenantId] = useState<string>(institutions[0]?.tenantId || '');
-  const [snapSelectedCols, setSnapSelectedCols] = useState<string[]>(['dormex_campuses', 'dormex_org_units']);
+  const [snapSelectedCols, setSnapSelectedCols] = useState<string[]>(['tenants', 'institutionAccessRequests']);
   const [snapReason, setSnapReason] = useState<string>('');
   const [restorePreview, setRestorePreview] = useState<any>(null);
   const [confirmRestoreToken, setConfirmRestoreToken] = useState<string>('');
@@ -138,22 +151,35 @@ export const DatabaseAdminPanel: React.FC<DatabaseAdminPanelProps> = ({
         fetch('/api/v1/developer/control-plane/database/overview', { credentials: 'include' }),
         fetch('/api/v1/developer/control-plane/database/snapshots', { credentials: 'include' }),
       ]);
-      const ovData = await ovRes.json();
-      const snapData = await snapRes.json();
-      if (ovRes.ok && ovData.ok) {
+      const ovData = await parseJsonSafe(ovRes);
+      const snapData = await parseJsonSafe(snapRes);
+      if (ovRes.ok && ovData?.ok) {
         setOverview(ovData.overview);
+        const colNames = new Set<string>(
+          (ovData.overview?.collections || []).map((c: any) => String(c.collectionName))
+        );
+        const firstCol = ovData.overview?.collections?.[0]?.collectionName;
+        if (firstCol) {
+          setSelectedCollection((prev) => (colNames.has(prev) ? prev : firstCol));
+          setQueryCollection((prev) => (colNames.has(prev) ? prev : firstCol));
+          setIndexCollection((prev) => (colNames.has(prev) ? prev : firstCol));
+          setTransferCollection((prev) => (colNames.has(prev) ? prev : firstCol));
+        }
       } else {
-        onNotify('err', ovData.error?.message || 'Unable to load Database Overview.');
+        onNotifyRef.current(
+          'err',
+          ovData?.error?.message || `Unable to load Database Overview (HTTP ${ovRes.status}).`
+        );
       }
-      if (snapRes.ok && snapData.ok) {
+      if (snapRes.ok && snapData?.ok) {
         setSnapshots(snapData.snapshots || []);
       }
     } catch (err) {
-      onNotify('err', (err as Error).message);
+      onNotifyRef.current('err', (err as Error).message);
     } finally {
       setLoading(false);
     }
-  }, [onNotify]);
+  }, []);
 
   useEffect(() => {
     void loadOverviewAndSnapshots();
@@ -178,18 +204,21 @@ export const DatabaseAdminPanel: React.FC<DatabaseAdminPanelProps> = ({
         )}/documents?${qs.toString()}`,
         { credentials: 'include' }
       );
-      const data = await res.json();
-      if (res.ok && data.ok) {
+      const data = await parseJsonSafe(res);
+      if (res.ok && data?.ok) {
         setExplorerData(data);
       } else {
-        onNotify('err', data.error?.message || 'Failed to browse collection.');
+        onNotifyRef.current(
+          'err',
+          data?.error?.message || `Failed to browse collection (HTTP ${res.status}).`
+        );
       }
     } catch (err) {
-      onNotify('err', (err as Error).message);
+      onNotifyRef.current('err', (err as Error).message);
     } finally {
       setLoadingExplorer(false);
     }
-  }, [selectedCollection, filterTenantId, searchQuery, sortBy, sortDir, page, onNotify]);
+  }, [selectedCollection, filterTenantId, searchQuery, sortBy, sortDir, page]);
 
   useEffect(() => {
     if (subTab === 'explorer') {
@@ -562,13 +591,18 @@ export const DatabaseAdminPanel: React.FC<DatabaseAdminPanelProps> = ({
         <div className="space-y-6 text-xs">
           <div className="grid grid-cols-2 lg:grid-cols-4 border border-slate-300 dark:border-slate-800 bg-white dark:bg-slate-950 divide-y lg:divide-y-0 lg:divide-x divide-slate-200 dark:divide-slate-800">
             <div className="p-4">
-              <div className="font-mono text-[10px] uppercase text-slate-500">Atlas Connection</div>
+              <div className="font-mono text-[10px] uppercase text-slate-500">
+                {overview?.connection?.provider === 'firebase_firestore'
+                  ? 'Firestore Connection'
+                  : 'Database Connection'}
+              </div>
               <div className="font-mono text-sm font-bold mt-1">
-                {overview?.connection?.connected ? 'CONNECTED (POOLED)' : 'LOCAL / DISCONNECTED'}
+                {overview?.connection?.connected ? 'CONNECTED' : 'UNCONFIGURED'}
               </div>
               <div className="font-mono text-[10px] text-slate-500 mt-1">
-                Schema {overview?.connection?.schemaVersion || '—'} · Pool {overview?.connection?.minPoolSize ?? 0}–
-                {overview?.connection?.maxPoolSize ?? 0}
+                {overview?.connection?.provider === 'firebase_firestore'
+                  ? `DB ${overview?.connection?.firestoreDatabaseId || '—'} · ${overview?.connection?.schemaVersion || 'firebase_v1'}`
+                  : `Schema ${overview?.connection?.schemaVersion || '—'} · Pool ${overview?.connection?.minPoolSize ?? 0}–${overview?.connection?.maxPoolSize ?? 0}`}
               </div>
             </div>
             <div className="p-4">

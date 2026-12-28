@@ -166,6 +166,9 @@ export const DeveloperControlPlane: React.FC<DeveloperControlPlaneProps> = ({
   const [activeTab, setActiveTab] = useState<DevRouteSection>(routeSection);
   const [loadingData, setLoadingData] = useState(false);
   const [banner, setBanner] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+  const handleNotify = useCallback((type: 'ok' | 'err', text: string) => {
+    setBanner({ type, text });
+  }, []);
 
   const [overview, setOverview] = useState<any>(null);
   const [health, setHealth] = useState<any>(null);
@@ -1025,7 +1028,7 @@ export const DeveloperControlPlane: React.FC<DeveloperControlPlaneProps> = ({
             <OperationsCenterPanel
               csrfToken={currentAuth.csrfToken}
               onNavigate={onNavigate}
-              onNotify={(type, text) => setBanner({ type, text })}
+              onNotify={handleNotify}
             />
             <div className="grid grid-cols-2 lg:grid-cols-4 border border-slate-300 dark:border-slate-800 bg-white dark:bg-slate-950 divide-y lg:divide-y-0 lg:divide-x divide-slate-200 dark:divide-slate-800">
               <div className="p-5">
@@ -1207,7 +1210,7 @@ export const DeveloperControlPlane: React.FC<DeveloperControlPlaneProps> = ({
             accessRequests={accessRequests}
             onRefreshParent={loadDeveloperData}
             onNavigate={onNavigate}
-            onNotify={(type, text) => setBanner({ type, text })}
+            onNotify={handleNotify}
             onReviewPublicAccessRequest={handleReviewAccessRequest}
           />
         )}
@@ -1217,7 +1220,7 @@ export const DeveloperControlPlane: React.FC<DeveloperControlPlaneProps> = ({
           <OrganizationHierarchyPanel
             csrfToken={currentAuth.csrfToken}
             institutions={institutions}
-            onNotify={(type, text) => setBanner({ type, text })}
+            onNotify={handleNotify}
           />
         )}
 
@@ -1228,7 +1231,7 @@ export const DeveloperControlPlane: React.FC<DeveloperControlPlaneProps> = ({
             currentUserId={currentAuth.user.id}
             institutions={institutions}
             onRefreshParent={loadDeveloperData}
-            onNotify={(type, text) => setBanner({ type, text })}
+            onNotify={handleNotify}
           />
         )}
 
@@ -1237,7 +1240,7 @@ export const DeveloperControlPlane: React.FC<DeveloperControlPlaneProps> = ({
           <PlatformConfigStudioPanel
             csrfToken={currentAuth.csrfToken}
             institutions={institutions}
-            onNotify={(type, text) => setBanner({ type, text })}
+            onNotify={handleNotify}
           />
         )}
 
@@ -1247,7 +1250,7 @@ export const DeveloperControlPlane: React.FC<DeveloperControlPlaneProps> = ({
             mode="operators"
             csrfToken={currentAuth.csrfToken}
             institutions={institutions}
-            onNotify={(type, text) => setBanner({ type, text })}
+            onNotify={handleNotify}
           />
         )}
 
@@ -1257,7 +1260,7 @@ export const DeveloperControlPlane: React.FC<DeveloperControlPlaneProps> = ({
             mode="office-personnel"
             csrfToken={currentAuth.csrfToken}
             institutions={institutions}
-            onNotify={(type, text) => setBanner({ type, text })}
+            onNotify={handleNotify}
           />
         )}
 
@@ -1267,7 +1270,7 @@ export const DeveloperControlPlane: React.FC<DeveloperControlPlaneProps> = ({
             mode="users-directory"
             csrfToken={currentAuth.csrfToken}
             institutions={institutions}
-            onNotify={(type, text) => setBanner({ type, text })}
+            onNotify={handleNotify}
           />
         )}
 
@@ -1276,7 +1279,7 @@ export const DeveloperControlPlane: React.FC<DeveloperControlPlaneProps> = ({
           <DatabaseAdminPanel
             csrfToken={currentAuth.csrfToken}
             institutions={institutions}
-            onNotify={(type, text) => setBanner({ type, text })}
+            onNotify={handleNotify}
           />
         )}
 
@@ -1286,7 +1289,7 @@ export const DeveloperControlPlane: React.FC<DeveloperControlPlaneProps> = ({
             mode="support"
             csrfToken={currentAuth.csrfToken}
             institutions={institutions}
-            onNotify={(type, text) => setBanner({ type, text })}
+            onNotify={handleNotify}
           />
         )}
 
