@@ -97,7 +97,8 @@ export type PublicRouteKey =
   | '/institution-request'
   | '/request-status'
   | '/privacy'
-  | '/terms';
+  | '/terms'
+  | '/help';
 
 export interface RouteDefinition {
   id: string;
@@ -324,6 +325,17 @@ export const ROUTE_REGISTRY: readonly RouteDefinition[] = [
     experience: 'PUBLIC',
     label: 'Terms',
     description: 'Institutional governance and operational terms of service.',
+    showInPublicFooter: true,
+    requiresAuth: false,
+  },
+  {
+    id: 'public.help',
+    canonicalPath: '/help',
+    pattern: '/help',
+    aliases: [],
+    experience: 'PUBLIC',
+    label: 'Help & Docs',
+    description: 'In-app help center, interactive demos, glossary, and troubleshooting assistant.',
     showInPublicFooter: true,
     requiresAuth: false,
   },
@@ -1176,6 +1188,7 @@ const PUBLIC_INFO_ROUTE_TO_ID: Record<PublicRouteKey, string> = {
   '/request-status': 'public.request-status',
   '/privacy': 'public.privacy',
   '/terms': 'public.terms',
+  '/help': 'public.help',
 };
 
 const RESERVED_NON_SLUG_HEADS = new Set<string>([
@@ -1199,6 +1212,7 @@ const RESERVED_NON_SLUG_HEADS = new Set<string>([
   'request-status',
   'privacy',
   'terms',
+  'help',
 ]);
 
 const VALID_SLUG_REGEX = /^[a-z0-9][a-z0-9-]{0,40}$/;

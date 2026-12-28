@@ -23,7 +23,7 @@
  *   as valid institutions or overview dashboards.
  */
 
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useState } from 'react';
 import {
   AuthenticatedSessionInfo,
   CanonicalRoleKey,
@@ -33,7 +33,15 @@ import {
 } from './domain/types';
 import { createInitialClientStateSnapshot } from './lib/clientInitialState';
 import { setCanonicalAppUrl } from './lib/canonicalUrl';
-import { resolveWebSocketUrl } from './lib/apiClient';
+import {
+  normalizeApiFailure,
+  resolveWebSocketUrl,
+  safeParseApiResponse,
+} from './lib/apiClient';
+import { ErrorExplanationCard } from './components/help/ErrorExplanationCard';
+import { RoleWalkthroughCard } from './components/help/ContextualHelp';
+import { ErrorInput } from './help/errorCatalog';
+import { resolveHelpRole } from './help/helpDocs';
 import {
   canAccessRoute,
   computeActiveInstitutionalAuthority,
@@ -60,8 +68,16 @@ import {
   WardenWorkspace,
 } from './components/RoleWorkspaces';
 import { BrandingAndIdentityModal } from './components/BrandingAndIdentityModal';
-import { DeveloperControlPlane } from './components/DeveloperControlPlane';
 import { OfflineIndicator, PWAInstallButton, usePWAInstall } from './components/PWAInstallControl';
+
+const HelpCenter = lazy(() =>
+  import('./components/help/HelpCenter').then((m) => ({ default: m.HelpCenter }))
+);
+const DeveloperControlPlane = lazy(() =>
+  import('./components/DeveloperControlPlane').then((m) => ({
+    default: m.DeveloperControlPlane,
+  }))
+);
 import {
   Activity,
   AlertCircle,
@@ -73,6 +89,7 @@ import {
   Database,
   FileText,
   GitBranch,
+  HelpCircle,
   Home,
   Inbox,
   KeyRound,
@@ -99,6 +116,7 @@ import {
   AppNavGroup,
   AppShell,
   BreadcrumbItem,
+  Drawer,
   PermissionDeniedState,
 } from './components/ui/DormexUI';
 
@@ -178,7 +196,10 @@ export default function App() {
     type: 'success' | 'error';
     code?: string;
     message: string;
+    errorDetail?: ErrorInput;
   } | null>(null);
+  const [showHelpDrawer, setShowHelpDrawer] = useState<boolean>(false);
+  const [explainedToastError, setExplainedToastError] = useState<ErrorInput | null>(null);
 
   const navigate = useCallback(
     (nextPath: string) => {
@@ -309,9 +330,14 @@ export default function App() {
         return;
       }
       if (res.ok) {
-        const data = await res.json();
-        if (data.auth) setAuthSession(data.auth);
-        if (data.state) setPlatformState(data.state);
+        const parsed = await safeParseApiResponse<{
+          auth?: AuthenticatedSessionInfo;
+          state?: PlatformStateSnapshot;
+        }>(res);
+        if (parsed.ok && parsed.data) {
+          if (parsed.data.auth) setAuthSession(parsed.data.auth);
+          if (parsed.data.state) setPlatformState(parsed.data.state);
+        }
       }
     } catch {
       // Keep current snapshot if offline
@@ -434,40 +460,68 @@ export default function App() {
         headers,
         body: JSON.stringify(body),
       });
-      const data = await res.json();
+      const parsed = await safeParseApiResponse<{
+        ok?: boolean;
+        state?: PlatformStateSnapshot;
+        error?: { code?: string; message?: string };
+      }>(res);
 
-      if (res.status === 401 && data.error?.code !== 'INVALID_CREDENTIALS') {
+      if (res.status === 401 && parsed.errorCode !== 'INVALID_CREDENTIALS') {
         setAuthSession(null);
         navigate(activeTenant ? `/i/${activeTenant.slug}/login` : '/login');
         setFeedbackToast({
           type: 'error',
-          code: data.error?.code || 'SESSION_EXPIRED',
-          message: data.error?.message || 'Your session expired. Please sign in again.',
+          code: parsed.errorCode || 'SESSION_EXPIRED',
+          message: parsed.errorMessage || 'Your session expired. Please sign in again.',
+          errorDetail: {
+            message: parsed.errorMessage,
+            code: parsed.errorCode || 'SESSION_EXPIRED',
+            httpStatus: parsed.status,
+            contentType: parsed.contentType,
+            format: parsed.format,
+            correlationId: parsed.correlationId,
+            localRefId: parsed.localRefId,
+            safeSnippet: parsed.safeSnippet,
+            endpoint,
+          },
         });
         return;
       }
 
-      if (!res.ok || data.ok === false) {
+      if (!parsed.ok) {
         setFeedbackToast({
           type: 'error',
-          code: data.error?.code || 'POLICY_REJECTED',
-          message: data.error?.message || 'Operation rejected by platform security policy.',
+          code: parsed.errorCode || 'POLICY_REJECTED',
+          message: parsed.errorMessage || 'Operation rejected by platform security policy.',
+          errorDetail: {
+            message: parsed.errorMessage,
+            code: parsed.errorCode || 'POLICY_REJECTED',
+            httpStatus: parsed.status,
+            contentType: parsed.contentType,
+            format: parsed.format,
+            correlationId: parsed.correlationId,
+            localRefId: parsed.localRefId,
+            safeSnippet: parsed.safeSnippet,
+            endpoint,
+          },
         });
         await fetchAuthoritativeState();
         return;
       }
 
-      if (data.state) {
-        setPlatformState(data.state);
+      if (parsed.data?.state) {
+        setPlatformState(parsed.data.state);
       }
       if (successMsg) {
         setFeedbackToast({ type: 'success', message: successMsg });
       }
     } catch (err) {
+      const failure = normalizeApiFailure(err, endpoint);
       setFeedbackToast({
         type: 'error',
-        code: 'NETWORK_ERROR',
-        message: (err as Error).message || 'Network request failed.',
+        code: failure.code,
+        message: failure.message,
+        errorDetail: failure,
       });
     }
   };
@@ -525,17 +579,32 @@ export default function App() {
         },
         body: JSON.stringify(payload),
       });
-      const data = await res.json();
-      if (!res.ok || data.ok === false) {
+      const parsed = await safeParseApiResponse<{
+        ok?: boolean;
+        state?: PlatformStateSnapshot;
+        validation?: ConfigurationDraftValidation;
+      }>(res);
+      if (!parsed.ok) {
         setFeedbackToast({
           type: 'error',
-          code: data.error?.code || 'UNAUTHORIZED_BRANDING_UPDATE',
-          message: data.error?.message || 'Branding update requires Chief Warden authority.',
+          code: parsed.errorCode || 'UNAUTHORIZED_BRANDING_UPDATE',
+          message: parsed.errorMessage || 'Branding update requires Chief Warden authority.',
+          errorDetail: {
+            message: parsed.errorMessage,
+            code: parsed.errorCode || 'UNAUTHORIZED_BRANDING_UPDATE',
+            httpStatus: parsed.status,
+            contentType: parsed.contentType,
+            format: parsed.format,
+            correlationId: parsed.correlationId,
+            localRefId: parsed.localRefId,
+            safeSnippet: parsed.safeSnippet,
+            endpoint: '/api/branding/update',
+          },
         });
         return null;
       }
-      if (data.state) setPlatformState(data.state);
-      return data.validation || null;
+      if (parsed.data?.state) setPlatformState(parsed.data.state);
+      return parsed.data?.validation || null;
     } catch {
       return null;
     }
@@ -642,6 +711,31 @@ export default function App() {
     }
 
     if (parsedRoute.kind === 'PUBLIC_PAGE') {
+      if (parsedRoute.route === '/help') {
+        const viewerHelpRole = resolveHelpRole(authSession, {
+          isDeveloperSession: authSession?.user.tenantId === '__PLATFORM__',
+        });
+        return (
+          <Suspense
+            fallback={
+              <div className="min-h-screen bg-[#FBF9F5] dark:bg-[#0B1120] flex items-center justify-center text-sm text-stone-500">
+                Loading Help Center...
+              </div>
+            }
+          >
+            <HelpCenter
+              platformIdentity={platformState.platformIdentity}
+              viewerRole={viewerHelpRole}
+              isAuthenticated={Boolean(authSession)}
+              isDeveloperSession={authSession?.user.tenantId === '__PLATFORM__'}
+              defaultWorkspacePath={
+                authSession ? getDefaultWorkspacePath(authSession, platformState) : '/app'
+              }
+              onNavigate={navigate}
+            />
+          </Suspense>
+        );
+      }
       return (
         <PublicPages
           route={parsedRoute.route}
@@ -681,21 +775,29 @@ export default function App() {
     // 3. SEPARATE DEVELOPER CONTROL PLANE (/dev/* and /devographics)
     if (parsedRoute.kind === 'DEVELOPER') {
       return (
-        <DeveloperControlPlane
-          platformIdentity={platformState.platformIdentity}
-          currentAuth={authSession}
-          routeSection={parsedRoute.section}
-          routeRequestId={parsedRoute.requestId}
-          onDeveloperAuthenticated={(devAuth) => {
-            setAuthSession(devAuth);
-            setFeedbackToast({
-              type: 'success',
-              message: `Authenticated Platform Developer session (${devAuth.user.email}).`,
-            });
-          }}
-          onLogout={handleLogout}
-          onNavigate={navigate}
-        />
+        <Suspense
+          fallback={
+            <div className="min-h-screen flex items-center justify-center text-xs font-mono text-slate-500">
+              Loading Developer Control Plane...
+            </div>
+          }
+        >
+          <DeveloperControlPlane
+            platformIdentity={platformState.platformIdentity}
+            currentAuth={authSession}
+            routeSection={parsedRoute.section}
+            routeRequestId={parsedRoute.requestId}
+            onDeveloperAuthenticated={(devAuth) => {
+              setAuthSession(devAuth);
+              setFeedbackToast({
+                type: 'success',
+                message: `Authenticated Platform Developer session (${devAuth.user.email}).`,
+              });
+            }}
+            onLogout={handleLogout}
+            onNavigate={navigate}
+          />
+        </Suspense>
       );
     }
 
@@ -965,6 +1067,14 @@ export default function App() {
         }
         topBarActions={
           <>
+            <button
+              type="button"
+              onClick={() => setShowHelpDrawer(true)}
+              className="inline-flex items-center gap-1.5 rounded-md border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 px-2.5 py-1.5 text-xs font-medium text-[#1E3A8A] dark:text-blue-400 hover:bg-slate-50 dark:hover:bg-slate-800 whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <HelpCircle className="h-3.5 w-3.5" />
+              <span className="hidden sm:inline">Help</span>
+            </button>
             <PWAInstallButton productName={platformState.platformIdentity.productName} compact />
             <button
               type="button"
@@ -986,6 +1096,13 @@ export default function App() {
           </div>
         }
       >
+        <div className="mb-4">
+          <RoleWalkthroughCard
+            role={resolveHelpRole(authSession, { isDeveloperSession: false })}
+            onNavigate={navigate}
+          />
+        </div>
+
         {area === 'platform-requests' && (
           <InstitutionalSupportRequests auth={authSession} tenant={activeTenant} />
         )}
@@ -1154,6 +1271,23 @@ export default function App() {
                 : `POLICY ENFORCEMENT: ${feedbackToast.code}`}
             </div>
             <p className="mt-1 leading-relaxed font-sans">{feedbackToast.message}</p>
+            {feedbackToast.type === 'error' && (
+              <button
+                type="button"
+                onClick={() =>
+                  setExplainedToastError(
+                    feedbackToast.errorDetail || {
+                      message: feedbackToast.message,
+                      code: feedbackToast.code,
+                    }
+                  )
+                }
+                className="mt-2 inline-flex items-center gap-1 font-sans font-semibold underline text-red-100 hover:text-white cursor-pointer"
+              >
+                <HelpCircle className="w-3 h-3" />
+                <span>Understand this error &amp; next steps</span>
+              </button>
+            )}
           </div>
           <button
             type="button"
@@ -1165,6 +1299,57 @@ export default function App() {
           </button>
         </div>
       )}
+
+      <Drawer
+        open={showHelpDrawer}
+        onClose={() => setShowHelpDrawer(false)}
+        title="Help, Demos & Troubleshooting"
+        description="Plain-language documentation, safe simulations, and read-only checks."
+      >
+        <Suspense
+          fallback={<div className="p-6 text-xs text-stone-500">Loading Help Center...</div>}
+        >
+          <HelpCenter
+            platformIdentity={platformState.platformIdentity}
+            viewerRole={resolveHelpRole(authSession, {
+              isDeveloperSession: authSession?.user.tenantId === '__PLATFORM__',
+            })}
+            isAuthenticated={Boolean(authSession)}
+            isDeveloperSession={authSession?.user.tenantId === '__PLATFORM__'}
+            defaultWorkspacePath={
+              authSession ? getDefaultWorkspacePath(authSession, platformState) : '/app'
+            }
+            onNavigate={(path) => {
+              setShowHelpDrawer(false);
+              navigate(path);
+            }}
+            embedded
+          />
+        </Suspense>
+      </Drawer>
+
+      <Drawer
+        open={Boolean(explainedToastError)}
+        onClose={() => setExplainedToastError(null)}
+        title="Error Explanation & Recovery"
+        description="Plain-language meaning, causes, next steps, and safe issue reporting."
+      >
+        {explainedToastError && (
+          <ErrorExplanationCard
+            error={explainedToastError}
+            role={resolveHelpRole(authSession, {
+              isDeveloperSession: authSession?.user.tenantId === '__PLATFORM__',
+            })}
+            institutionSlug={activeTenant?.slug}
+            routePath={pathname}
+            onNavigate={(path) => {
+              setExplainedToastError(null);
+              navigate(path);
+            }}
+            compact
+          />
+        )}
+      </Drawer>
 
       {showBrandingModal && activeTenant && (
         <BrandingAndIdentityModal

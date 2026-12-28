@@ -17,7 +17,10 @@ import {
   PlatformIdentityConfig,
   PlatformStateSnapshot,
 } from '../domain/types';
-import { AlertCircle, ArrowLeft, Building2, KeyRound, Lock } from 'lucide-react';
+import { AlertCircle, ArrowLeft, Building2, HelpCircle, KeyRound, Lock } from 'lucide-react';
+import { normalizeApiFailure, safeParseApiResponse } from '../lib/apiClient';
+import { ErrorInput } from '../help/errorCatalog';
+import { ErrorExplanationCard } from './help/ErrorExplanationCard';
 
 interface PublicInstitutionBranding {
   tenantId: string;
@@ -49,13 +52,13 @@ export const InstitutionalLoginPortal: React.FC<InstitutionalLoginPortalProps> =
 }) => {
   const [slugInput, setSlugInput] = useState<string>(initialSlug);
   const [institutionMeta, setInstitutionMeta] = useState<PublicInstitutionBranding | null>(null);
-  const [slugLookupError, setSlugLookupError] = useState<string | null>(null);
+  const [slugLookupError, setSlugLookupError] = useState<ErrorInput | null>(null);
   const [loadingSlug, setLoadingSlug] = useState<boolean>(Boolean(initialSlug));
 
   const [identifier, setIdentifier] = useState<string>('');
   const [password, setPassword] = useState<string>('');
   const [submitting, setSubmitting] = useState<boolean>(false);
-  const [loginError, setLoginError] = useState<string | null>(null);
+  const [loginError, setLoginError] = useState<ErrorInput | null>(null);
 
   useEffect(() => {
     setSlugInput(initialSlug);
@@ -74,21 +77,37 @@ export const InstitutionalLoginPortal: React.FC<InstitutionalLoginPortalProps> =
     setLoadingSlug(true);
     setSlugLookupError(null);
     fetch(`/api/v1/public/institutions/${encodeURIComponent(targetSlug)}`)
-      .then((res) => res.json().then((data) => ({ ok: res.ok, data })))
-      .then(({ ok, data }) => {
+      .then(async (res) => {
+        const parsed = await safeParseApiResponse<{
+          ok?: boolean;
+          institution?: PublicInstitutionBranding;
+          error?: { code?: string; message?: string };
+        }>(res);
         if (cancelled) return;
-        if (ok && data.ok && data.institution) {
-          setInstitutionMeta(data.institution);
+        if (parsed.ok && parsed.data?.ok && parsed.data.institution) {
+          setInstitutionMeta(parsed.data.institution);
         } else {
           setInstitutionMeta(null);
-          setSlugLookupError(
-            data.error?.message || `No institutional portal found for slug '${targetSlug}'.`
-          );
+          setSlugLookupError({
+            message:
+              parsed.errorMessage ||
+              `No active institutional portal found for slug '${targetSlug}'.`,
+            code: parsed.errorCode || 'INSTITUTION_NOT_FOUND',
+            httpStatus: parsed.status,
+            contentType: parsed.contentType,
+            format: parsed.format,
+            correlationId: parsed.correlationId,
+            localRefId: parsed.localRefId,
+            safeSnippet: parsed.safeSnippet,
+            endpoint: `/api/v1/public/institutions/${targetSlug}`,
+            institutionSlug: targetSlug,
+          });
         }
       })
-      .catch(() => {
+      .catch((err) => {
         if (!cancelled) {
-          setSlugLookupError('Unable to reach institutional directory.');
+          const failure = normalizeApiFailure(err, `/api/v1/public/institutions/${targetSlug}`);
+          setSlugLookupError({ ...failure, institutionSlug: targetSlug });
         }
       })
       .finally(() => {
@@ -106,7 +125,10 @@ export const InstitutionalLoginPortal: React.FC<InstitutionalLoginPortalProps> =
 
     const cleanSlug = (institutionMeta?.slug || slugInput).trim().toLowerCase();
     if (!cleanSlug) {
-      setLoginError('Enter your institution portal slug (e.g. sit) to sign in.');
+      setLoginError({
+        message: 'Enter your institution portal slug (e.g. sit) to sign in.',
+        code: 'VALIDATION_ERROR',
+      });
       return;
     }
 
@@ -122,32 +144,41 @@ export const InstitutionalLoginPortal: React.FC<InstitutionalLoginPortalProps> =
           password,
         }),
       });
-      const ct = res.headers.get('content-type') || '';
-      const data = ct.toLowerCase().includes('application/json')
-        ? ((await res.json()) as {
-            ok?: boolean;
-            auth?: any;
-            state?: any;
-            redirectPath?: string;
-            error?: { message?: string };
-          })
-        : null;
-      if (!data) {
-        setLoginError(
-          `Institutional authentication endpoint is unavailable on this deployment (HTTP ${res.status}).`
-        );
-        return;
-      }
-      if (!res.ok || !data.ok) {
-        setLoginError(
-          data.error?.message || 'Invalid institutional identifier, institution slug, or password.'
-        );
+      const parsed = await safeParseApiResponse<{
+        ok?: boolean;
+        auth?: any;
+        state?: any;
+        redirectPath?: string;
+        error?: { code?: string; message?: string };
+      }>(res);
+      if (!parsed.ok || !parsed.data?.ok) {
+        setLoginError({
+          message:
+            parsed.errorMessage ||
+            'Invalid institutional identifier, institution slug, or password.',
+          code: parsed.errorCode || 'INVALID_CREDENTIALS',
+          httpStatus: parsed.status,
+          contentType: parsed.contentType,
+          format: parsed.format,
+          correlationId: parsed.correlationId,
+          localRefId: parsed.localRefId,
+          safeSnippet: parsed.safeSnippet,
+          endpoint: '/api/v1/auth/login',
+          institutionSlug: cleanSlug,
+        });
         return;
       }
 
-      onLoginSuccess(data.auth, data.state, data.redirectPath || `/${data.auth.tenant.slug}/admin`);
+      onLoginSuccess(
+        parsed.data.auth,
+        parsed.data.state,
+        parsed.data.redirectPath || `/${parsed.data.auth.tenant.slug}/admin`
+      );
     } catch (err) {
-      setLoginError((err as Error).message || 'Network error during authentication.');
+      setLoginError({
+        ...normalizeApiFailure(err, '/api/v1/auth/login'),
+        institutionSlug: cleanSlug,
+      });
     } finally {
       setSubmitting(false);
     }
@@ -198,18 +229,31 @@ export const InstitutionalLoginPortal: React.FC<InstitutionalLoginPortalProps> =
           )}
 
           {slugLookupError && (
-            <div role="alert" className="p-3.5 border border-amber-300 bg-amber-50 dark:bg-amber-950/30 dark:border-amber-800 text-xs text-amber-900 dark:text-amber-200">
-              {slugLookupError}
-            </div>
+            <ErrorExplanationCard
+              error={slugLookupError}
+              role="PUBLIC"
+              institutionSlug={initialSlug || slugInput}
+              onNavigate={onNavigate}
+              compact
+            />
           )}
 
           {loginError && (
-            <div
-              role="alert"
-              className="p-3.5 border border-rose-300 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/40 text-xs text-rose-900 dark:text-rose-200 flex items-start gap-2.5"
-            >
-              <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
-              <span>{loginError}</span>
+            <div className="space-y-2">
+              <div
+                role="alert"
+                className="p-3.5 border border-rose-300 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/40 text-xs text-rose-900 dark:text-rose-200 flex items-start gap-2.5"
+              >
+                <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+                <span>{loginError.message}</span>
+              </div>
+              <ErrorExplanationCard
+                error={loginError}
+                role="PUBLIC"
+                institutionSlug={institutionMeta?.slug || slugInput}
+                onNavigate={onNavigate}
+                compact
+              />
             </div>
           )}
 
@@ -296,13 +340,23 @@ export const InstitutionalLoginPortal: React.FC<InstitutionalLoginPortalProps> =
               <Building2 className="w-3.5 h-3.5" />
               <span>Need an institutional portal?</span>
             </span>
-            <button
-              type="button"
-              onClick={() => onNavigate('/request-access')}
-              className="font-semibold text-blue-700 dark:text-blue-400 hover:underline cursor-pointer"
-            >
-              Request Institutional Access
-            </button>
+            <div className="flex items-center gap-4">
+              <button
+                type="button"
+                onClick={() => onNavigate('/help')}
+                className="inline-flex items-center gap-1 font-medium text-slate-600 dark:text-slate-300 hover:underline cursor-pointer"
+              >
+                <HelpCircle className="w-3.5 h-3.5" />
+                <span>Help</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => onNavigate('/request-access')}
+                className="font-semibold text-blue-700 dark:text-blue-400 hover:underline cursor-pointer"
+              >
+                Request Institutional Access
+              </button>
+            </div>
           </div>
         </div>
       </main>

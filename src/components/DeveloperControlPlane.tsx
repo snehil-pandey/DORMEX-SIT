@@ -11,7 +11,7 @@
  * - All operational panels fetch exclusively from /api/v1/developer/* with zero fabricated metrics.
  */
 
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useState } from 'react';
 import {
   AuditEvent,
   AuthenticatedSessionInfo,
@@ -29,6 +29,7 @@ import {
   ClipboardCheck,
   Database,
   GitBranch,
+  HelpCircle,
   Inbox,
   KeyRound,
   Layers,
@@ -45,7 +46,12 @@ import {
   Terminal,
   Users,
 } from 'lucide-react';
-import { AppNavGroup, AppShell } from './ui/DormexUI';
+import { AppNavGroup, AppShell, Drawer } from './ui/DormexUI';
+import { ErrorExplanationCard } from './help/ErrorExplanationCard';
+
+const HelpCenter = lazy(() =>
+  import('./help/HelpCenter').then((m) => ({ default: m.HelpCenter }))
+);
 import {
   DevRouteSection,
   getDefaultWorkspacePath,
@@ -200,6 +206,7 @@ export const DeveloperControlPlane: React.FC<DeveloperControlPlaneProps> = ({
   const [auditCorrFilter, setAuditCorrFilter] = useState('');
   const [chainVerification, setChainVerification] = useState<any>(null);
   const [verifyingChain, setVerifyingChain] = useState(false);
+  const [showHelpDrawer, setShowHelpDrawer] = useState(false);
 
   const handleVerifyAuditChain = async () => {
     setVerifyingChain(true);
@@ -873,14 +880,24 @@ export const DeveloperControlPlane: React.FC<DeveloperControlPlaneProps> = ({
         </div>
       }
       topBarActions={
-        <button
-          type="button"
-          onClick={() => void loadDeveloperData()}
-          className="px-3 py-1.5 rounded-md border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
-        >
-          <RefreshCw className={`w-3.5 h-3.5 ${loadingData ? 'animate-spin' : ''}`} />
-          <span>Refresh</span>
-        </button>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setShowHelpDrawer(true)}
+            className="px-3 py-1.5 rounded-md border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-xs font-medium text-[#1E3A8A] dark:text-blue-400 hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
+          >
+            <HelpCircle className="w-3.5 h-3.5" />
+            <span>Help &amp; Docs</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => void loadDeveloperData()}
+            className="px-3 py-1.5 rounded-md border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${loadingData ? 'animate-spin' : ''}`} />
+            <span>Refresh</span>
+          </button>
+        </div>
       }
       sidebarFooter={
         <div className="font-mono flex items-center gap-1.5">
@@ -903,16 +920,22 @@ export const DeveloperControlPlane: React.FC<DeveloperControlPlaneProps> = ({
         ) : null}
 
         {!routeNotFoundPath && banner && (
-          <div
-            role="status"
-            className={`p-3.5 border text-xs font-medium ${
-              banner.type === 'ok'
-                ? 'border-emerald-300 bg-emerald-50 text-emerald-900 dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-200'
-                : 'border-rose-300 bg-rose-50 text-rose-900 dark:border-rose-800 dark:bg-rose-950/40 dark:text-rose-200'
-            }`}
-          >
-            {banner.text}
-          </div>
+          banner.type === 'err' ? (
+            <ErrorExplanationCard
+              error={{ message: banner.text }}
+              role="PLATFORM_OWNER"
+              onNavigate={onNavigate}
+              onDismiss={() => setBanner(null)}
+              compact
+            />
+          ) : (
+            <div
+              role="status"
+              className="p-3.5 border text-xs font-medium border-emerald-300 bg-emerald-50 text-emerald-900 dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-200"
+            >
+              {banner.text}
+            </div>
+          )
         )}
 
         {/* TAB 1: PLATFORM OPERATIONS CENTER & OVERVIEW (/dev) */}
@@ -1733,6 +1756,30 @@ export const DeveloperControlPlane: React.FC<DeveloperControlPlaneProps> = ({
           </div>
         )}
       </div>
+
+      <Drawer
+        open={showHelpDrawer}
+        onClose={() => setShowHelpDrawer(false)}
+        title="Developer Help, Demos & Troubleshooting"
+        description="Verified platform documentation, API error explanations, and read-only checks."
+      >
+        <Suspense
+          fallback={<div className="p-6 text-xs text-stone-500">Loading Help Center...</div>}
+        >
+          <HelpCenter
+            platformIdentity={platformIdentity}
+            viewerRole="PLATFORM_OWNER"
+            isAuthenticated={true}
+            isDeveloperSession={true}
+            initialTab="assistant"
+            onNavigate={(path) => {
+              setShowHelpDrawer(false);
+              onNavigate(path);
+            }}
+            embedded
+          />
+        </Suspense>
+      </Drawer>
     </AppShell>
   );
 };

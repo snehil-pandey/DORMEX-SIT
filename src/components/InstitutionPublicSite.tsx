@@ -23,6 +23,9 @@ import {
 } from '../navigation/routeRegistry';
 import { PublicFooter } from './PublicChrome';
 import { PublicTopBar } from './ui/DormexUI';
+import { safeParseApiResponse } from '../lib/apiClient';
+import { ErrorInput } from '../help/errorCatalog';
+import { ErrorExplanationCard } from './help/ErrorExplanationCard';
 
 export type { InstitutionPublicSubpage };
 
@@ -98,10 +101,10 @@ export const InstitutionDirectoryPage: React.FC<{
   useEffect(() => {
     let mounted = true;
     fetch('/api/v1/public/institutions')
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data) => {
-        if (mounted && data?.ok && Array.isArray(data.institutions)) {
-          setInstitutions(data.institutions);
+      .then(async (res) => {
+        const parsed = await safeParseApiResponse<{ ok?: boolean; institutions?: DirectoryInstitution[] }>(res);
+        if (mounted && parsed.ok && parsed.data?.ok && Array.isArray(parsed.data.institutions)) {
+          setInstitutions(parsed.data.institutions);
         }
       })
       .catch(() => {
@@ -290,7 +293,7 @@ export const InstitutionPublicSite: React.FC<{
 }) => {
   const [institution, setInstitution] = useState<InstitutionPublicProfile | null>(null);
   const [loading, setLoading] = useState(true);
-  const [notFoundError, setNotFoundError] = useState<string | null>(null);
+  const [notFoundError, setNotFoundError] = useState<ErrorInput | null>(null);
 
   useEffect(() => {
     let mounted = true;
@@ -299,17 +302,44 @@ export const InstitutionPublicSite: React.FC<{
 
     fetch(`/api/v1/public/institutions/${encodeURIComponent(slug)}`)
       .then(async (res) => {
-        const data = await res.json();
+        const parsed = await safeParseApiResponse<{
+          ok?: boolean;
+          institution?: InstitutionPublicProfile;
+          error?: { code?: string; message?: string };
+        }>(res);
         if (!mounted) return;
-        if (!res.ok || !data.ok || !data.institution) {
-          setNotFoundError(data.error?.message || `No institutional portal found for '${slug}'.`);
+        if (!parsed.ok || !parsed.data?.ok || !parsed.data.institution) {
+          setNotFoundError({
+            message:
+              parsed.errorMessage ||
+              `No active institutional portal found for '${slug}'.`,
+            code: parsed.errorCode || 'INSTITUTION_NOT_FOUND',
+            httpStatus: parsed.status,
+            contentType: parsed.contentType,
+            format: parsed.format,
+            correlationId: parsed.correlationId,
+            localRefId: parsed.localRefId,
+            safeSnippet: parsed.safeSnippet,
+            endpoint: `/api/v1/public/institutions/${slug}`,
+            institutionSlug: slug,
+          });
           setInstitution(null);
         } else {
-          setInstitution(data.institution);
+          setInstitution(parsed.data.institution);
         }
       })
-      .catch(() => {
-        if (mounted) setNotFoundError('Unable to load institution details right now.');
+      .catch((err) => {
+        if (mounted) {
+          setNotFoundError({
+            message:
+              err instanceof Error
+                ? err.message
+                : 'Unable to load institution details right now.',
+            code: 'NETWORK_ERROR',
+            endpoint: `/api/v1/public/institutions/${slug}`,
+            institutionSlug: slug,
+          });
+        }
       })
       .finally(() => {
         if (mounted) setLoading(false);
@@ -331,21 +361,35 @@ export const InstitutionPublicSite: React.FC<{
   if (!institution || notFoundError) {
     return (
       <div className="min-h-screen bg-[#FBF9F5] dark:bg-[#0B1120] text-stone-900 dark:text-stone-100 flex items-center justify-center p-6">
-        <div className="max-w-lg w-full border border-stone-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-8 space-y-4">
-          <p className="text-xs uppercase tracking-widest text-stone-500">Institution Portal Not Found</p>
-          <h1 className="font-serif text-3xl text-stone-950 dark:text-white">
-            We could not find a portal for “{slug}”.
-          </h1>
-          <p className="text-sm text-stone-600 dark:text-stone-300 leading-relaxed">
-            {notFoundError || 'Check the institution address or browse all participating campuses.'}
-          </p>
-          <div className="flex flex-wrap gap-3 pt-2">
+        <div className="max-w-3xl w-full space-y-4">
+          <ErrorExplanationCard
+            error={
+              notFoundError || {
+                message: `No active institutional portal found for '${slug}'.`,
+                code: 'INSTITUTION_NOT_FOUND',
+                httpStatus: 404,
+                institutionSlug: slug,
+              }
+            }
+            role="PUBLIC"
+            institutionSlug={slug}
+            routePath={`/i/${slug}`}
+            onNavigate={onNavigate}
+          />
+          <div className="flex flex-wrap gap-3">
             <button
               type="button"
               onClick={() => onNavigate('/institutions')}
               className="px-5 py-2.5 bg-[#1E3A8A] text-white text-sm font-medium cursor-pointer"
             >
-              Browse Institutions
+              Browse Active Institutions
+            </button>
+            <button
+              type="button"
+              onClick={() => onNavigate('/help')}
+              className="px-4 py-2.5 border border-stone-300 dark:border-slate-700 text-sm font-medium cursor-pointer"
+            >
+              Open Safe Live Demos (/help)
             </button>
             <button
               type="button"

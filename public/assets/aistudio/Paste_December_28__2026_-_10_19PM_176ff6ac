@@ -1,0 +1,897 @@
+Bro, I think DORMEX needs more than a normal FAQ page. It needs an **in-app Help & Guidance system** that explains the platform to everyone, including people who have never used a hostel management system before.
+
+The goal should be simple: whether someone is a Platform Owner, Institution Admin, Developer, Staff member or Student, they should never have to guess what an error means, where to go, what to enter or whom to contact.
+
+Even technical errors should be translated into understandable explanations with actionable solutions.
+
+For example:
+
+- **“No active institutional portal found for 'demo'”** should explain that `demo` is an institution slug, what an institution portal is, why it might not exist yet, and how an authorized person can create or activate one.
+- **“Unexpected token 'T', "The page c"... is not valid JSON”** should explain that the application expected structured API data but received a text or HTML response instead. It should guide the user through checking the endpoint, deployment and server logs, rather than telling them to randomly change settings.
+
+Here's the implementation prompt I'd give AI Studio.
+
+\# DORMEX — Build a Complete In-App Help, Documentation, Live Demo & Intelligent Troubleshooting System\
+\
+I want you to design and implement a comprehensive, production-quality Help & Guidance system throughout DORMEX.\
+\
+This is a major product capability, not a basic FAQ page.\
+\
+The central objective:\
+\
+\*\*No user should ever feel lost, confused or forced to guess what something means or how to use DORMEX.\*\*\
+\
+This applies to every role:\
+\- Platform Owner\
+\- Platform Developer\
+\- Institution Administrator\
+\- Institution Staff\
+\- Students\
+\- Any future roles introduced through the permission system.\
+\
+A first-time user should be able to understand the application, complete their tasks, troubleshoot common problems and learn advanced features without needing someone to explain the platform to them.\
+\
+Do not just create a documentation page. Build an integrated guidance experience.\
+\
+\---\
+\
+\# 1. First, audit the entire application\
+\
+Before implementing anything, inspect the existing codebase.\
+\
+Identify:\
+\
+\- Every page and route.\
+\- Every dashboard and module.\
+\- All user roles and permissions.\
+\- All forms, buttons, actions and workflows.\
+\- All API endpoints and their request/response formats.\
+\- Authentication and authorization flows.\
+\- Institution creation and onboarding.\
+\- Student and staff management.\
+\- CSV/Excel imports.\
+\- Hostel, room, seat and allocation workflows.\
+\- Complaints and issue management.\
+\- Fees and payment-related functionality.\
+\- Attendance and other administrative modules.\
+\- Notifications and real-time features.\
+\- Developer and Platform Owner operations.\
+\- Firebase configuration and deployment dependencies.\
+\- Existing error handling, validation messages and loading states.\
+\
+Build a complete inventory of functionality.\
+\
+Do not invent features that do not exist.\
+\
+For each existing feature, understand:\
+1\. What it does.\
+2\. Who can access it.\
+3\. What prerequisites it has.\
+4\. How to use it.\
+5\. What can go wrong.\
+6\. How to resolve common problems.\
+7\. What happens after successful completion.\
+\
+Use this audit as the foundation of the guidance system.\
+\
+\---\
+\
+\# 2. Create a central Help & Guidance Center\
+\
+Create a discoverable Help Center accessible from the application's navigation and relevant pages.\
+\
+It should have:\
+\
+\- Search across all documentation.\
+\- Browse by role.\
+\- Browse by module.\
+\- Getting Started.\
+\- Step-by-step tutorials.\
+\- Frequently Asked Questions.\
+\- Troubleshooting.\
+\- Glossary of technical and application-specific terminology.\
+\- Guided walkthroughs.\
+\- Live Demo / Interactive Examples.\
+\- System status and configuration guidance where available.\
+\- Contact or escalation guidance.\
+\
+The interface should feel like a polished, integrated part of DORMEX.\
+\
+Avoid making it look like a generic documentation website or an unrelated chatbot.\
+\
+Use the existing design system, typography, spacing, colors and navigation patterns.\
+\
+Make it responsive and accessible.\
+\
+\---\
+\
+\# 3. Role-specific guidance\
+\
+The Help Center must understand the user's current authenticated role and institution context.\
+\
+\## Platform Owner\
+\
+Explain:\
+\
+\- What Platform Owner means.\
+\- How the platform differs from an individual institution.\
+\- How to create an institution.\
+\- How institution slugs work.\
+\- How to provision an institution administrator.\
+\- How to activate, suspend or manage an institution.\
+\- How to understand institution-level isolation.\
+\- How to troubleshoot institution onboarding.\
+\- How to inspect platform-level configuration.\
+\- How to manage access and permissions.\
+\- How to interpret platform-level errors.\
+\
+\## Platform Developer\
+\
+Explain:\
+\
+\- Developer access and ownership.\
+\- Authentication and ownership claims.\
+\- Developer dashboard functionality.\
+\- Environment separation.\
+\- AI Studio versus production Firebase.\
+\- Firestore and RTDB roles.\
+\- API routes and serverless functions.\
+\- Environment variables and their purpose.\
+\- Deployment processes.\
+\- Runtime logs.\
+\- Build failures.\
+\- Authentication failures.\
+\- Database configuration.\
+\- Security rules.\
+\- How to diagnose server-side errors.\
+\- How to verify that a deployment is healthy.\
+\
+Never expose actual secret values, private keys, ID tokens or credentials.\
+\
+\## Institution Administrator\
+\
+Explain:\
+\
+\- Institution onboarding.\
+\- Institution settings.\
+\- Staff invitations and management.\
+\- Student registration and imports.\
+\- Hostel and room configuration.\
+\- Room and seat allocations.\
+\- Complaint handling.\
+\- Attendance and fees where implemented.\
+\- Notifications.\
+\- Reports and administrative operations.\
+\- Permissions and access.\
+\- Common institutional setup mistakes.\
+\
+\## Staff\
+\
+Explain the specific workflows and permissions available to staff.\
+\
+Do not show instructions for operations that staff are not authorized to perform.\
+\
+\## Students\
+\
+Explain:\
+\
+\- Signing in.\
+\- Understanding their dashboard.\
+\- Viewing their hostel and room information.\
+\- Understanding allocations.\
+\- Submitting complaints.\
+\- Tracking complaint status.\
+\- Notifications.\
+\- Profile management.\
+\- Common login and access problems.\
+\
+Only document actions actually available to students.\
+\
+\---\
+\
+\# 4. Contextual help throughout the application\
+\
+This is extremely important.\
+\
+Do not force users to leave their current page and search the Help Center for everything.\
+\
+Add contextual guidance to relevant pages and workflows.\
+\
+Examples:\
+\
+\### Institution creation\
+\
+Explain:\
+\- What an institution is.\
+\- What an institution slug is.\
+\- Why slugs must be unique.\
+\- What happens after creation.\
+\- Whether an administrator has been provisioned.\
+\- What needs to happen before the portal becomes active.\
+\
+\### Student import\
+\
+Explain:\
+\- Accepted file formats.\
+\- Required columns.\
+\- Optional columns.\
+\- Example CSV.\
+\- How validation works.\
+\- What invalid rows mean.\
+\- How to correct errors.\
+\- What happens after confirmation.\
+\- Why passwords must never be included in imports.\
+\
+\### Room allocation\
+\
+Explain:\
+\- Room capacity.\
+\- Available seats.\
+\- Occupied seats.\
+\- Allocation restrictions.\
+\- Conflicting allocations.\
+\- Waiting-list behaviour if implemented.\
+\
+\### API or developer settings\
+\
+Explain:\
+\- What the setting controls.\
+\- Why it matters.\
+\- Where its value originates.\
+\- Whether changing it requires a redeployment.\
+\- Potential consequences of incorrect configuration.\
+\
+Every important form should have field-level explanations, examples, validation guidance and understandable error messages.\
+\
+Provide tooltips, inline help, expandable explanations and links to relevant tutorials.\
+\
+\---\
+\
+\# 5. Intelligent error explanation system\
+\
+This is one of the highest-priority requirements.\
+\
+Every error should explain:\
+\
+1\. \*\*What happened?\*\*\
+2\. \*\*What does this mean in simple language?\*\*\
+3\. \*\*Why might this have happened?\*\*\
+4\. \*\*How serious is it?\*\*\
+5\. \*\*Who can fix it?\*\*\
+6\. \*\*What should the user do next?\*\*\
+7\. \*\*What should they avoid doing?\*\*\
+8\. \*\*How can they verify that it is fixed?\*\*\
+\
+Never show a raw technical error as the only explanation when it can be translated into useful guidance.\
+\
+Preserve the original technical error in an expandable diagnostic section for authorized users.\
+\
+\## Example A: Institution not found\
+\
+Raw error:\
+\
+\`No active institutional portal found for 'demo'.\`\
+\
+User-friendly explanation:\
+\
+\*\*We couldn't find an active institution portal named "demo".\*\*\
+\
+An institution portal is the dedicated workspace used by a college or institution.\
+\
+Possible causes:\
+\- The institution has not been created yet.\
+\- The institution slug is incorrect.\
+\- The institution has not been activated.\
+\- The institution has been suspended.\
+\- The request is reaching the wrong environment.\
+\
+Suggested actions:\
+\- Check the institution URL or slug.\
+\- Ask the Platform Owner to verify the institution.\
+\- If the institution does not exist, an authorized Platform Owner must create it.\
+\- If it exists but is inactive, the Platform Owner must review its status.\
+\
+Explain that creating an institution is not the same as importing its students or configuring its hostel.\
+\
+Do not automatically create an institution just because someone enters an unknown slug.\
+\
+\## Example B: Unexpected JSON parsing error\
+\
+Raw error:\
+\
+\`Unexpected token 'T', "The page c"... is not valid JSON\`\
+\
+User-friendly explanation:\
+\
+\*\*The application received an unexpected response from the server.\*\*\
+\
+DORMEX expected structured data but received plain text or an HTML page instead.\
+\
+Possible causes:\
+\- The API endpoint does not exist.\
+\- A route is incorrectly configured.\
+\- The server returned an error page.\
+\- A deployment is missing an API function.\
+\- A reverse proxy or routing rule sent the request to the wrong destination.\
+\- The backend encountered an unexpected exception.\
+\
+Suggested actions for normal users:\
+\- Retry once.\
+\- Check whether other pages are working.\
+\- If the problem continues, report the issue using the diagnostic reference ID.\
+\
+Suggested actions for developers:\
+\- Inspect the failed request in the browser Network panel.\
+\- Verify the HTTP status and Content-Type.\
+\- Inspect the response body.\
+\- Confirm that the requested API route exists.\
+\- Inspect Vercel Runtime Logs.\
+\- Check whether the correct deployment is serving the request.\
+\
+Explain technical terms such as API, endpoint, HTTP status, Content-Type and JSON in the glossary.\
+\
+Do not assume the root cause without evidence.\
+\
+\## Error catalogue\
+\
+Build a structured error catalogue covering all existing modules.\
+\
+Include at least these categories:\
+\
+\### Authentication\
+\- Invalid credentials.\
+\- Expired session.\
+\- Missing authentication token.\
+\- Invalid Firebase ID token.\
+\- Email not verified.\
+\- Account disabled.\
+\- Account not provisioned.\
+\- Unauthorized access.\
+\- Role mismatch.\
+\- Institution mismatch.\
+\
+\### Institution\
+\- Institution not found.\
+\- Institution inactive.\
+\- Institution suspended.\
+\- Invalid slug.\
+\- Duplicate slug.\
+\- Institution configuration incomplete.\
+\- No administrator provisioned.\
+\- Incorrect institution context.\
+\
+\### Student and staff management\
+\- Student not found.\
+\- Duplicate student record.\
+\- Invalid student identifier.\
+\- Invalid import file.\
+\- Missing required columns.\
+\- Invalid data format.\
+\- Duplicate rows.\
+\- Partial import failure.\
+\- Unauthorized staff operation.\
+\
+\### Hostel and allocation\
+\- Hostel not configured.\
+\- Room not found.\
+\- Room capacity exceeded.\
+\- Seat unavailable.\
+\- Allocation conflict.\
+\- Duplicate allocation.\
+\- Invalid allocation state.\
+\
+\### Complaints and administrative workflows\
+\- Complaint submission failure.\
+\- Missing required fields.\
+\- Invalid status transition.\
+\- Unauthorized status modification.\
+\- Record not found.\
+\
+\### Backend and infrastructure\
+\- HTTP 400.\
+\- HTTP 401.\
+\- HTTP 403.\
+\- HTTP 404.\
+\- HTTP 409.\
+\- HTTP 422.\
+\- HTTP 429.\
+\- HTTP 500.\
+\- HTTP 502.\
+\- HTTP 503.\
+\- HTTP 504.\
+\- Network unavailable.\
+\- API returned HTML instead of JSON.\
+\- Firestore unavailable.\
+\- RTDB unavailable.\
+\- Permission denied.\
+\- Invalid server configuration.\
+\- Missing environment variable.\
+\- Firebase Admin initialization failure.\
+\- Deployment/build failure.\
+\
+These are categories to investigate and support, not permission to invent error codes or claim that every listed condition currently occurs.\
+\
+Connect explanations to real application error codes and actual workflows wherever possible.\
+\
+\---\
+\
+\# 6. Robust API error handling\
+\
+Audit all frontend API calls.\
+\
+The application must never blindly execute \`response.json()\` without checking the response.\
+\
+Implement a shared response-handling utility that:\
+\
+1\. Checks the HTTP status.\
+2\. Reads the Content-Type header.\
+3\. Handles JSON responses.\
+4\. Handles plain-text responses.\
+5\. Handles HTML error pages.\
+6\. Handles empty responses.\
+7\. Handles malformed JSON.\
+8\. Handles network failures.\
+9\. Preserves safe diagnostic metadata.\
+10\. Produces a normalized application error.\
+\
+For example, if an API responds with an HTML 404 page, do not let the UI crash with an unrelated JSON parsing exception.\
+\
+Show:\
+\
+\- A meaningful title.\
+\- A human-readable explanation.\
+\- A safe next action.\
+\- A reference ID if available.\
+\- Technical details for authorized users.\
+\
+Never expose stack traces, private environment values, credentials or internal security-sensitive information to ordinary users.\
+\
+Generate or preserve correlation/reference IDs so developers can trace failures in server logs.\
+\
+\---\
+\
+\# 7. Live Demo and Interactive Learning\
+\
+Build an actual interactive demo experience, not just screenshots or static descriptions.\
+\
+Users should be able to understand how DORMEX works through guided, safe examples.\
+\
+Examples:\
+\
+\### Platform Owner demo\
+\
+Show a simulated institution creation flow:\
+\
+1\. Enter an example institution name.\
+2\. Choose an example slug.\
+3\. Review generated institution details.\
+4\. See administrator provisioning explained.\
+5\. Understand the difference between creation, activation and data import.\
+\
+\### Institution Admin demo\
+\
+Show:\
+\
+1\. Hostel setup.\
+2\. Room creation.\
+3\. Student import preview.\
+4\. Import validation.\
+5\. Seat allocation.\
+6\. Complaint management.\
+\
+\### Student demo\
+\
+Show:\
+\
+1\. Dashboard.\
+2\. Hostel information.\
+3\. Room details.\
+4\. Complaint submission.\
+5\. Complaint tracking.\
+\
+\### Developer demo\
+\
+Show:\
+\
+1\. How frontend and backend communicate.\
+2\. How API errors are diagnosed.\
+3\. How Firebase client and Admin SDK differ.\
+4\. How Firestore and RTDB are used.\
+5\. How deployment errors are investigated.\
+\
+All demos must be clearly labelled as simulations.\
+\
+Use isolated synthetic data.\
+\
+Do not write demo data to production Firestore or RTDB.\
+\
+Do not create fake users in real authentication.\
+\
+Do not modify real institution records.\
+\
+If a real feature can safely be demonstrated using a read-only walkthrough, use it. Otherwise, use an isolated simulation.\
+\
+\---\
+\
+\# 8. Searchable FAQ and example questions\
+\
+Make the Help Center searchable using natural-language questions.\
+\
+Include example questions that users can click to explore.\
+\
+Examples:\
+\
+\*\*Platform Owner\*\*\
+\- How do I add a new college?\
+\- What is an institution slug?\
+\- Why is my institution not showing?\
+\- How do I activate an institution?\
+\- How do I invite an institution administrator?\
+\- How do I know whether the institution is ready?\
+\
+\*\*Institution Admin\*\*\
+\- How do I register students?\
+\- How do I upload an Excel file?\
+\- Why was my import rejected?\
+\- How do I create rooms?\
+\- How do I allocate seats?\
+\- Why is a room showing as full?\
+\- How do I invite staff?\
+\
+\*\*Student\*\*\
+\- How do I log in?\
+\- Why can't I access my institution?\
+\- Where can I see my room number?\
+\- How do I submit a complaint?\
+\- How can I track my complaint?\
+\- Why am I not receiving notifications?\
+\
+\*\*Developer\*\*\
+\- Why is my API returning 500?\
+\- Why am I receiving HTML instead of JSON?\
+\- What does an invalid Firebase ID token mean?\
+\- What is the difference between Firestore and RTDB?\
+\- Why is my Firebase Admin SDK failing?\
+\- How do I inspect Vercel logs?\
+\- Why does AI Studio use a different Firebase project?\
+\- How do I verify which database receives writes?\
+\- Why is a CSS file returning text/plain?\
+\- How do I diagnose an incorrect deployment URL?\
+\
+Every answer should contain:\
+\- Direct answer.\
+\- Explanation.\
+\- Prerequisites.\
+\- Step-by-step instructions.\
+\- Common mistakes.\
+\- Related questions.\
+\- Relevant application page links.\
+\
+Use actual application routes and capabilities. Never invent links or controls.\
+\
+\---\
+\
+\# 9. Guided onboarding and walkthroughs\
+\
+Provide first-time onboarding based on the user's role.\
+\
+Examples:\
+\
+Platform Owner:\
+\- Understand the platform.\
+\- Create the first institution.\
+\- Provision its administrator.\
+\- Understand institution activation.\
+\
+Institution Admin:\
+\- Review institution settings.\
+\- Configure hostel structure.\
+\- Add staff.\
+\- Import students.\
+\- Verify the institution is ready.\
+\
+Student:\
+\- Understand the dashboard.\
+\- Review profile and room information.\
+\- Learn complaint submission.\
+\
+Developer:\
+\- Understand environments.\
+\- Verify configuration.\
+\- Understand diagnostics.\
+\- Inspect deployment health.\
+\
+Allow users to:\
+\- Skip walkthroughs.\
+\- Resume later.\
+\- Restart them.\
+\- Open the related documentation.\
+\
+Never block normal application usage behind a tutorial.\
+\
+\---\
+\
+\# 10. Technical documentation and glossary\
+\
+Build a glossary that explains technical and product terms in plain language.\
+\
+Include terms such as:\
+\
+\- Institution.\
+\- Tenant.\
+\- Institution slug.\
+\- Tenant isolation.\
+\- Authentication.\
+\- Authorization.\
+\- Session.\
+\- ID token.\
+\- API.\
+\- Endpoint.\
+\- HTTP status.\
+\- JSON.\
+\- Content-Type.\
+\- Frontend.\
+\- Backend.\
+\- Serverless function.\
+\- Deployment.\
+\- Environment variable.\
+\- Firestore.\
+\- RTDB.\
+\- Real-time listener.\
+\- Firebase Admin SDK.\
+\- Firebase client SDK.\
+\- Security rules.\
+\- Database document.\
+\- Collection.\
+\- Audit log.\
+\- Correlation ID.\
+\- Rate limiting.\
+\
+Every term should have:\
+\- A simple definition.\
+\- Why it matters in DORMEX.\
+\- A practical example.\
+\- Related terms.\
+\
+Do not assume ordinary students or college administrators know software engineering terminology.\
+\
+\---\
+\
+\# 11. Diagnostic assistant\
+\
+Add an in-app troubleshooting assistant that helps users understand errors and find relevant documentation.\
+\
+It should be grounded in the actual DORMEX documentation, error catalogue, role permissions and application state.\
+\
+It must:\
+\
+\- Understand natural-language questions.\
+\- Identify the current role and relevant institution context.\
+\- Suggest the correct workflow.\
+\- Explain errors in simple language.\
+\- Link to relevant documentation.\
+\- Provide safe diagnostic checklists.\
+\- Ask for missing information only when necessary.\
+\- Distinguish confirmed facts from possible causes.\
+\
+For example, if someone asks:\
+\
+"Why can't I open demo?"\
+\
+It should explain the possible institution lookup issue and guide them to verify the slug and institution status.\
+\
+If a developer asks:\
+\
+"Why am I getting Unexpected token T?"\
+\
+It should explain the response parsing problem and provide the appropriate debugging steps.\
+\
+Do not pretend to have inspected server logs, Firebase configuration or deployment health unless the application actually has access to that information.\
+\
+If live diagnostics are available, clearly distinguish:\
+\- Verified current status.\
+\- Historical information.\
+\- Suggested checks.\
+\- Unknown information.\
+\
+Never expose another institution's records or internal diagnostic information to unauthorized users.\
+\
+Do not send secrets, private keys, ID tokens, personal student information or raw sensitive logs to an external AI service.\
+\
+If an external AI provider is unavailable, the static documentation and error explanations must continue working.\
+\
+\---\
+\
+\# 12. Report an issue / escalation workflow\
+\
+Every error screen should offer a way to report the issue.\
+\
+The report should contain, where safe:\
+\
+\- Error title.\
+\- Human-readable explanation.\
+\- Error reference ID.\
+\- Current page or module.\
+\- Timestamp.\
+\- Application version/deployment identifier if available.\
+\- HTTP status if relevant.\
+\- Safe diagnostic metadata.\
+\
+Allow the user to add a short description.\
+\
+Do not automatically attach:\
+\- Passwords.\
+\- Authentication tokens.\
+\- Private keys.\
+\- Full request headers.\
+\- Sensitive student records.\
+\- Unfiltered server logs.\
+\
+Route the report to the appropriate authorized support role.\
+\
+Students should not be able to see platform-level diagnostics.\
+\
+Developers and authorized Platform Owners should have more detailed diagnostic information.\
+\
+If no reporting backend exists, implement a clear, honest fallback rather than displaying a fake successful submission.\
+\
+\---\
+\
+\# 13. Documentation quality and maintenance\
+\
+Documentation must stay consistent with the application.\
+\
+Do not write one enormous static FAQ containing guessed information.\
+\
+Use a maintainable structured documentation model.\
+\
+Each documentation entry should support:\
+\
+\- Unique identifier.\
+\- Title.\
+\- Category.\
+\- Applicable roles.\
+\- Related modules.\
+\- Search terms.\
+\- Explanation.\
+\- Prerequisites.\
+\- Instructions.\
+\- Troubleshooting.\
+\- Related entries.\
+\- Last reviewed version.\
+\
+Create reusable components for:\
+\- Instructions.\
+\- Warning messages.\
+\- Important notes.\
+\- Code examples.\
+\- Interactive examples.\
+\- Error explanations.\
+\- Related articles.\
+\- Step-by-step walkthroughs.\
+\
+Avoid duplicate answers.\
+\
+When a feature changes, make its documentation easy to identify and update.\
+\
+\---\
+\
+\# 14. UX requirements\
+\
+The Help system must be discoverable without being intrusive.\
+\
+Include:\
+\
+\- Global Help entry.\
+\- Searchable help interface.\
+\- Contextual help buttons.\
+\- Inline field explanations.\
+\- Error-specific guidance.\
+\- Guided onboarding.\
+\- Interactive demos.\
+\- Related documentation suggestions.\
+\
+Make error messages actionable.\
+\
+For example, do not merely display:\
+\
+"Permission denied."\
+\
+Instead:\
+\
+\*\*You don't have permission to perform this action.\*\*\
+\
+Explain which role normally has access, why the restriction exists and whom to contact.\
+\
+Never suggest bypassing authorization.\
+\
+Use clear, calm language. Do not blame the user.\
+\
+Avoid excessive popups, unnecessary animations and generic AI chatbot UI.\
+\
+\---\
+\
+\# 15. Security and correctness constraints\
+\
+These requirements are mandatory:\
+\
+\- Preserve existing authentication and authorization.\
+\- Preserve tenant isolation.\
+\- Respect role-based access.\
+\- Never expose secrets.\
+\- Never expose one institution's data to another.\
+\- Never use production records for demos.\
+\- Never create fake production users.\
+\- Never silently execute destructive operations.\
+\- Never automatically provision an institution from a help query.\
+\- Never claim a configuration is healthy without verification.\
+\- Never claim an operation succeeded before the backend confirms it.\
+\- Never weaken Firestore or RTDB security rules to make demos work.\
+\- Never fabricate application functionality or available settings.\
+\
+Use existing Firebase architecture and environment separation.\
+\
+AI Studio development must remain isolated from Vercel production.\
+\
+\---\
+\
+\# 16. Testing and acceptance criteria\
+\
+After implementation, test the Help system using realistic questions from every role.\
+\
+At minimum, verify:\
+\
+1\. A first-time Platform Owner can understand institution creation.\
+2\. An Institution Admin can understand student imports.\
+3\. A student can understand complaint submission.\
+4\. A developer can diagnose an API 500 error.\
+5\. The \`demo\` institution-not-found error has a useful explanation.\
+6\. An unexpected JSON parsing error produces a readable explanation.\
+7\. A missing API route does not crash the frontend.\
+8\. HTML and plain-text server responses are handled safely.\
+9\. Search returns relevant documentation.\
+10\. Role-specific answers do not expose unauthorized functionality.\
+11\. Interactive demos cannot write to production.\
+12\. The system remains useful if external AI services are unavailable.\
+13\. Every documentation link points to an actual page or valid article.\
+14\. Existing application functionality remains intact.\
+\
+Test both desktop and mobile layouts.\
+\
+\---\
+\
+\# 17. Deliverables\
+\
+Implement the actual system in the existing application.\
+\
+Do not stop after producing a proposal or documentation outline.\
+\
+At completion, provide:\
+\
+1\. Application audit summary.\
+2\. New Help Center routes and components.\
+3\. Role-specific documentation coverage.\
+4\. Error catalogue coverage.\
+5\. API response-handling changes.\
+6\. Interactive demo coverage.\
+7\. Troubleshooting assistant implementation.\
+8\. Reporting workflow implementation.\
+9\. Security considerations.\
+10\. Tests executed and results.\
+11\. Known limitations and features that require additional backend integration.\
+\
+For every incomplete capability, explain exactly what is missing.\
+\
+\*\*Final product standard: A completely new student, college administrator or developer should be able to open DORMEX, understand what they are looking at, learn how to use it, resolve common problems and know exactly what to do next without depending on someone else to explain the platform.\*\*\
+
+## One important implementation decision
+
+I'd insist on three distinct layers:
+
+1. **Documentation:** Reliable answers that are written and verified against the actual codebase.
+2. **Interactive demos:** Safe simulations that teach people how workflows operate.
+3. **Live diagnostics:** Actual system checks, only where the application has the required permissions and backend support.
+
+That distinction matters. Otherwise, an AI assistant might confidently tell someone that their database is working when it has never checked the database.
+
+And I would make the error explanation system available globally, not just inside the Help Center. If an error occurs, the user should immediately see **What happened → Why it might have happened → What to do next**.

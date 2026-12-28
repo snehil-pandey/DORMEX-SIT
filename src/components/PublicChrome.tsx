@@ -123,6 +123,13 @@ export const RouteNotFoundView: React.FC<{
         >
           Browse Institutions
         </button>
+        <button
+          type="button"
+          onClick={() => onNavigate('/help')}
+          className="px-4 py-2.5 border border-stone-300 dark:border-slate-700 text-xs sm:text-sm font-medium text-[#1E3A8A] dark:text-blue-400 hover:border-[#1E3A8A] cursor-pointer"
+        >
+          Help &amp; Troubleshooting
+        </button>
       </div>
     </div>
   );
