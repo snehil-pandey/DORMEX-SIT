@@ -40,6 +40,10 @@ import {
   type DocRecord,
 } from './firebaseAdminAllocation';
 import {
+  AISTUDIO_DEV_FIREBASE_PROJECT_ID,
+  AISTUDIO_DEV_FIRESTORE_DATABASE_ID,
+  DEFAULT_FIRESTORE_DATABASE_ID,
+  PRODUCTION_FIREBASE_PROJECT_ID,
   buildCanonicalUrl,
   getFirebaseAdminEnvConfig,
   getPublicFirebaseWebEnvConfig,
@@ -1695,5 +1699,265 @@ test('20. readJsonBody handles throwing Vercel req.body getter and non-object JS
   assert.equal(invokeErr(Object.assign(new Error('unavail'), { code: 14 })).json.error.code, 'SERVICE_UNAVAILABLE');
   assert.equal(invokeErr(Object.assign(new Error('timeout'), { code: 4 })).json.error.code, 'SERVICE_UNAVAILABLE');
   assert.equal(invokeErr(Object.assign(new Error('bad arg'), { code: 3 })).statusCode, 400);
+});
+
+test('21. Vercel public-context disables /ws and control-plane routes return structured JSON via api/admin', async () => {
+  const publicHandler = (await import('../../api/public')).default;
+  const adminHandler = (await import('../../api/admin')).default;
+
+  const invokeRoute = async (
+    fn: (req: any, res: any) => Promise<void>,
+    method: string,
+    route: string
+  ) => {
+    let statusCode = 200;
+    let body = '';
+    const req: any = {
+      method,
+      url: route,
+      query: { __route: route },
+      headers: { host: 'dormex-sit-five.vercel.app' },
+    };
+    const res: any = {
+      setHeader() {},
+      getHeader() {
+        return undefined;
+      },
+      status(code: number) {
+        statusCode = code;
+        return res;
+      },
+      json(obj: unknown) {
+        body = JSON.stringify(obj);
+      },
+      end(chunk?: string) {
+        if (chunk) body += chunk;
+      },
+    };
+    await fn(req, res);
+    return { statusCode, json: JSON.parse(body) };
+  };
+
+  const pub = await invokeRoute(publicHandler, 'GET', '/api/auth/public-context');
+  assert.equal(pub.statusCode, 200);
+  assert.equal(pub.json.ok, true);
+  assert.equal(pub.json.websocketEnabled, false);
+
+  const ops = await invokeRoute(
+    adminHandler,
+    'GET',
+    '/api/v1/developer/control-plane/operations'
+  );
+  assert.ok(ops.statusCode === 401 || ops.statusCode === 503);
+  assert.equal(ops.json.ok, false);
+  assert.equal(typeof ops.json.error?.code, 'string');
+
+  const unported = await invokeRoute(
+    adminHandler,
+    'GET',
+    '/api/v1/developer/control-plane/approvals'
+  );
+  assert.ok(unported.statusCode === 401 || unported.statusCode === 503);
+  assert.equal(unported.json.ok, false);
+  assert.equal(typeof unported.json.error?.code, 'string');
+
+  const vercelJson = JSON.parse(
+    fs.readFileSync(path.resolve(process.cwd(), 'vercel.json'), 'utf8')
+  );
+  assert.ok(
+    vercelJson.rewrites.some(
+      (r: any) =>
+        r.source === '/api/v1/developer/control-plane/:path*' &&
+        r.destination === '/api/admin?__route=/api/v1/developer/control-plane/:path*'
+    ),
+    'vercel.json must rewrite /api/v1/developer/control-plane/:path* to /api/admin'
+  );
+});
+
+test('22. Strict Firebase database separation blocks AI Studio DB/project in prod/Vercel and keeps AI Studio bound to named DB', async () => {
+  const { privateKey: validPem } = crypto.generateKeyPairSync('rsa', {
+    modulusLength: 2048,
+    privateKeyEncoding: { type: 'pkcs8', format: 'pem' },
+    publicKeyEncoding: { type: 'spki', format: 'pem' },
+  });
+
+  // 1. Admin config always selects (default) Firestore DB
+  const prodAdminOk = getFirebaseAdminEnvConfig({
+    NODE_ENV: 'production',
+    VERCEL: '1',
+    FIREBASE_ADMIN_PROJECT_ID: PRODUCTION_FIREBASE_PROJECT_ID,
+    FIREBASE_ADMIN_CLIENT_EMAIL: `svc@${PRODUCTION_FIREBASE_PROJECT_ID}.iam.gserviceaccount.com`,
+    FIREBASE_ADMIN_PRIVATE_KEY: validPem,
+    FIREBASE_ADMIN_DATABASE_URL: `https://${PRODUCTION_FIREBASE_PROJECT_ID}-default-rtdb.firebaseio.com`,
+  });
+  assert.equal(prodAdminOk.configured, true);
+  assert.equal(prodAdminOk.firestoreDatabaseId, DEFAULT_FIRESTORE_DATABASE_ID);
+
+  // 2. Admin config blocks AI Studio project ID in production and on Vercel
+  for (const envFlags of [
+    { NODE_ENV: 'production' },
+    { NODE_ENV: 'development', VERCEL: '1' },
+  ]) {
+    const blockedProj = getFirebaseAdminEnvConfig({
+      ...envFlags,
+      FIREBASE_ADMIN_PROJECT_ID: AISTUDIO_DEV_FIREBASE_PROJECT_ID,
+      FIREBASE_ADMIN_CLIENT_EMAIL: `svc@${AISTUDIO_DEV_FIREBASE_PROJECT_ID}.iam.gserviceaccount.com`,
+      FIREBASE_ADMIN_PRIVATE_KEY: validPem,
+    });
+    assert.equal(blockedProj.configured, false);
+    assert.ok(
+      blockedProj.issues.some((i) => i.code === 'AISTUDIO_PROJECT_FORBIDDEN_IN_PROD'),
+      `Expected AISTUDIO_PROJECT_FORBIDDEN_IN_PROD for ${JSON.stringify(envFlags)}`
+    );
+
+    const blockedRtdb = getFirebaseAdminEnvConfig({
+      ...envFlags,
+      FIREBASE_ADMIN_PROJECT_ID: PRODUCTION_FIREBASE_PROJECT_ID,
+      FIREBASE_ADMIN_CLIENT_EMAIL: `svc@${PRODUCTION_FIREBASE_PROJECT_ID}.iam.gserviceaccount.com`,
+      FIREBASE_ADMIN_PRIVATE_KEY: validPem,
+      FIREBASE_ADMIN_DATABASE_URL: `https://${AISTUDIO_DEV_FIREBASE_PROJECT_ID}-default-rtdb.firebaseio.com`,
+    });
+    assert.equal(blockedRtdb.configured, false);
+    assert.ok(
+      blockedRtdb.issues.some((i) => i.code === 'AISTUDIO_RTDB_FORBIDDEN_IN_PROD'),
+      `Expected AISTUDIO_RTDB_FORBIDDEN_IN_PROD for ${JSON.stringify(envFlags)}`
+    );
+  }
+
+  // 3. Admin runtime rejects AI Studio project ID in production/Vercel
+  await assert.rejects(
+    () =>
+      getFirebaseAdminRuntime({
+        NODE_ENV: 'production',
+        VERCEL: '1',
+        FIREBASE_ADMIN_PROJECT_ID: AISTUDIO_DEV_FIREBASE_PROJECT_ID,
+        FIREBASE_ADMIN_CLIENT_EMAIL: `svc@${AISTUDIO_DEV_FIREBASE_PROJECT_ID}.iam.gserviceaccount.com`,
+        FIREBASE_ADMIN_PRIVATE_KEY: validPem,
+      }),
+    (err: any) =>
+      err?.status === 503 &&
+      (err?.code === 'FIREBASE_ADMIN_NOT_CONFIGURED' ||
+        err?.code === 'FIREBASE_ENVIRONMENT_ISOLATION_VIOLATION')
+  );
+
+  // 4. Web config blocks AI Studio project ID and AI Studio RTDB URL in prod/Vercel
+  for (const envFlags of [
+    { NODE_ENV: 'production' },
+    { NODE_ENV: 'development', VERCEL: '1' },
+  ]) {
+    const webBlockedProj = getPublicFirebaseWebEnvConfig({
+      ...envFlags,
+      FIREBASE_API_KEY: 'AIzaSySyntheticTestKey',
+      FIREBASE_PROJECT_ID: AISTUDIO_DEV_FIREBASE_PROJECT_ID,
+      FIREBASE_APP_ID: '1:123:web:abc',
+    });
+    assert.equal(webBlockedProj.configured, false);
+    assert.equal(webBlockedProj.config, null);
+    assert.ok(webBlockedProj.isolationViolation);
+
+    const webBlockedRtdb = getPublicFirebaseWebEnvConfig({
+      ...envFlags,
+      FIREBASE_API_KEY: 'AIzaSySyntheticTestKey',
+      FIREBASE_PROJECT_ID: PRODUCTION_FIREBASE_PROJECT_ID,
+      FIREBASE_APP_ID: '1:123:web:abc',
+      FIREBASE_DATABASE_URL: `https://${AISTUDIO_DEV_FIREBASE_PROJECT_ID}-default-rtdb.firebaseio.com`,
+    });
+    assert.equal(webBlockedRtdb.configured, false);
+    assert.equal(webBlockedRtdb.config, null);
+    assert.ok(webBlockedRtdb.isolationViolation);
+  }
+
+  // 5. AI Studio dev mode (non-production, non-Vercel, no explicit FIREBASE_* vars) stays bound to named DB
+  const savedNodeEnv = process.env.NODE_ENV;
+  const savedVercel = process.env.VERCEL;
+  const fbKeys = [
+    'FIREBASE_API_KEY',
+    'FIREBASE_PROJECT_ID',
+    'FIREBASE_APP_ID',
+    'FIREBASE_ADMIN_PROJECT_ID',
+    'FIREBASE_DATABASE_URL',
+    'FIREBASE_ADMIN_DATABASE_URL',
+  ];
+  const savedFb = Object.fromEntries(fbKeys.map((k) => [k, process.env[k]]));
+  try {
+    for (const k of fbKeys) delete process.env[k];
+    delete process.env.VERCEL;
+    process.env.NODE_ENV = 'development';
+    const aiStudioCfg = getPublicFirebaseWebEnvConfig();
+    assert.equal(aiStudioCfg.configured, true);
+    assert.equal(aiStudioCfg.environmentMode, 'aistudio_applet_config');
+    assert.equal(aiStudioCfg.config?.projectId, AISTUDIO_DEV_FIREBASE_PROJECT_ID);
+    assert.equal(aiStudioCfg.config?.firestoreDatabaseId, AISTUDIO_DEV_FIRESTORE_DATABASE_ID);
+    assert.equal(aiStudioCfg.isolationViolation ?? null, null);
+  } finally {
+    process.env.NODE_ENV = savedNodeEnv;
+    if (savedVercel === undefined) delete process.env.VERCEL;
+    else process.env.VERCEL = savedVercel;
+    for (const [k, v] of Object.entries(savedFb)) {
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
+  }
+
+  // 6. GET /api/health exposes non-secret firestoreDatabaseId and firebaseIsolationViolation
+  const healthHandler = (await import('../../api/public')).default;
+  const invokeHealth = async () => {
+    let statusCode = 200;
+    let body = '';
+    await healthHandler(
+      {
+        method: 'GET',
+        url: '/api/health',
+        query: { __route: '/api/health' },
+        headers: { host: 'dormex-sit-five.vercel.app' },
+      } as any,
+      {
+        setHeader() {},
+        getHeader() {
+          return undefined;
+        },
+        status(code: number) {
+          statusCode = code;
+          return this;
+        },
+        json(obj: unknown) {
+          body = JSON.stringify(obj);
+        },
+        end(chunk?: string) {
+          if (chunk) body += chunk;
+        },
+      } as any
+    );
+    return { statusCode, parsed: JSON.parse(body) };
+  };
+
+  const savedHealthEnv = {
+    NODE_ENV: process.env.NODE_ENV,
+    VERCEL: process.env.VERCEL,
+    FIREBASE_ADMIN_PROJECT_ID: process.env.FIREBASE_ADMIN_PROJECT_ID,
+    FIREBASE_PROJECT_ID: process.env.FIREBASE_PROJECT_ID,
+  };
+  try {
+    process.env.NODE_ENV = 'production';
+    process.env.VERCEL = '1';
+    delete process.env.FIREBASE_ADMIN_PROJECT_ID;
+    delete process.env.FIREBASE_PROJECT_ID;
+    const clean = await invokeHealth();
+    assert.equal(clean.statusCode, 200);
+    assert.equal(clean.parsed.firestoreDatabaseId, DEFAULT_FIRESTORE_DATABASE_ID);
+    assert.equal(clean.parsed.firebaseIsolationViolation, false);
+    assert.equal(clean.parsed.ok, true);
+
+    process.env.FIREBASE_ADMIN_PROJECT_ID = AISTUDIO_DEV_FIREBASE_PROJECT_ID;
+    const violated = await invokeHealth();
+    assert.equal(violated.statusCode, 200);
+    assert.equal(violated.parsed.firebaseIsolationViolation, true);
+    assert.equal(violated.parsed.ok, false);
+  } finally {
+    for (const [k, v] of Object.entries(savedHealthEnv)) {
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
+  }
 });
 

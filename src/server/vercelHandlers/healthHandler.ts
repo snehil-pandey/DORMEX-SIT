@@ -29,14 +29,22 @@ export async function handleHealth(
   applyCorsAndCheckOrigin(req, res);
   const adminCfg = getFirebaseAdminEnvConfig();
   const webCfg = getPublicFirebaseWebEnvConfig();
+  const adminIsolationViolation = adminCfg.issues.some(
+    (i) =>
+      i.code === 'AISTUDIO_PROJECT_FORBIDDEN_IN_PROD' ||
+      i.code === 'AISTUDIO_RTDB_FORBIDDEN_IN_PROD'
+  );
+  const anyIsolationViolation = Boolean(webCfg.isolationViolation) || adminIsolationViolation;
 
   sendJson(res, 200, {
-    ok: !webCfg.projectMismatch,
+    ok: !webCfg.projectMismatch && !anyIsolationViolation,
     runtime: 'vercel_serverless',
     provider: 'firebase',
     canonicalAppUrl: resolveCanonicalAppUrl(),
     firebaseEnvironmentMode: webCfg.environmentMode,
+    firestoreDatabaseId: webCfg.config?.firestoreDatabaseId || adminCfg.firestoreDatabaseId,
     firebaseProjectMismatch: Boolean(webCfg.projectMismatch),
+    firebaseIsolationViolation: anyIsolationViolation,
     firebaseAdminConfigured: adminCfg.configured,
     missingAdminVariables: adminCfg.missingFields,
     firebaseAdminPrivateKeyFormat: adminCfg.privateKeyFormat,

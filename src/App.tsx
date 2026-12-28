@@ -172,6 +172,7 @@ export default function App() {
   const [showBrandingModal, setShowBrandingModal] = useState<boolean>(false);
   const [darkMode, setDarkMode] = useState<boolean>(false);
   const [wsConnected, setWsConnected] = useState<boolean>(false);
+  const [wsSupported, setWsSupported] = useState<boolean>(true);
 
   const [feedbackToast, setFeedbackToast] = useState<{
     type: 'success' | 'error';
@@ -263,6 +264,9 @@ export default function App() {
         if (pubData.canonicalAppUrl) {
           setCanonicalAppUrl(pubData.canonicalAppUrl);
         }
+        if (pubData.websocketEnabled === false) {
+          setWsSupported(false);
+        }
         setPlatformState((prev) => ({
           ...prev,
           platformIdentity: pubData.platformIdentity || prev.platformIdentity,
@@ -318,9 +322,10 @@ export default function App() {
     void bootstrapSessionAndContext();
   }, [bootstrapSessionAndContext]);
 
-  // Real-Time WebSocket connection scoped strictly to authenticated session cookie
+  // Real-Time WebSocket connection scoped strictly to authenticated session cookie.
+  // Skipped on serverless deployments that advertise websocketEnabled: false.
   useEffect(() => {
-    if (!authSession) {
+    if (!authSession || !sessionBootstrapped || !wsSupported) {
       setWsConnected(false);
       return;
     }
@@ -329,10 +334,15 @@ export default function App() {
     let ws: WebSocket | null = null;
     let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
     let disposed = false;
+    let didOpen = false;
     let reconnectAttempt = 0;
 
     const scheduleReconnect = () => {
       if (disposed) return;
+      if (!didOpen && reconnectAttempt >= 1) {
+        setWsSupported(false);
+        return;
+      }
       const baseDelayMs = Math.min(30_000, 1000 * Math.pow(2, Math.min(reconnectAttempt, 5)));
       const jitterMs = Math.floor(Math.random() * 500);
       reconnectAttempt += 1;
@@ -344,6 +354,7 @@ export default function App() {
       try {
         ws = new WebSocket(wsUrl);
         ws.onopen = () => {
+          didOpen = true;
           reconnectAttempt = 0;
           setWsConnected(true);
         };
@@ -404,7 +415,7 @@ export default function App() {
       if (reconnectTimer) clearTimeout(reconnectTimer);
       if (ws) ws.close();
     };
-  }, [authSession, navigate]);
+  }, [authSession, sessionBootstrapped, wsSupported, navigate]);
 
   const handleApiCall = async (
     endpoint: string,

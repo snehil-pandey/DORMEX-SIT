@@ -123,6 +123,10 @@
       "destination": "/api/admin?__route=/api/v1/developer/audit"
     },
     {
+      "source": "/api/v1/developer/control-plane/:path*",
+      "destination": "/api/admin?__route=/api/v1/developer/control-plane/:path*"
+    },
+    {
       "source": "/((?!api/|assets/|favicon|robots\\.txt).*)",
       "destination": "/index.html"
     }

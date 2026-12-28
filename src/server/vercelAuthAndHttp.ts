@@ -125,9 +125,16 @@ export interface FirebaseAdminConfigIssue {
   message: string;
 }
 
+export const DEFAULT_FIRESTORE_DATABASE_ID = '(default)';
+export const PRODUCTION_FIREBASE_PROJECT_ID = 'dormex-sit';
+export const AISTUDIO_DEV_FIREBASE_PROJECT_ID = 'spheric-freehold-9drm3';
+export const AISTUDIO_DEV_FIRESTORE_DATABASE_ID =
+  'ai-studio-dormexconfigurab-c97f4991-af8a-43f8-a8d6-39864ec4c929';
+
 export interface FirebaseAdminEnvConfig {
   configured: boolean;
   projectId: string | null;
+  firestoreDatabaseId: string;
   clientEmail: string | null;
   privateKey: string | null;
   databaseURL: string | null;
@@ -358,6 +365,19 @@ export function getFirebaseAdminEnvConfig(
     projectId = trimmedProjectId;
   }
 
+  const isProd = (env.NODE_ENV ?? '').trim().toLowerCase() === 'production';
+  const isVercel = Boolean((env.VERCEL || env.VERCEL_ENV || '').trim());
+  if ((isProd || isVercel) && projectId === AISTUDIO_DEV_FIREBASE_PROJECT_ID) {
+    missingFields.push('FIREBASE_ADMIN_PROJECT_ID');
+    issues.push({
+      variable: 'FIREBASE_ADMIN_PROJECT_ID',
+      code: 'AISTUDIO_PROJECT_FORBIDDEN_IN_PROD',
+      message:
+        'AI Studio testing Firebase project cannot be used in production or Vercel environments.',
+    });
+    projectId = null;
+  }
+
   // 2. FIREBASE_ADMIN_CLIENT_EMAIL
   const rawClientEmail = env.FIREBASE_ADMIN_CLIENT_EMAIL ?? '';
   const trimmedClientEmail = rawClientEmail.trim();
@@ -407,7 +427,6 @@ export function getFirebaseAdminEnvConfig(
   // 4. FIREBASE_ADMIN_DATABASE_URL (optional for Firestore-only routes; validated when set)
   const rawDbUrl = env.FIREBASE_ADMIN_DATABASE_URL ?? '';
   const trimmedDbUrl = rawDbUrl.trim();
-  const isProd = (env.NODE_ENV ?? '').trim().toLowerCase() === 'production';
   let databaseURL: string | null = null;
   let databaseURLInvalid = false;
 
@@ -434,6 +453,17 @@ export function getFirebaseAdminEnvConfig(
               ? 'FIREBASE_ADMIN_DATABASE_URL must be a valid https:// URL in production.'
               : 'FIREBASE_ADMIN_DATABASE_URL must be a valid https:// (or local http://) URL.',
           });
+        } else if (
+          (isProd || isVercel) &&
+          parsed.hostname.toLowerCase().includes(AISTUDIO_DEV_FIREBASE_PROJECT_ID)
+        ) {
+          databaseURLInvalid = true;
+          issues.push({
+            variable: 'FIREBASE_ADMIN_DATABASE_URL',
+            code: 'AISTUDIO_RTDB_FORBIDDEN_IN_PROD',
+            message:
+              'AI Studio Realtime Database URL cannot be used in production or Vercel environments.',
+          });
         } else {
           databaseURL = trimmedDbUrl;
         }
@@ -448,9 +478,16 @@ export function getFirebaseAdminEnvConfig(
     }
   }
 
+  const hasIsolationViolation = issues.some(
+    (i) =>
+      i.code === 'AISTUDIO_PROJECT_FORBIDDEN_IN_PROD' ||
+      i.code === 'AISTUDIO_RTDB_FORBIDDEN_IN_PROD'
+  );
+
   return {
-    configured: missingFields.length === 0,
+    configured: missingFields.length === 0 && !hasIsolationViolation,
     projectId,
+    firestoreDatabaseId: DEFAULT_FIRESTORE_DATABASE_ID,
     clientEmail,
     privateKey,
     databaseURL,
@@ -482,6 +519,7 @@ export interface PublicFirebaseWebEnvConfigResult {
   rtdbConfigured: boolean;
   missingFields: string[];
   projectMismatch: { clientProjectId: string; adminProjectId: string } | null;
+  isolationViolation?: string | null;
   config: PublicFirebaseWebConfigPayload | null;
 }
 
@@ -579,15 +617,61 @@ export function getPublicFirebaseWebEnvConfig(
   if (!envOverride && !isProd && !isVercel && !hasAnyExplicitFirebaseEnv) {
     const appletConfig = loadAiStudioAppletFirebaseConfig();
     if (appletConfig) {
+      if (
+        appletConfig.projectId === PRODUCTION_FIREBASE_PROJECT_ID ||
+        appletConfig.firestoreDatabaseId === DEFAULT_FIRESTORE_DATABASE_ID
+      ) {
+        return {
+          configured: false,
+          environmentMode: 'aistudio_applet_config',
+          rtdbConfigured: false,
+          missingFields: [],
+          projectMismatch: null,
+          isolationViolation:
+            'AI Studio development config must target an isolated named Firestore database, never production.',
+          config: null,
+        };
+      }
       return {
         configured: true,
         environmentMode: 'aistudio_applet_config',
         rtdbConfigured: Boolean(appletConfig.databaseURL),
         missingFields: [],
         projectMismatch: null,
+        isolationViolation: null,
         config: appletConfig,
       };
     }
+  }
+
+  // Hard guard: production/Vercel must NEVER target AI Studio testing project or RTDB.
+  if ((isProd || isVercel) && projectId === AISTUDIO_DEV_FIREBASE_PROJECT_ID) {
+    return {
+      configured: false,
+      environmentMode: 'explicit_env',
+      rtdbConfigured: false,
+      missingFields: [],
+      projectMismatch: null,
+      isolationViolation:
+        'AI Studio testing Firebase project cannot be used in production or Vercel environments.',
+      config: null,
+    };
+  }
+  if (
+    (isProd || isVercel) &&
+    databaseURL &&
+    databaseURL.toLowerCase().includes(AISTUDIO_DEV_FIREBASE_PROJECT_ID)
+  ) {
+    return {
+      configured: false,
+      environmentMode: 'explicit_env',
+      rtdbConfigured: false,
+      missingFields: [],
+      projectMismatch: null,
+      isolationViolation:
+        'AI Studio Realtime Database URL cannot be used in production or Vercel environments.',
+      config: null,
+    };
   }
 
   const missingFields: string[] = [];
@@ -602,6 +686,7 @@ export function getPublicFirebaseWebEnvConfig(
       rtdbConfigured: false,
       missingFields,
       projectMismatch: null,
+      isolationViolation: null,
       config: null,
     };
   }
@@ -612,13 +697,14 @@ export function getPublicFirebaseWebEnvConfig(
     rtdbConfigured: Boolean(databaseURL),
     missingFields: [],
     projectMismatch: null,
+    isolationViolation: null,
     config: {
       apiKey,
       authDomain: `${projectId}.firebaseapp.com`,
       projectId,
       appId,
       databaseURL,
-      firestoreDatabaseId: '(default)',
+      firestoreDatabaseId: DEFAULT_FIRESTORE_DATABASE_ID,
     },
   };
 }

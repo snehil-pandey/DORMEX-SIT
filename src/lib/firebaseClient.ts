@@ -61,9 +61,52 @@ export interface FirebaseServices {
 
 let cachedServices: FirebaseServices | null = null;
 
+const PRODUCTION_PROJECT_ID = 'dormex-sit';
+const AISTUDIO_DEV_PROJECT_ID = 'spheric-freehold-9drm3';
+const AISTUDIO_DEV_DB_ID = 'ai-studio-dormexconfigurab-c97f4991-af8a-43f8-a8d6-39864ec4c929';
+
 function initializeServicesFromStatus(status: FirebaseConfigStatus): FirebaseServices | null {
   if (!status.configured || !status.config || status.projectMismatch) {
     return null;
+  }
+
+  const firestoreDatabaseId =
+    status.config.firestoreDatabaseId && status.config.firestoreDatabaseId.trim()
+      ? status.config.firestoreDatabaseId.trim()
+      : '(default)';
+
+  // Enforce strict environment separation on the browser side as defense-in-depth.
+  if (
+    status.environmentMode === 'aistudio_applet_config' &&
+    (status.config.projectId === PRODUCTION_PROJECT_ID || firestoreDatabaseId === '(default)')
+  ) {
+    console.error(
+      'Firebase client initialization blocked: AI Studio development mode must target an isolated named Firestore database, never production.'
+    );
+    return null;
+  }
+  if (
+    status.environmentMode === 'explicit_env' &&
+    (status.config.projectId === AISTUDIO_DEV_PROJECT_ID ||
+      firestoreDatabaseId === AISTUDIO_DEV_DB_ID)
+  ) {
+    console.error(
+      'Firebase client initialization blocked: explicit production/deployment environment must not target the AI Studio testing project or database.'
+    );
+    return null;
+  }
+
+  if (cachedServices) {
+    if (
+      cachedServices.projectId !== status.config.projectId ||
+      cachedServices.firestoreDatabaseId !== firestoreDatabaseId
+    ) {
+      console.error(
+        `Firebase client initialization blocked: cached instance targets "${cachedServices.projectId}" / "${cachedServices.firestoreDatabaseId}" instead of "${status.config.projectId}" / "${firestoreDatabaseId}".`
+      );
+      return null;
+    }
+    return cachedServices;
   }
 
   const existingDefault = getApps().find((a) => a.name === '[DEFAULT]');
@@ -82,14 +125,7 @@ function initializeServicesFromStatus(status: FirebaseConfigStatus): FirebaseSer
 
   const app = existingDefault ? getApp() : initializeApp(status.config);
   const auth = getAuth(app);
-  const firestoreDatabaseId =
-    status.config.firestoreDatabaseId && status.config.firestoreDatabaseId.trim()
-      ? status.config.firestoreDatabaseId.trim()
-      : '(default)';
-  const db =
-    firestoreDatabaseId !== '(default)'
-      ? getFirestore(app, firestoreDatabaseId)
-      : getFirestore(app);
+  const db = getFirestore(app, firestoreDatabaseId);
   const rtdb = status.config.databaseURL ? getDatabase(app, status.config.databaseURL) : null;
 
   cachedServices = {

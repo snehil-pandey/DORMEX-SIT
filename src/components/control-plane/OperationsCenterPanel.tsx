@@ -42,9 +42,18 @@ export const OperationsCenterPanel: React.FC<OperationsCenterPanelProps> = ({
       const res = await fetch('/api/v1/developer/control-plane/operations', {
         credentials: 'include',
       });
-      const data = await res.json();
-      if (!res.ok || !data.ok) {
-        throw new Error(data.error?.message || 'Failed to load platform operations snapshot.');
+      const raw = await res.text();
+      let data: any = null;
+      try {
+        data = raw ? JSON.parse(raw) : null;
+      } catch {
+        data = null;
+      }
+      if (!res.ok || !data?.ok) {
+        throw new Error(
+          data?.error?.message ||
+            `Failed to load platform operations snapshot (HTTP ${res.status}).`
+        );
       }
       setOps(data.operations);
     } catch (err) {
@@ -70,9 +79,15 @@ export const OperationsCenterPanel: React.FC<OperationsCenterPanelProps> = ({
         credentials: 'include',
         body: JSON.stringify({ reason: 'Platform operator safe retry from Operations Center.' }),
       });
-      const data = await res.json();
-      if (!res.ok || !data.ok) {
-        onNotify('err', data.error?.message || 'Failed to retry background job.');
+      const raw = await res.text();
+      let data: any = null;
+      try {
+        data = raw ? JSON.parse(raw) : null;
+      } catch {
+        data = null;
+      }
+      if (!res.ok || !data?.ok) {
+        onNotify('err', data?.error?.message || `Failed to retry background job (HTTP ${res.status}).`);
       } else {
         onNotify('ok', `Background job re-enqueued (${data.retriedJob?.id || jobId}).`);
         await loadOperations();

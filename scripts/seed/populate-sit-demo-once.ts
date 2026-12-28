@@ -461,8 +461,18 @@ async function executeOneTimeLivePopulation(confirmProject: string): Promise<Liv
   const { getDatabase } = await import('firebase-admin/database');
 
   const privateKey = rawPrivateKey!.trim().replace(/^["']|["']$/g, '').replace(/\\n/g, '\n');
+  const existing = getApps();
+  if (existing.length > 0) {
+    const existingProjectId = String(getApp().options.projectId || '').trim();
+    if (existingProjectId && existingProjectId !== TARGET_FIREBASE_PROJECT_ID) {
+      throw new Error(
+        `Refusing live write: existing Firebase app targets "${existingProjectId}" instead of "${TARGET_FIREBASE_PROJECT_ID}".`
+      );
+    }
+  }
+
   const app =
-    getApps().length > 0
+    existing.length > 0
       ? getApp()
       : initializeApp({
           credential: cert({
@@ -473,7 +483,7 @@ async function executeOneTimeLivePopulation(confirmProject: string): Promise<Liv
           databaseURL: databaseURL!.trim(),
         });
 
-  const db = getFirestore(app);
+  const db = getFirestore(app, '(default)');
   const rtdb = getDatabase(app);
 
   // Refuse duplicate population by default

@@ -189,7 +189,7 @@ async function resolveSessionFromRequest(
   return null;
 }
 
-async function requirePlatformStaffRequest(
+export async function requirePlatformStaffRequest(
   req: VercelLikeRequest,
   res: VercelLikeResponse,
   options?: { isMutation?: boolean }

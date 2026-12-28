@@ -58,5 +58,7 @@ export async function handlePublicContext(
     canonicalAppUrl: resolveCanonicalAppUrl(),
     activeStorageProvider: 'firebase_firestore',
     activeInstitutionCount,
+    websocketEnabled: false,
+    realtimeTransport: 'none',
   });
 }

@@ -92,18 +92,25 @@ async function main() {
 
     await page.goto(`${baseUrl}/institutions`, { waitUntil: 'networkidle' });
 
-    // 2. Unauthenticated user visiting /dev sees Platform Owner Claim gate cleanly (and invalid login rejects with 401)
+    // 2. Unauthenticated user visiting /dev sees Staff Sign In gate (Claim Ownership UI is removed)
     await page.goto(`${baseUrl}/dev`, { waitUntil: 'networkidle' });
-    await page
-      .getByText('Claim Platform Developer Ownership')
-      .waitFor({ state: 'visible', timeout: 10000 });
+    await page.locator('#dev-login-email').waitFor({ state: 'visible', timeout: 10000 });
+    assert.equal(
+      await page.getByText('Claim Platform Developer Ownership').count(),
+      0,
+      'Claim Platform Developer Ownership UI must be removed from /dev'
+    );
 
-    // Claim owner via real UI form (isolated ephemeral server only)
-    await page.locator('#dev-claim-name').fill('CI Platform Owner');
-    await page.locator('#dev-claim-email').fill('ci-owner@dormex.test');
-    await page.locator('#dev-claim-pass').fill('CiOwnerStrongPass#2026');
-    await page.getByRole('button', { name: /Claim Ownership/i }).click();
-
+    // Bootstrap isolated ephemeral CI owner via API, then authenticate via real Staff Sign In UI
+    const claimResp = await page.request.post(`${baseUrl}/api/v1/developer/auth/claim-owner`, {
+      data: {
+        name: 'CI Platform Owner',
+        email: 'ci-owner@dormex.test',
+        password: 'CiOwnerStrongPass#2026',
+      },
+    });
+    assert.ok(claimResp.ok(), `Ephemeral CI owner bootstrap failed: HTTP ${claimResp.status()}`);
+    await page.goto(`${baseUrl}/dev`, { waitUntil: 'networkidle' });
     await page
       .getByText('Platform Operations Center')
       .first()

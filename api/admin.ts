@@ -13,6 +13,8 @@
  * - GET  /api/v1/developer/requests
  * - GET  /api/v1/developer/modules
  * - GET  /api/v1/developer/audit
+ * - GET  /api/v1/developer/control-plane/operations
+ * - *    /api/v1/developer/control-plane/* (authenticated JSON fallback)
  */
 
 import {
@@ -39,6 +41,10 @@ import {
   handleDeveloperOverview,
   handleDeveloperPlatformRequestsList,
 } from '../src/server/vercelHandlers/developerAuthHandler.js';
+import {
+  handleDeveloperControlPlaneNotImplemented,
+  handleDeveloperControlPlaneOperations,
+} from '../src/server/vercelHandlers/developerControlPlaneHandler.js';
 
 export default async function handler(
   req: VercelLikeRequest,
@@ -88,6 +94,14 @@ export default async function handler(
     }
     if (pathname === '/api/v1/developer/audit') {
       await handleDeveloperAuditList(req, res);
+      return;
+    }
+    if (pathname === '/api/v1/developer/control-plane/operations') {
+      await handleDeveloperControlPlaneOperations(req, res);
+      return;
+    }
+    if (pathname.startsWith('/api/v1/developer/control-plane/')) {
+      await handleDeveloperControlPlaneNotImplemented(req, res, pathname);
       return;
     }
 

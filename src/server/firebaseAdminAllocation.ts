@@ -17,7 +17,9 @@
 
 import crypto from 'node:crypto';
 import {
+  AISTUDIO_DEV_FIRESTORE_DATABASE_ID,
   classifyInfrastructureError,
+  DEFAULT_FIRESTORE_DATABASE_ID,
   describeSafeServerError,
   extractUnverifiedJwtProjectClaims,
   getFirebaseAdminEnvConfig,
@@ -120,6 +122,7 @@ export type FirebaseAdminInitStage =
 
 interface CachedAdminBundle {
   projectId: string;
+  firestoreDatabaseId: string;
   store: TransactionalStore;
   auth: AdminAuthAdapter;
 }
@@ -213,16 +216,32 @@ export async function getFirebaseAdminRuntime(
     );
   }
 
-  if (cachedAdminBundle && cachedAdminBundle.projectId === cfg.projectId) {
+  const targetDatabaseId = (cfg.firestoreDatabaseId || DEFAULT_FIRESTORE_DATABASE_ID).trim();
+  if (targetDatabaseId === AISTUDIO_DEV_FIRESTORE_DATABASE_ID) {
+    throw new ServerlessHttpError(
+      'FIREBASE_ENVIRONMENT_ISOLATION_VIOLATION',
+      'Server-side Firebase Admin must not target the AI Studio named testing database.',
+      503
+    );
+  }
+
+  if (
+    cachedAdminBundle &&
+    cachedAdminBundle.projectId === cfg.projectId &&
+    cachedAdminBundle.firestoreDatabaseId === targetDatabaseId
+  ) {
     return { store: cachedAdminBundle.store, auth: cachedAdminBundle.auth };
   }
 
   if (pendingAdminInit) {
     const resolved = await pendingAdminInit;
-    if (resolved.projectId !== cfg.projectId) {
+    if (
+      resolved.projectId !== cfg.projectId ||
+      resolved.firestoreDatabaseId !== targetDatabaseId
+    ) {
       throw new ServerlessHttpError(
         'FIREBASE_ADMIN_INIT_FAILED',
-        'Firebase Admin initialization failed at stage APP_INIT (PROJECT_ID_MISMATCH): active singleton targets a different project.',
+        'Firebase Admin initialization failed at stage APP_INIT (PROJECT_OR_DB_MISMATCH): active singleton targets a different project or Firestore database.',
         503
       );
     }
@@ -300,10 +319,10 @@ export async function getFirebaseAdminRuntime(
       }
     }
 
-    // Stage 3: Firestore initialization
+    // Stage 3: Firestore initialization (explicit database ID — never implicit default)
     let db: ReturnType<typeof getFirestore>;
     try {
-      db = getFirestore(app);
+      db = getFirestore(app, targetDatabaseId);
     } catch (err) {
       logAndThrowStageError('FIRESTORE_INIT', err);
     }
@@ -487,7 +506,12 @@ export async function getFirebaseAdminRuntime(
         >,
     };
 
-    return { projectId: targetProjectId, store, auth };
+    return {
+      projectId: targetProjectId,
+      firestoreDatabaseId: targetDatabaseId,
+      store,
+      auth,
+    };
   })();
 
   pendingAdminInit = initPromise;

@@ -183,6 +183,11 @@ function assertLiveSafeguards(backupConfirmed?: boolean): void {
       'Live Firebase Admin credentials are not configured in this environment. Use --dry-run or --test.'
     );
   }
+  if (process.env.FIREBASE_ADMIN_PROJECT_ID.trim() === 'spheric-freehold-9drm3') {
+    throw new Error(
+      'Refusing live write: SIT seed script must never target the AI Studio testing project.'
+    );
+  }
 }
 
 async function initLiveAdmin() {
@@ -190,16 +195,27 @@ async function initLiveAdmin() {
   const { getFirestore } = await import('firebase-admin/firestore');
   const { getDatabase } = await import('firebase-admin/database');
 
+  const targetProjectId = process.env.FIREBASE_ADMIN_PROJECT_ID!.trim();
   const rawKey = (process.env.FIREBASE_ADMIN_PRIVATE_KEY || '').trim();
   const privateKey = rawKey.replace(/^["']|["']$/g, '').replace(/\\n/g, '\n');
   const databaseURL = (process.env.FIREBASE_ADMIN_DATABASE_URL || '').trim() || undefined;
 
+  const existing = getApps();
+  if (existing.length > 0) {
+    const existingProjectId = String(getApp().options.projectId || '').trim();
+    if (existingProjectId && existingProjectId !== targetProjectId) {
+      throw new Error(
+        `Refusing live write: existing Firebase app targets "${existingProjectId}" instead of "${targetProjectId}".`
+      );
+    }
+  }
+
   const app =
-    getApps().length > 0
+    existing.length > 0
       ? getApp()
       : initializeApp({
           credential: cert({
-            projectId: process.env.FIREBASE_ADMIN_PROJECT_ID!,
+            projectId: targetProjectId,
             clientEmail: process.env.FIREBASE_ADMIN_CLIENT_EMAIL!,
             privateKey,
           }),
@@ -207,7 +223,7 @@ async function initLiveAdmin() {
         });
 
   return {
-    db: getFirestore(app),
+    db: getFirestore(app, '(default)'),
     rtdb: databaseURL ? getDatabase(app) : null,
   };
 }
