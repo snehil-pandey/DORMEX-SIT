@@ -94,7 +94,7 @@ export async function handleAllocationWaitingRoom(
   }
 
   if (action === 'reconcile-expired') {
-    if (actor.accountCategory === 'ORDINARY_USER' && actor.tenantId !== tenantId) {
+    if (actor.accountCategory !== 'PLATFORM_STAFF' && actor.tenantId !== tenantId) {
       throw new ServerlessHttpError('CROSS_TENANT_FORBIDDEN', 'Cross-tenant access denied.', 403);
     }
     const result = await store.runTransaction(async (tx) =>

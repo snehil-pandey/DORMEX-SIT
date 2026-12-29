@@ -760,6 +760,48 @@ export const FAQ_ITEMS: FaqItem[] = [
     relatedGlossaryIds: ['environment-variable', 'admin-sdk'],
     keywords: ['production', 'development', 'separate', 'mix', 'project'],
   },
+  {
+    id: 'faq-owner-immutability',
+    role: 'PLATFORM_OWNER',
+    question: 'Who can modify Platform Owner permissions or lock out the owner?',
+    answer:
+      'Nobody else. Platform Admins, Developers, Approvers, Auditors, Institution Admins, and Students are blocked at the server API, custom claims, Database Admin, and operator lifecycle layers from suspending, revoking, demoting, deleting, or altering the active Platform Owner.',
+    routeLink: { label: 'Open Operators & Access', path: '/dev/operators' },
+    relatedErrorId: 'platform-owner-protected',
+    relatedDocId: 'guide-dev-auth',
+    keywords: ['platform owner', 'modify', 'lock', 'demote', 'suspend', 'permissions'],
+  },
+  {
+    id: 'faq-firestore-rules-login',
+    role: 'PLATFORM_DEVELOPER',
+    question: 'Why is Firestore denying access — did I forget rules for slug login?',
+    answer:
+      'No. Keeping firestore.rules and database.rules.json deny-by-default is intentional and secure. Institution slug lookup and login run strictly on the server through Firebase Admin SDK (/api/v1/public/institutions/:slug and /api/v1/auth/login), so you never need to open client Firestore rules to fix login.',
+    routeLink: { label: 'Open Security Console', path: '/dev/security' },
+    relatedDocId: 'guide-dev-auth',
+    keywords: ['firestore', 'rules', 'deny', 'slug', 'login', 'permission'],
+  },
+  {
+    id: 'faq-active-firebase-db',
+    role: 'PLATFORM_DEVELOPER',
+    question: 'How do I know which Firebase project and Firestore database are active?',
+    answer:
+      'Open /dev/configuration or /dev/diagnostics. The non-secret Active Firebase Environment Target panel displays the live environmentMode, projectId, firestoreDatabaseId, and whether RTDB is configured—without ever showing private keys or secrets.',
+    routeLink: { label: 'Open Configuration', path: '/dev/configuration' },
+    relatedDocId: 'guide-dev-firebase-architecture',
+    keywords: ['active database', 'firebase project', 'firestore database', 'which database'],
+  },
+  {
+    id: 'faq-slug-not-ready',
+    role: 'PLATFORM_OWNER',
+    question: 'Why did my slug say the portal exists but is not ready yet?',
+    answer:
+      'Approving a request reserves the slug in APPROVED status, which is separate from going live. Open /dev/institutions, select that campus, and run 10-Step Provisioning with the Chief Warden details to move it to ACTIVE and open /i/<slug>/login.',
+    routeLink: { label: 'Open Institutions Console', path: '/dev/institutions' },
+    relatedErrorId: 'institution-inactive',
+    relatedDocId: 'guide-owner-create-institution',
+    keywords: ['approved', 'slug', 'not ready', 'inactive', 'provisioning', '10-step'],
+  },
 ];
 
 export const ROLE_WALKTHROUGHS: Record<HelpAudienceRole, RoleWalkthrough> = {

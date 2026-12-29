@@ -55,6 +55,10 @@
       "destination": "/api/public?__route=/api/v1/institution-requests/:requestId"
     },
     {
+      "source": "/api/v1/auth/login",
+      "destination": "/api/auth?__route=/api/v1/auth/login"
+    },
+    {
       "source": "/api/v1/auth/session",
       "destination": "/api/auth?__route=/api/v1/auth/session"
     },

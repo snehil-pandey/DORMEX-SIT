@@ -171,30 +171,160 @@ export const ERROR_CATALOG: ErrorCatalogEntry[] = [
   },
   {
     id: 'institution-suspended',
-    title: 'Institution portal suspended or inactive',
+    title: 'Institution portal is suspended or archived',
     category: 'INSTITUTION',
     severity: 'ERROR',
-    patterns: ['suspended', 'institution is inactive', 'tenant disabled', 'portal disabled'],
-    errorCodes: ['TENANT_SUSPENDED', 'INSTITUTION_INACTIVE'],
-    whatHappened: 'Access to this institution’s workspace or login portal is currently paused.',
+    patterns: ['suspended', 'archived', 'tenant disabled', 'portal disabled'],
+    errorCodes: ['INSTITUTION_SUSPENDED', 'TENANT_SUSPENDED'],
+    whatHappened: 'Access to this institution’s workspace and login portal has been paused by the platform.',
     simpleMeaning:
-      'The institution exists, but its lifecycle status is not Active right now, so routine logins and changes are blocked.',
+      'The institution record and historical data are safely preserved, but sign-ins and changes are blocked while the portal is suspended or archived.',
     possibleCauses: [
       'Temporary administrative freeze or maintenance by the Platform Owner.',
-      'Onboarding setup is incomplete or awaiting compliance review.',
+      'Contractual, security, or compliance review in progress.',
     ],
-    whoCanFix: ['Platform Owner or Platform Developer via /dev/institutions.'],
+    whoCanFix: ['Platform Owner or authorized Platform Staff via /dev/institutions.'],
     nextSteps: [
       'Contact your institution administrator or hostel office for status updates.',
-      'Institution Admins can check pending actions in /request-status or contact platform operations.',
+      'Platform Owners can review the audit history and re-activate inside /dev/institutions.',
     ],
     developerSteps: [
-      'Inspect the tenant lifecycleState inside /dev/institutions and review the audit trail before re-activating.',
+      'Inspect tenant lifecycleState inside /dev/institutions and review the audit trail before re-activating.',
     ],
     whatToAvoid: ['Do not create duplicate onboarding requests for the same campus.'],
-    howToVerify: ['Institution status reads ACTIVE and /i/<slug> loads normally.'],
+    howToVerify: ['Institution status reads ACTIVE and /i/<slug>/login displays the sign-in form.'],
     relatedDocIds: ['guide-owner-create-institution'],
     relatedGlossaryIds: ['tenant', 'audit-log'],
+  },
+  {
+    id: 'institution-inactive',
+    title: 'Institution portal exists but is not ready yet',
+    category: 'INSTITUTION',
+    severity: 'WARNING',
+    patterns: [
+      'not yet active',
+      'not activated',
+      'run 10-step provisioning',
+      'institution is inactive',
+      'portal not ready',
+      'approved but not active',
+    ],
+    errorCodes: ['INSTITUTION_INACTIVE', 'TENANT_NOT_ACTIVE'],
+    whatHappened:
+      'The slug exists in this database, but its lifecycle status is still DRAFT, SUBMITTED, UNDER_REVIEW, APPROVED, or PROVISIONING.',
+    simpleMeaning:
+      'Approving a request reserves the campus slug — it does not open campus login yet. A Platform Developer/Owner must complete 10-Step Provisioning to make it ACTIVE.',
+    possibleCauses: [
+      'The onboarding request was approved, but 10-Step Provisioning has not been run yet.',
+      'Initial Chief Warden credentials and baseline campus roles have not been initialized.',
+    ],
+    whoCanFix: ['Platform Owner or Platform Developer inside /dev/institutions.'],
+    nextSteps: [
+      'Open /dev/institutions, select this campus, and click Run 10-Step Provisioning with the Chief Warden details.',
+      'Save the generated Chief Warden credentials and share them securely.',
+      'Sign in at /i/<slug>/login using the Chief Warden email and password (not your /dev account).',
+    ],
+    developerSteps: [
+      'Verify GET /api/v1/public/institutions/<slug> returns lifecycleState: "ACTIVE" after provisioning completes.',
+    ],
+    whatToAvoid: ['Do not weaken Firestore security rules — provisioning controls portal readiness.'],
+    howToVerify: ['The campus appears on /institutions and /i/<slug>/login enables Sign In.'],
+    relatedDocIds: ['guide-owner-create-institution', 'guide-public-portal'],
+    relatedGlossaryIds: ['institution-slug', 'tenant'],
+  },
+  {
+    id: 'account-not-in-institution',
+    title: 'Account does not belong to this institution portal',
+    category: 'AUTHENTICATION',
+    severity: 'WARNING',
+    patterns: [
+      'does not belong to this institution',
+      'account not found in this institution',
+      'not in institution',
+      'wrong institution portal',
+    ],
+    errorCodes: ['ACCOUNT_NOT_IN_INSTITUTION', 'WRONG_TENANT'],
+    whatHappened:
+      'The email or registration number you entered is not registered inside this campus slug.',
+    simpleMeaning:
+      'Each institution has completely isolated accounts. Platform Developer (/dev) accounts and accounts from other campuses cannot sign in here.',
+    possibleCauses: [
+      'Trying to use a /dev Platform Owner or Developer account on /i/<slug>/login.',
+      'Signing in on the wrong campus slug URL.',
+      'The Chief Warden or Hostel Office has not created your campus account yet.',
+    ],
+    whoCanFix: [
+      'Check your campus slug URL, or ask your Chief Warden / Hostel Office to confirm your account email.',
+    ],
+    nextSteps: [
+      'If you are a Platform Developer, sign in at /dev instead of /i/<slug>/login.',
+      'Otherwise confirm the exact campus slug and registered institutional email with your hostel office.',
+    ],
+    whatToAvoid: ['Do not reuse platform operator credentials for student or warden accounts.'],
+    howToVerify: ['Signing in at the matching portal (/dev or your campus /i/<slug>/login) opens your dashboard.'],
+    relatedDocIds: ['guide-auth-login'],
+    relatedGlossaryIds: ['tenant-isolation', 'authentication'],
+  },
+  {
+    id: 'platform-owner-locked',
+    title: 'Platform Owner role is permanently locked',
+    category: 'AUTHENTICATION',
+    severity: 'CRITICAL',
+    patterns: [
+      'platform_owner_locked',
+      'cannot assign platform_owner',
+      'cannot grant platform_owner',
+      'cannot promote to platform_owner',
+    ],
+    errorCodes: ['PLATFORM_OWNER_LOCKED'],
+    whatHappened:
+      'An operation attempted to create, promote, or assign the PLATFORM_OWNER role outside the authoritative ownership transfer flow.',
+    simpleMeaning:
+      'Only one authoritative Platform Owner exists, locked in the platform/owner security record. Roles, custom claims APIs, and Database Admin cannot mint another owner.',
+    possibleCauses: [
+      'Calling /api/admin/claims with canonicalRole: "PLATFORM_OWNER".',
+      'Attempting to edit a user or operator record into PLATFORM_OWNER through Database Admin.',
+    ],
+    whoCanFix: ['No secondary admin can override this; only the active Platform Owner can initiate an audited transfer.'],
+    nextSteps: [
+      'Assign a bounded staff role (such as PLATFORM_ADMIN, PLATFORM_APPROVER, or PLATFORM_AUDITOR) instead.',
+      'If ownership truly needs to move, the current active Platform Owner must use the audited ownership transfer flow in /dev/operators.',
+    ],
+    whatToAvoid: ['Never attempt raw Firestore edits to platform/owner to bypass ownership locking.'],
+    howToVerify: ['platform/owner remains unchanged and audit logs record the blocked attempt.'],
+    relatedDocIds: ['guide-dev-auth'],
+    relatedGlossaryIds: ['authorization', 'audit-log'],
+  },
+  {
+    id: 'platform-owner-protected',
+    title: 'Platform Owner account is protected from modification',
+    category: 'AUTHENTICATION',
+    severity: 'CRITICAL',
+    patterns: [
+      'platform_owner_protected',
+      'cannot modify platform owner',
+      'cannot suspend platform owner',
+      'cannot demote platform owner',
+      'protected owner',
+    ],
+    errorCodes: ['PLATFORM_OWNER_PROTECTED'],
+    whatHappened:
+      'Another role or admin attempted to suspend, revoke, delete, demote, or alter the permissions/claims of the active Platform Owner.',
+    simpleMeaning:
+      'This is an intentional security lock. No Platform Admin, Developer, Approver, Auditor, Institution Admin, or Student can lock out or take over the Platform Owner.',
+    possibleCauses: [
+      'Trying to suspend or remove the Platform Owner from /dev/operators.',
+      'Trying to overwrite custom claims for the UID stored in platform/owner.',
+    ],
+    whoCanFix: ['Intentional protection — no override exists for other roles.'],
+    nextSteps: [
+      'Manage other operator accounts normally inside /dev/operators.',
+      'If the Platform Owner needs to step down, the owner must personally run the audited ownership transfer.',
+    ],
+    whatToAvoid: ['Do not try lowering security rules or calling claims endpoints to modify the owner UID.'],
+    howToVerify: ['The Platform Owner retains full active access and the audit ledger captures the denied request.'],
+    relatedDocIds: ['guide-dev-auth'],
+    relatedGlossaryIds: ['authorization', 'audit-log'],
   },
 
   // ---------------------------------------------------------------------------

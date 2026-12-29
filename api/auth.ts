@@ -17,7 +17,11 @@ import {
   type VercelLikeResponse,
 } from '../src/server/vercelAuthAndHttp.js';
 import { resolveApiPathname, sendNotFoundApi } from '../src/server/vercelHandlers/routeUtils.js';
-import { handleAuthSession } from '../src/server/vercelHandlers/authSessionHandler.js';
+import {
+  clearInstitutionalCookies,
+  handleAuthSession,
+  handleInstitutionalLogin,
+} from '../src/server/vercelHandlers/authSessionHandler.js';
 import {
   handleDeveloperAuthClaimOwner,
   handleDeveloperAuthLogin,
@@ -32,11 +36,16 @@ export default async function handler(
   try {
     const pathname = resolveApiPathname(req);
 
+    if (pathname === '/api/v1/auth/login') {
+      await handleInstitutionalLogin(req, res);
+      return;
+    }
     if (pathname === '/api/v1/auth/session') {
       await handleAuthSession(req, res);
       return;
     }
     if (pathname === '/api/v1/auth/logout') {
+      clearInstitutionalCookies(req, res);
       await handleDeveloperAuthLogout(req, res);
       return;
     }

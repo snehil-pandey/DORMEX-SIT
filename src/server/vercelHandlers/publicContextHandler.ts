@@ -37,14 +37,50 @@ export async function handlePublicContext(
 
   applyCorsAndCheckOrigin(req, res);
   let activeInstitutionCount = 0;
+  let publicIdentity: Record<string, unknown> = { ...DEFAULT_PUBLIC_IDENTITY };
 
   if (getFirebaseAdminEnvConfig().configured) {
     try {
       const { store } = await getFirebaseAdminRuntime();
-      const activeTenants = await store.runTransaction((tx) =>
-        tx.list('tenants', [{ field: 'lifecycleState', op: '==', value: 'ACTIVE' }])
-      );
+      const { activeTenants, savedIdentity } = await store.runTransaction(async (tx) => {
+        const [tenants, identityDoc] = await Promise.all([
+          tx.list('tenants'),
+          tx.get('platform/identity'),
+        ]);
+        return {
+          activeTenants: tenants.filter((t) => {
+            const s = String(t.data.lifecycleState || '').toUpperCase();
+            return (
+              t.id !== '__PLATFORM__' &&
+              t.id !== 'platform_system' &&
+              (s === 'ACTIVE' || s === 'ACTIVE_INSTITUTION' || s === 'HANDOVER_PENDING')
+            );
+          }),
+          savedIdentity: identityDoc,
+        };
+      });
       activeInstitutionCount = activeTenants.length;
+      if (savedIdentity) {
+        publicIdentity = {
+          ...DEFAULT_PUBLIC_IDENTITY,
+          ...(typeof savedIdentity.productName === 'string' && savedIdentity.productName.trim()
+            ? { productName: savedIdentity.productName.trim().slice(0, 60) }
+            : {}),
+          ...(typeof savedIdentity.productTagline === 'string' && savedIdentity.productTagline.trim()
+            ? { productTagline: savedIdentity.productTagline.trim().slice(0, 180) }
+            : {}),
+          ...(typeof savedIdentity.logoMonogram === 'string' && savedIdentity.logoMonogram.trim()
+            ? { logoMonogram: savedIdentity.logoMonogram.trim().slice(0, 4).toUpperCase() }
+            : {}),
+          ...(typeof savedIdentity.supportEmail === 'string' && savedIdentity.supportEmail.trim()
+            ? { supportEmail: savedIdentity.supportEmail.trim().slice(0, 120) }
+            : {}),
+          ...(typeof savedIdentity.brandAccentHex === 'string' &&
+          /^#[0-9a-fA-F]{6}$/.test(savedIdentity.brandAccentHex.trim())
+            ? { brandAccentHex: savedIdentity.brandAccentHex.trim().toUpperCase() }
+            : {}),
+        };
+      }
     } catch (err) {
       const safe = describeSafeServerError(err);
       console.error('[public-context]', safe.name, safe.code || '', safe.message);
@@ -54,7 +90,7 @@ export async function handlePublicContext(
 
   sendJson(res, 200, {
     ok: true,
-    platformIdentity: DEFAULT_PUBLIC_IDENTITY,
+    platformIdentity: publicIdentity,
     canonicalAppUrl: resolveCanonicalAppUrl(),
     activeStorageProvider: 'firebase_firestore',
     activeInstitutionCount,

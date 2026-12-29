@@ -48,6 +48,8 @@ import {
 } from 'lucide-react';
 import { AppNavGroup, AppShell, Drawer } from './ui/DormexUI';
 import { ErrorExplanationCard } from './help/ErrorExplanationCard';
+import { DevControlPlaneGuide, DevSectionGuide } from './help/PortalQuickGuide';
+import { PlatformIdentitySettingsCard } from './control-plane/PlatformIdentitySettingsCard';
 
 const HelpCenter = lazy(() =>
   import('./help/HelpCenter').then((m) => ({ default: m.HelpCenter }))
@@ -938,6 +940,13 @@ export const DeveloperControlPlane: React.FC<DeveloperControlPlaneProps> = ({
           )
         )}
 
+        {!routeNotFoundPath && (
+          <>
+            <DevControlPlaneGuide onNavigate={onNavigate} activeSection={activeTab} />
+            <DevSectionGuide section={activeTab} onNavigate={onNavigate} />
+          </>
+        )}
+
         {/* TAB 1: PLATFORM OPERATIONS CENTER & OVERVIEW (/dev) */}
         {!routeNotFoundPath && activeTab === 'overview' && (
           <div className="space-y-8">
@@ -1450,6 +1459,29 @@ export const DeveloperControlPlane: React.FC<DeveloperControlPlaneProps> = ({
                 </button>
               </div>
             </div>
+            <div className="border border-slate-300 dark:border-slate-800 bg-white dark:bg-slate-950 p-5 text-xs font-mono">
+              <div className="text-[10px] uppercase text-slate-500 mb-3">
+                Active Firebase Environment Target (Non-Secret)
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                <div>
+                  <div className="text-slate-500 text-[10px]">ENVIRONMENT MODE</div>
+                  <div className="font-semibold mt-1">{health?.firebase?.environmentMode || 'UNKNOWN'}</div>
+                </div>
+                <div>
+                  <div className="text-slate-500 text-[10px]">FIREBASE PROJECT ID</div>
+                  <div className="font-semibold mt-1 break-all">{health?.firebase?.projectId || 'UNCONFIGURED'}</div>
+                </div>
+                <div>
+                  <div className="text-slate-500 text-[10px]">FIRESTORE DATABASE ID</div>
+                  <div className="font-semibold mt-1 break-all">{health?.firebase?.firestoreDatabaseId || 'UNCONFIGURED'}</div>
+                </div>
+                <div>
+                  <div className="text-slate-500 text-[10px]">RTDB CONFIGURED</div>
+                  <div className="font-semibold mt-1">{health?.firebase?.rtdbConfigured ? 'YES' : 'NO'}</div>
+                </div>
+              </div>
+            </div>
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
               {storageCaps.map((cap) => (
                 <div key={cap.provider} className="p-4 border border-slate-300 dark:border-slate-800 bg-white dark:bg-slate-950 text-xs space-y-2">
@@ -1573,6 +1605,10 @@ export const DeveloperControlPlane: React.FC<DeveloperControlPlaneProps> = ({
         {/* TAB 9: TECHNICAL CONFIGURATION (/dev/configuration) */}
         {activeTab === 'configuration' && (
           <div className="space-y-6">
+            <PlatformIdentitySettingsCard
+              csrfToken={currentAuth.csrfToken}
+              onNotify={handleNotify}
+            />
             <div>
               <h2 className="font-display text-lg font-bold">Runtime Configuration Validation (Non-Secret)</h2>
               <p className="text-xs text-slate-500 mt-1">
@@ -1600,6 +1636,24 @@ export const DeveloperControlPlane: React.FC<DeveloperControlPlaneProps> = ({
                       ? 'YES (Service Account)'
                       : 'NO (Client/Dev Only)'}
                   </div>
+                </div>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 pb-4 border-b border-slate-200 dark:border-slate-800">
+                <div>
+                  <div className="text-slate-500 text-[10px]">ENVIRONMENT MODE</div>
+                  <div className="font-semibold mt-1">{health?.firebase?.environmentMode || 'UNKNOWN'}</div>
+                </div>
+                <div>
+                  <div className="text-slate-500 text-[10px]">ACTIVE PROJECT ID</div>
+                  <div className="font-semibold mt-1 break-all">{health?.firebase?.projectId || 'UNCONFIGURED'}</div>
+                </div>
+                <div>
+                  <div className="text-slate-500 text-[10px]">ACTIVE FIRESTORE DB</div>
+                  <div className="font-semibold mt-1 break-all">{health?.firebase?.firestoreDatabaseId || 'UNCONFIGURED'}</div>
+                </div>
+                <div>
+                  <div className="text-slate-500 text-[10px]">RTDB CONFIGURED</div>
+                  <div className="font-semibold mt-1">{health?.firebase?.rtdbConfigured ? 'YES' : 'NO'}</div>
                 </div>
               </div>
               <div>

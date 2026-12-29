@@ -249,7 +249,12 @@ export function ensureDefaultPlatformOwnerOperator(
         existing.permissions = merged;
       }
     }
-    if (ownerEmail && ownerEmail.includes('@') && existing.email !== ownerEmail.toLowerCase()) {
+    if (
+      ownerEmail &&
+      ownerEmail.includes('@') &&
+      (!existing.email || existing.email === 'owner@platform.local') &&
+      existing.email !== ownerEmail.toLowerCase()
+    ) {
       existing.email = ownerEmail.toLowerCase();
       existing.updatedAt = new Date().toISOString();
     }
@@ -403,6 +408,21 @@ export function invitePlatformOperator(
   return { operator, invitationToken };
 }
 
+function isActorActivePlatformOwner(state: PlatformStateSnapshot, actor: PlatformUser): boolean {
+  if (actor.tenantId !== PLATFORM_TENANT_ID) return false;
+  const ops = state.platformOperators || [];
+  const matched =
+    ops.find((o) => o.id === actor.id) ||
+    ops.find((o) => o.email.toLowerCase() === actor.email.toLowerCase());
+  if (matched) {
+    return matched.status === 'ACTIVE' && matched.platformRole === 'PLATFORM_OWNER';
+  }
+  const hasAnyActiveOwner = ops.some(
+    (o) => o.status === 'ACTIVE' && o.platformRole === 'PLATFORM_OWNER'
+  );
+  return !hasAnyActiveOwner && actor.id === PLATFORM_DEVELOPER_USER_ID;
+}
+
 export function updatePlatformOperatorStatus(
   state: PlatformStateSnapshot,
   actor: PlatformUser,
@@ -416,6 +436,13 @@ export function updatePlatformOperatorStatus(
   const target = (state.platformOperators || []).find((op) => op.id === operatorId);
   if (!target) {
     throw new DomainRuleError('OPERATOR_NOT_FOUND', 'Platform operator not found.', 404);
+  }
+  if (target.platformRole === 'PLATFORM_OWNER' && !isActorActivePlatformOwner(state, actor)) {
+    throw new DomainRuleError(
+      'PLATFORM_OWNER_PROTECTED',
+      'Only an active Platform Owner can modify a Platform Owner account.',
+      403
+    );
   }
 
   const activeOwners = (state.platformOperators || []).filter(
@@ -470,6 +497,13 @@ export function revokePlatformOperatorSessions(
   if (!target) {
     throw new DomainRuleError('OPERATOR_NOT_FOUND', 'Platform operator not found.', 404);
   }
+  if (target.platformRole === 'PLATFORM_OWNER' && !isActorActivePlatformOwner(state, actor)) {
+    throw new DomainRuleError(
+      'PLATFORM_OWNER_PROTECTED',
+      'Only an active Platform Owner can revoke sessions for a Platform Owner account.',
+      403
+    );
+  }
   const prevVersion = target.sessionVersion;
   target.sessionVersion += 1;
   target.updatedAt = new Date().toISOString();
@@ -506,6 +540,13 @@ export function grantPlatformOperatorDelegation(
   const target = (state.platformOperators || []).find((op) => op.id === params.operatorId);
   if (!target) {
     throw new DomainRuleError('OPERATOR_NOT_FOUND', 'Platform operator not found.', 404);
+  }
+  if (target.platformRole === 'PLATFORM_OWNER') {
+    throw new DomainRuleError(
+      'PLATFORM_OWNER_PROTECTED',
+      'Temporary delegations cannot be attached to a Platform Owner account.',
+      403
+    );
   }
   if (target.status !== 'ACTIVE') {
     throw new DomainRuleError('OPERATOR_NOT_ACTIVE', 'Temporary delegations can only be granted to ACTIVE operators.', 409);
@@ -573,6 +614,13 @@ export function revokePlatformOperatorDelegation(
   assertPlatformActor(actor);
   const target = (state.platformOperators || []).find((op) => op.id === operatorId);
   if (!target) throw new DomainRuleError('OPERATOR_NOT_FOUND', 'Platform operator not found.', 404);
+  if (target.platformRole === 'PLATFORM_OWNER' && !isActorActivePlatformOwner(state, actor)) {
+    throw new DomainRuleError(
+      'PLATFORM_OWNER_PROTECTED',
+      'Only an active Platform Owner can modify delegations on a Platform Owner account.',
+      403
+    );
+  }
   const delegation = (target.delegations || []).find((d) => d.id === delegationId);
   if (!delegation) throw new DomainRuleError('DELEGATION_NOT_FOUND', 'Delegation not found.', 404);
 
@@ -601,6 +649,13 @@ export function transferPlatformOwnership(
   params: { targetOperatorId: string; reason: string; retainCurrentAsAdmin?: boolean }
 ): { approval: PlatformApprovalRecord; newOwner: PlatformOperatorRecord } {
   assertPlatformActor(actor);
+  if (!isActorActivePlatformOwner(state, actor)) {
+    throw new DomainRuleError(
+      'OWNER_REQUIRED',
+      'Only the active Platform Owner may initiate a Platform Ownership transfer.',
+      403
+    );
+  }
   const currentOwner = ensureDefaultPlatformOwnerOperator(state, actor.email);
   const target = (state.platformOperators || []).find((op) => op.id === params.targetOperatorId);
   if (!target) {

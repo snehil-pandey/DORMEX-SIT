@@ -26,6 +26,7 @@ import { PublicTopBar } from './ui/DormexUI';
 import { safeParseApiResponse } from '../lib/apiClient';
 import { ErrorInput } from '../help/errorCatalog';
 import { ErrorExplanationCard } from './help/ErrorExplanationCard';
+import { InstitutionPortalGuide } from './help/PortalQuickGuide';
 
 export type { InstitutionPublicSubpage };
 
@@ -500,6 +501,14 @@ export const InstitutionPublicSite: React.FC<{
                 </dl>
               </div>
             </section>
+
+            <InstitutionPortalGuide
+              slug={institution.slug}
+              institutionName={institution.institutionName}
+              lifecycleState={institution.lifecycleState}
+              variant="public"
+              onNavigate={onNavigate}
+            />
 
             <section className="grid grid-cols-1 lg:grid-cols-12 gap-10">
               <div className="lg:col-span-7 space-y-4">

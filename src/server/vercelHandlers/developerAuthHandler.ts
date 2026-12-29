@@ -217,7 +217,7 @@ export async function requirePlatformStaffRequest(
   ) {
     throw new ServerlessHttpError(
       'FORBIDDEN_TRUST_BOUNDARY',
-      'Institutional accounts cannot access /devographics endpoints.',
+      'Institutional accounts cannot access /dev (Platform Developer) endpoints.',
       403
     );
   }
@@ -685,19 +685,47 @@ export async function handleDeveloperHealth(
   }
   await requirePlatformStaffRequest(req, res);
   const webCfg = getPublicFirebaseWebEnvConfig();
+  const adminCfg = getFirebaseAdminEnvConfig();
+  const configuredVariables: string[] = [];
+  if (webCfg.configured) configuredVariables.push('FIREBASE_PROJECT_ID', 'FIREBASE_API_KEY', 'FIREBASE_APP_ID');
+  if (adminCfg.configured) configuredVariables.push('FIREBASE_ADMIN_PROJECT_ID', 'FIREBASE_ADMIN_CLIENT_EMAIL', 'FIREBASE_ADMIN_PRIVATE_KEY');
+  if (webCfg.rtdbConfigured || (process.env.FIREBASE_ADMIN_DATABASE_URL || '').trim()) {
+    configuredVariables.push('FIREBASE_DATABASE_URL');
+  }
+  const sessionSecretConfigured = (process.env.SESSION_SECRET || '').trim().length >= 32;
+  if (sessionSecretConfigured) configuredVariables.push('SESSION_SECRET');
+  const cronSecretConfigured = Boolean((process.env.CRON_SECRET || '').trim());
+  if (cronSecretConfigured) configuredVariables.push('CRON_SECRET');
+  const warnings = adminCfg.issues.map((i) => ({
+    variable: i.variable,
+    message: i.message,
+  }));
   sendJson(res, 200, {
     ok: true,
     health: {
       runtime: 'vercel_serverless',
       storage: {
         activeProvider: 'firebase_firestore',
-        connectionStatus: 'CONNECTED',
+        connectionStatus: adminCfg.configured ? 'CONNECTED' : 'UNCONFIGURED',
         schemaVersion: 'firebase_v1',
       },
       firebase: {
         environmentMode: webCfg.environmentMode,
-        projectId: webCfg.config?.projectId || null,
+        projectId: adminCfg.projectId || webCfg.config?.projectId || null,
+        firestoreDatabaseId: adminCfg.firestoreDatabaseId || '(default)',
         rtdbConfigured: webCfg.rtdbConfigured,
+      },
+      configValidation: {
+        valid: adminCfg.configured && !webCfg.projectMismatch,
+        firebaseConfigured: webCfg.configured,
+        firebaseAdminConfigured: adminCfg.configured,
+        configuredVariables,
+        warnings,
+        cronSecretConfigured,
+      },
+      sessionSecurity: {
+        appUrl: resolveCanonicalAppUrl(),
+        sessionSecretConfigured,
       },
       canonicalAppUrl: resolveCanonicalAppUrl(),
       timestamp: new Date().toISOString(),
@@ -1058,4 +1086,222 @@ export async function handleDeveloperAuditList(
     .sort((a, b) => Number((b as DocRecord).seq || 0) - Number((a as DocRecord).seq || 0))
     .slice(0, 80);
   sendJson(res, 200, { ok: true, auditTrail: sorted });
+}
+
+const PLATFORM_IDENTITY_DEFAULTS = {
+  internalPlatformId: 'platform_core_accomm_v1',
+  productName: 'DORMEX',
+  productTagline: 'Multi-Tenant Institutional Accommodation & Operations Platform',
+  logoMonogram: 'DX',
+  supportEmail: 'support@dormex.local',
+  brandAccentHex: '#0F4C81',
+  defaultPageSize: 25,
+  defaultPrioritySharePct: 25,
+};
+
+const ALLOWED_IDENTITY_KEYS = new Set([
+  'productName',
+  'productTagline',
+  'logoMonogram',
+  'supportEmail',
+  'brandAccentHex',
+  'defaultPageSize',
+  'defaultPrioritySharePct',
+  'reason',
+  'expectedVersion',
+]);
+
+export async function handleDeveloperPlatformIdentityGet(
+  req: VercelLikeRequest,
+  res: VercelLikeResponse
+): Promise<void> {
+  if (handlePreflight(req, res)) return;
+  if (req.method !== 'GET' && req.method !== 'HEAD') {
+    sendJson(res, 405, { ok: false, error: { code: 'METHOD_NOT_ALLOWED', message: 'Use GET.' } });
+    return;
+  }
+  const { store } = await requirePlatformStaffRequest(req, res);
+  const saved = await store.runTransaction((tx) => tx.get('platform/identity'));
+  sendJson(res, 200, {
+    ok: true,
+    platformIdentity: {
+      ...PLATFORM_IDENTITY_DEFAULTS,
+      ...(saved && typeof saved === 'object'
+        ? {
+            productName: typeof saved.productName === 'string' ? saved.productName : PLATFORM_IDENTITY_DEFAULTS.productName,
+            productTagline: typeof saved.productTagline === 'string' ? saved.productTagline : PLATFORM_IDENTITY_DEFAULTS.productTagline,
+            logoMonogram: typeof saved.logoMonogram === 'string' ? saved.logoMonogram : PLATFORM_IDENTITY_DEFAULTS.logoMonogram,
+            supportEmail: typeof saved.supportEmail === 'string' ? saved.supportEmail : PLATFORM_IDENTITY_DEFAULTS.supportEmail,
+            brandAccentHex: typeof saved.brandAccentHex === 'string' ? saved.brandAccentHex : PLATFORM_IDENTITY_DEFAULTS.brandAccentHex,
+            defaultPageSize: typeof saved.defaultPageSize === 'number' ? saved.defaultPageSize : PLATFORM_IDENTITY_DEFAULTS.defaultPageSize,
+            defaultPrioritySharePct:
+              typeof saved.defaultPrioritySharePct === 'number'
+                ? saved.defaultPrioritySharePct
+                : PLATFORM_IDENTITY_DEFAULTS.defaultPrioritySharePct,
+            version: typeof saved.version === 'number' ? saved.version : 1,
+            updatedAt: typeof saved.updatedAt === 'string' ? saved.updatedAt : null,
+            updatedByEmail: typeof saved.updatedByEmail === 'string' ? saved.updatedByEmail : null,
+          }
+        : { version: 1, updatedAt: null, updatedByEmail: null }),
+    },
+    defaults: PLATFORM_IDENTITY_DEFAULTS,
+  });
+}
+
+export async function handleDeveloperPlatformIdentityUpdate(
+  req: VercelLikeRequest,
+  res: VercelLikeResponse
+): Promise<void> {
+  if (handlePreflight(req, res)) return;
+  if (req.method !== 'PATCH') {
+    sendJson(res, 405, { ok: false, error: { code: 'METHOD_NOT_ALLOWED', message: 'Use PATCH.' } });
+    return;
+  }
+  const { actor, store } = await requirePlatformStaffRequest(req, res, { isMutation: true });
+  const allowed =
+    actor.canonicalRole === 'PLATFORM_OWNER' ||
+    actor.permissions.includes('platform:configure_identity');
+  if (!allowed) {
+    throw new ServerlessHttpError(
+      'INSUFFICIENT_PERMISSION',
+      'Only the Platform Owner or staff holding platform:configure_identity can update platform-wide identity and defaults.',
+      403
+    );
+  }
+
+  const body = await readJsonBody<Record<string, unknown>>(req, 16 * 1024);
+  for (const key of Object.keys(body)) {
+    if (!ALLOWED_IDENTITY_KEYS.has(key)) {
+      throw new ServerlessHttpError(
+        'UNKNOWN_CONFIG_KEY',
+        `Configuration key '${key}' is not allowed or cannot be changed via Platform Identity settings.`,
+        400
+      );
+    }
+  }
+
+  const reason = typeof body.reason === 'string' ? body.reason.trim() : '';
+  if (reason.length < 5) {
+    throw new ServerlessHttpError(
+      'REASON_REQUIRED',
+      'Enter an audit reason (minimum 5 characters) explaining why you changed platform configuration.',
+      400
+    );
+  }
+
+  const productName =
+    body.productName === undefined
+      ? undefined
+      : typeof body.productName === 'string'
+        ? body.productName.trim()
+        : null;
+  if (productName !== undefined && (!productName || productName.length < 2 || productName.length > 60)) {
+    throw new ServerlessHttpError('VALIDATION_ERROR', 'productName must be 2–60 characters.', 400);
+  }
+
+  const productTagline =
+    body.productTagline === undefined
+      ? undefined
+      : typeof body.productTagline === 'string'
+        ? body.productTagline.trim()
+        : null;
+  if (productTagline !== undefined && (!productTagline || productTagline.length < 4 || productTagline.length > 180)) {
+    throw new ServerlessHttpError('VALIDATION_ERROR', 'productTagline must be 4–180 characters.', 400);
+  }
+
+  const logoMonogram =
+    body.logoMonogram === undefined
+      ? undefined
+      : typeof body.logoMonogram === 'string'
+        ? body.logoMonogram.trim().toUpperCase()
+        : null;
+  if (logoMonogram !== undefined && (!logoMonogram || !/^[A-Z0-9]{1,4}$/.test(logoMonogram))) {
+    throw new ServerlessHttpError('VALIDATION_ERROR', 'logoMonogram must be 1–4 uppercase letters or digits.', 400);
+  }
+
+  const supportEmail =
+    body.supportEmail === undefined
+      ? undefined
+      : typeof body.supportEmail === 'string'
+        ? body.supportEmail.trim().toLowerCase()
+        : null;
+  if (supportEmail !== undefined && (!supportEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(supportEmail))) {
+    throw new ServerlessHttpError('VALIDATION_ERROR', 'supportEmail must be a valid email address.', 400);
+  }
+
+  const brandAccentHex =
+    body.brandAccentHex === undefined
+      ? undefined
+      : typeof body.brandAccentHex === 'string'
+        ? body.brandAccentHex.trim().toUpperCase()
+        : null;
+  if (brandAccentHex !== undefined && (!brandAccentHex || !/^#[0-9A-F]{6}$/.test(brandAccentHex))) {
+    throw new ServerlessHttpError('VALIDATION_ERROR', 'brandAccentHex must be a 6-digit hex color like #0F4C81.', 400);
+  }
+
+  const defaultPageSize =
+    body.defaultPageSize === undefined ? undefined : Number(body.defaultPageSize);
+  if (
+    defaultPageSize !== undefined &&
+    (!Number.isInteger(defaultPageSize) || defaultPageSize < 10 || defaultPageSize > 100)
+  ) {
+    throw new ServerlessHttpError('VALIDATION_ERROR', 'defaultPageSize must be an integer between 10 and 100.', 400);
+  }
+
+  const defaultPrioritySharePct =
+    body.defaultPrioritySharePct === undefined ? undefined : Number(body.defaultPrioritySharePct);
+  if (
+    defaultPrioritySharePct !== undefined &&
+    (!Number.isInteger(defaultPrioritySharePct) || defaultPrioritySharePct < 5 || defaultPrioritySharePct > 50)
+  ) {
+    throw new ServerlessHttpError(
+      'VALIDATION_ERROR',
+      'defaultPrioritySharePct must be an integer between 5 and 50 (default 25%).',
+      400
+    );
+  }
+
+  const expectedVersion =
+    body.expectedVersion === undefined ? undefined : Number(body.expectedVersion);
+
+  const saved = await store.runTransaction(async (tx) => {
+    const existing = (await tx.get('platform/identity')) || {};
+    const currentVersion = typeof existing.version === 'number' ? existing.version : 1;
+    if (expectedVersion !== undefined && Number.isFinite(expectedVersion) && expectedVersion !== currentVersion) {
+      throw new ServerlessHttpError(
+        'CONFIG_VERSION_CONFLICT',
+        `Configuration was updated by someone else (expected v${expectedVersion}, current v${currentVersion}). Refresh and retry.`,
+        409
+      );
+    }
+    const auditCtx = await prepareAuditHeadTx(tx, PLATFORM_FIRESTORE_TENANT_ID);
+    const nowIso = new Date().toISOString();
+    const nextDoc: DocRecord = {
+      ...PLATFORM_IDENTITY_DEFAULTS,
+      ...existing,
+      ...(productName !== undefined ? { productName } : {}),
+      ...(productTagline !== undefined ? { productTagline } : {}),
+      ...(logoMonogram !== undefined ? { logoMonogram } : {}),
+      ...(supportEmail !== undefined ? { supportEmail } : {}),
+      ...(brandAccentHex !== undefined ? { brandAccentHex } : {}),
+      ...(defaultPageSize !== undefined ? { defaultPageSize } : {}),
+      ...(defaultPrioritySharePct !== undefined ? { defaultPrioritySharePct } : {}),
+      version: currentVersion + 1,
+      updatedAt: nowIso,
+      updatedByUid: actor.uid,
+      updatedByEmail: actor.email || actor.uid,
+    };
+    tx.set('platform/identity', nextDoc);
+    writeAuditTx(tx, auditCtx, {
+      actor,
+      action: 'PLATFORM_IDENTITY_CONFIG_UPDATED',
+      outcome: 'SUCCESS',
+      category: 'GOVERNANCE',
+      targetId: 'platform/identity',
+      reason: `${reason} [v${nextDoc.version}, product=${nextDoc.productName}, pageSize=${nextDoc.defaultPageSize}, priorityShare=${nextDoc.defaultPrioritySharePct}%]`,
+    });
+    return nextDoc;
+  });
+
+  sendJson(res, 200, { ok: true, platformIdentity: saved });
 }

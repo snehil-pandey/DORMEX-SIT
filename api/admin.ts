@@ -40,6 +40,8 @@ import {
   handleDeveloperInstitutionsList,
   handleDeveloperModulesList,
   handleDeveloperOverview,
+  handleDeveloperPlatformIdentityGet,
+  handleDeveloperPlatformIdentityUpdate,
   handleDeveloperPlatformRequestSyncGitHub,
   handleDeveloperPlatformRequestUpdate,
   handleDeveloperPlatformRequestsList,
@@ -129,6 +131,14 @@ export default async function handler(
     }
     if (pathname === '/api/v1/developer/control-plane/operations') {
       await handleDeveloperControlPlaneOperations(req, res);
+      return;
+    }
+    if (pathname === '/api/v1/developer/control-plane/platform-identity') {
+      if (req.method === 'PATCH') {
+        await handleDeveloperPlatformIdentityUpdate(req, res);
+      } else {
+        await handleDeveloperPlatformIdentityGet(req, res);
+      }
       return;
     }
     if (pathname === '/api/v1/developer/control-plane/audit/verify-chain') {

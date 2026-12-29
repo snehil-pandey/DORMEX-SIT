@@ -1092,19 +1092,28 @@ async function handleOperatorsRoutes(
       const isClaimedOwner = Boolean(ownerDoc && String(ownerDoc.ownerUid || '') === opId);
       const isTargetOwner =
         isClaimedOwner || Boolean(target && target.platformRole === 'PLATFORM_OWNER');
-      if (isTargetOwner && nextStatus !== 'ACTIVE') {
-        const otherActiveOwners = rows.filter(
-          (r) =>
-            r.id !== opId &&
-            r.data.platformRole === 'PLATFORM_OWNER' &&
-            r.data.status === 'ACTIVE'
-        );
-        if (otherActiveOwners.length === 0) {
+      if (isTargetOwner) {
+        if (actor.canonicalRole !== 'PLATFORM_OWNER') {
           throw httpErr(
-            409,
-            'LAST_OWNER_PROTECTED',
-            'Cannot suspend or revoke the last active Platform Owner.'
+            403,
+            'PLATFORM_OWNER_PROTECTED',
+            'Only the active Platform Owner may modify a Platform Owner account.'
           );
+        }
+        if (nextStatus !== 'ACTIVE') {
+          const otherActiveOwners = rows.filter(
+            (r) =>
+              r.id !== opId &&
+              r.data.platformRole === 'PLATFORM_OWNER' &&
+              r.data.status === 'ACTIVE'
+          );
+          if (otherActiveOwners.length === 0) {
+            throw httpErr(
+              409,
+              'LAST_OWNER_PROTECTED',
+              'Cannot suspend or revoke the last active Platform Owner.'
+            );
+          }
         }
       }
       if (!target) {
@@ -1159,6 +1168,16 @@ async function handleOperatorsRoutes(
         tx.get(`platformOperators/${opId}`),
         prepareAuditHeadTx(tx, PLATFORM_FIRESTORE_TENANT_ID),
       ]);
+      const isClaimedOwner = Boolean(ownerDoc && String(ownerDoc.ownerUid || '') === opId);
+      const isTargetOwner =
+        isClaimedOwner || Boolean(target && target.platformRole === 'PLATFORM_OWNER');
+      if (isTargetOwner && actor.canonicalRole !== 'PLATFORM_OWNER') {
+        throw httpErr(
+          403,
+          'PLATFORM_OWNER_PROTECTED',
+          'Only the active Platform Owner may revoke Platform Owner sessions.'
+        );
+      }
       const nowIso = new Date().toISOString();
       if (target) {
         const nextVersion = Number(target.sessionVersion || 1) + 1;
@@ -1243,10 +1262,21 @@ async function handleOperatorsRoutes(
     const durationMinutes = Math.max(5, Math.min(1440, Number(body.durationMinutes) || 60));
     const reason = String(body.reason || 'Time-limited platform delegation.').trim();
     const updated = await store.runTransaction(async (tx) => {
-      const [target, auditHead] = await Promise.all([
+      const [ownerDoc, target, auditHead] = await Promise.all([
+        tx.get('platform/owner'),
         tx.get(`platformOperators/${opId}`),
         prepareAuditHeadTx(tx, PLATFORM_FIRESTORE_TENANT_ID),
       ]);
+      const isTargetOwner =
+        Boolean(ownerDoc && String(ownerDoc.ownerUid || '') === opId) ||
+        Boolean(target && target.platformRole === 'PLATFORM_OWNER');
+      if (isTargetOwner) {
+        throw httpErr(
+          403,
+          'PLATFORM_OWNER_PROTECTED',
+          'Temporary delegations cannot alter or attach to a Platform Owner account.'
+        );
+      }
       if (!target) {
         throw httpErr(
           404,
@@ -1298,10 +1328,21 @@ async function handleOperatorsRoutes(
     const body = await readJsonBody<Record<string, unknown>>(req, 8 * 1024);
     const reason = String(body.reason || 'Delegation revoked.').trim();
     const updated = await store.runTransaction(async (tx) => {
-      const [target, auditHead] = await Promise.all([
+      const [ownerDoc, target, auditHead] = await Promise.all([
+        tx.get('platform/owner'),
         tx.get(`platformOperators/${opId}`),
         prepareAuditHeadTx(tx, PLATFORM_FIRESTORE_TENANT_ID),
       ]);
+      const isTargetOwner =
+        Boolean(ownerDoc && String(ownerDoc.ownerUid || '') === opId) ||
+        Boolean(target && target.platformRole === 'PLATFORM_OWNER');
+      if (isTargetOwner && actor.canonicalRole !== 'PLATFORM_OWNER') {
+        throw httpErr(
+          403,
+          'PLATFORM_OWNER_PROTECTED',
+          'Only the active Platform Owner may revoke delegations on a Platform Owner account.'
+        );
+      }
       if (!target) throw httpErr(404, 'OPERATOR_NOT_FOUND', 'Operator not found.');
       const nowIso = new Date().toISOString();
       const prev = Array.isArray(target.delegations) ? (target.delegations as DocRecord[]) : [];
@@ -1341,10 +1382,18 @@ async function handleOperatorsRoutes(
       );
     }
     await store.runTransaction(async (tx) => {
-      const [target, auditHead] = await Promise.all([
+      const [ownerDoc, target, auditHead] = await Promise.all([
+        tx.get('platform/owner'),
         tx.get(`platformOperators/${targetOperatorId}`),
         prepareAuditHeadTx(tx, PLATFORM_FIRESTORE_TENANT_ID),
       ]);
+      if (ownerDoc && String(ownerDoc.ownerUid || '') && String(ownerDoc.ownerUid) !== actor.uid) {
+        throw httpErr(
+          403,
+          'OWNER_REQUIRED',
+          'Only the verified primary Platform Owner may transfer ownership.'
+        );
+      }
       if (!target || target.status !== 'ACTIVE') {
         throw httpErr(
           400,

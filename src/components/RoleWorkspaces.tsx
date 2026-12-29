@@ -31,6 +31,7 @@ import { HierarchyAndRoleBuilder } from './HierarchyAndRoleBuilder';
 import { GovernanceWorkspace } from './GovernanceWorkspace';
 import { PolicyEngineWorkspace } from './PolicyEngineWorkspace';
 import { SegmentedTabs } from './ui/DormexUI';
+import { InstitutionOnboardingChecklist, WorkspaceSectionGuide } from './help/PortalQuickGuide';
 import { Building2, Users } from 'lucide-react';
 
 interface CommonWorkspaceProps {
@@ -290,7 +291,17 @@ export const ChiefWardenWorkspace: React.FC<CommonWorkspaceProps> = ({
 
       {/* TAB 1: OVERVIEW & 20/15/5 ALLOCATION CYCLE ENGINE */}
       {subTab === 'OVERVIEW' && (
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+        <div className="space-y-6">
+          <InstitutionOnboardingChecklist
+            institutionName={tenant.systemDisplayName}
+            hasBuildings={tenantBuildings.length > 0}
+            hasCycles={tenantCycles.length > 0}
+            hasStaff={tenantStaff.length > 1}
+            hasStudents={state.students.some((s) => s.tenantId === tenant.tenantId)}
+            onSelectTab={(tab) => setSubTab(tab)}
+            onNavigate={onNavigate}
+          />
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
           {/* Left 7 Cols: 20/15/5 Allocation Cycle Status or Real Creation Form */}
           <div className="lg:col-span-7 border border-slate-300 dark:border-slate-800 bg-white dark:bg-slate-950">
             <div className="px-5 py-3.5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between bg-slate-50 dark:bg-slate-900/50">
@@ -492,6 +503,7 @@ export const ChiefWardenWorkspace: React.FC<CommonWorkspaceProps> = ({
                 </span>
               </div>
             </div>
+          </div>
           </div>
         </div>
       )}
@@ -1402,6 +1414,13 @@ export const HostelOfficeWorkspace: React.FC<CommonWorkspaceProps> = ({
 
   return (
     <div className="space-y-6">
+      <WorkspaceSectionGuide
+        roleLabel={tenant.roleLabels.HOSTEL_OFFICE}
+        purpose="Verify incoming students, monitor waiting-room pool queues, submit building proposals, and track fee clearance/key dispatch."
+        whoCanUse="Authorized Hostel Office staff and Chief Wardens for this institution only."
+        whatHappensNext="Verifications unlock allocation eligibility; building proposals route to the Chief Warden for approval."
+        onNavigate={onNavigate}
+      />
       {/* Header & Sub-Navigation */}
       <div className="border border-slate-300 dark:border-slate-800 bg-white dark:bg-slate-950">
         <div className="p-5 sm:px-6 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-4">
@@ -1946,6 +1965,7 @@ export const WardenWorkspace: React.FC<CommonWorkspaceProps> = ({
   tenant,
   currentUser,
   onApiCall,
+  onNavigate,
 }) => {
   const assignedBuilding = state.buildings.find((b) => b.id === currentUser.assignedBuildingId) || null;
   const buildingDeputies = state.users.filter(
@@ -1990,6 +2010,13 @@ export const WardenWorkspace: React.FC<CommonWorkspaceProps> = ({
 
   return (
     <div className="space-y-6">
+      <WorkspaceSectionGuide
+        roleLabel={tenant.roleLabels.WARDEN}
+        purpose={`Supervise ${assignedBuilding.name}, appoint subordinate Deputy Wardens, and review or override inspection holds.`}
+        whoCanUse="Only the Warden assigned to this specific building."
+        whatHappensNext="Overrides and deputy appointments record permanently in this institution's audit ledger."
+        onNavigate={onNavigate}
+      />
       <div className="border border-slate-300 dark:border-slate-800 bg-white dark:bg-slate-950 p-5 flex flex-wrap items-center justify-between gap-4">
         <div>
           <div className="font-mono text-[10px] uppercase tracking-widest text-blue-700 dark:text-blue-400 font-semibold">
@@ -2171,6 +2198,7 @@ export const DeputyWardenWorkspace: React.FC<CommonWorkspaceProps> = ({
   tenant,
   currentUser,
   onApiCall,
+  onNavigate,
 }) => {
   const assignedBuilding = state.buildings.find((b) => b.id === currentUser.assignedBuildingId) || null;
   const supervisor = state.users.find((u) => u.id === currentUser.supervisingWardenId) || null;
@@ -2206,6 +2234,13 @@ export const DeputyWardenWorkspace: React.FC<CommonWorkspaceProps> = ({
 
   return (
     <div className="space-y-6">
+      <WorkspaceSectionGuide
+        roleLabel={tenant.roleLabels.DEPUTY_WARDEN}
+        purpose={`Record room inspections and maintenance holds inside ${assignedBuilding.name} under supervising Warden oversight.`}
+        whoCanUse="Active Deputy Wardens reporting to a supervising Warden for this building."
+        whatHappensNext="Logged holds take effect immediately and remain reviewable by your supervising Warden."
+        onNavigate={onNavigate}
+      />
       <div className="border border-slate-300 dark:border-slate-800 bg-white dark:bg-slate-950 p-5 flex flex-wrap items-center justify-between gap-4">
         <div>
           <div className="font-mono text-[10px] uppercase tracking-widest text-amber-700 dark:text-amber-400 font-semibold">
@@ -2340,6 +2375,13 @@ export const StudentWorkspace: React.FC<StudentWorkspaceProps> = ({
 
   return (
     <div className="space-y-6">
+      <WorkspaceSectionGuide
+        roleLabel="Student Resident"
+        purpose="Check your accommodation, submit required documents, track allocation queue turns, and raise maintenance or room requests."
+        whoCanUse="Only your own student account — you can never view or edit another resident's records."
+        whatHappensNext="Uploaded documents and requests route straight to your campus Hostel Office with live status updates."
+        onNavigate={onNavigate}
+      />
       <div className="border border-slate-300 dark:border-slate-800 bg-white dark:bg-slate-950">
         <div className="p-5 sm:px-6 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-4">
           <div>

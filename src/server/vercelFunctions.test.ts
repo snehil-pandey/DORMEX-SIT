@@ -521,7 +521,7 @@ test('6. Unauthorized admin operations, cross-tenant isolation, custom claims es
       canonicalRole: 'PLATFORM_OWNER',
       reason: 'Attempted self-escalation',
     }),
-    /Only Platform Staff/i
+    /Only the Platform Owner or explicitly authorized operator managers/i
   );
   await assert.rejects(
     setCustomClaimsAuthoritative(store, fakeAuth, makeWardenActor(OTHER_TENANT, true), {
@@ -2332,3 +2332,577 @@ test('25. workspace API routes (hierarchy, studio, templates, three-tier account
   walkApi(path.resolve(process.cwd(), 'api'));
   assert.ok(apiFiles.length <= 12, `Vercel Hobby limit exceeded: ${apiFiles.length} functions in api/`);
 });
+
+test('26. Vercel institutional slug login routing, Platform Owner immutability guards, and portal quick guides', async () => {
+  const { default: authHandler } = await import('../../api/auth');
+  const { default: adminHandler } = await import('../../api/admin');
+  const { createCleanSystemConfigurationState } = await import('../domain/seed');
+  const {
+    ensureDefaultPlatformOwnerOperator,
+    grantPlatformOperatorDelegation,
+    invitePlatformOperator,
+    revokePlatformOperatorDelegation,
+    revokePlatformOperatorSessions,
+    transferPlatformOwnership,
+    updatePlatformOperatorStatus,
+  } = await import('../domain/platformControlPlaneEngine');
+  const { updateDatabaseDocument } = await import('../domain/databaseAdminEngine');
+  const { PLATFORM_DEVELOPER_USER_ID, PLATFORM_TENANT_ID } = await import('../domain/sessionAuth');
+  const { DurableTransactionalRepository } = await import('../domain/repository');
+  const os = await import('node:os');
+
+  const invoke = async (handler: any, method: string, url: string, body?: unknown) => {
+    let statusCode = 200;
+    const headers: Record<string, string | string[]> = {};
+    let bodyText = '';
+    const req: any = {
+      method,
+      url,
+      headers: { host: 'dormex-sit-five.vercel.app' },
+      body,
+    };
+    const res: any = {
+      statusCode: 200,
+      setHeader: (k: string, v: string | string[]) => {
+        headers[k.toLowerCase()] = v;
+      },
+      getHeader: (k: string) => headers[k.toLowerCase()],
+      status(code: number) {
+        statusCode = code;
+        this.statusCode = code;
+        return this;
+      },
+      end(chunk?: string) {
+        bodyText += chunk || '';
+      },
+      json(obj: unknown) {
+        bodyText = JSON.stringify(obj);
+      },
+    };
+    await handler(req, res);
+    return { statusCode, headers, json: bodyText ? JSON.parse(bodyText) : {} };
+  };
+
+  // 26a. vercel.json rewrite for /api/v1/auth/login -> /api/auth?__route=/api/v1/auth/login
+  const vercelCfg = JSON.parse(fs.readFileSync(path.resolve(process.cwd(), 'vercel.json'), 'utf8'));
+  const loginRewrite = vercelCfg.rewrites.find((r: any) => r.source === '/api/v1/auth/login');
+  assert.ok(loginRewrite, 'vercel.json must rewrite /api/v1/auth/login');
+  assert.equal(loginRewrite.destination, '/api/auth?__route=/api/v1/auth/login');
+
+  // 26b. /api/v1/auth/login rejects GET (405), missing fields (400), and fails closed (503) without Admin config
+  const getLogin = await invoke(authHandler, 'GET', '/api/v1/auth/login');
+  assert.equal(getLogin.statusCode, 405);
+  assert.equal(getLogin.json.error?.code, 'METHOD_NOT_ALLOWED');
+
+  const badLogin = await invoke(authHandler, 'POST', '/api/v1/auth/login', { institutionSlug: '' });
+  assert.equal(badLogin.statusCode, 400);
+  assert.equal(badLogin.json.error?.code, 'VALIDATION_ERROR');
+
+  const prevPriv = process.env.FIREBASE_ADMIN_PRIVATE_KEY;
+  const prevEmail = process.env.FIREBASE_ADMIN_CLIENT_EMAIL;
+  const prevProj = process.env.FIREBASE_ADMIN_PROJECT_ID;
+  const prevSa = process.env.FIREBASE_SERVICE_ACCOUNT_JSON;
+  delete process.env.FIREBASE_ADMIN_PRIVATE_KEY;
+  delete process.env.FIREBASE_ADMIN_CLIENT_EMAIL;
+  delete process.env.FIREBASE_ADMIN_PROJECT_ID;
+  delete process.env.FIREBASE_SERVICE_ACCOUNT_JSON;
+  try {
+    const unconfLogin = await invoke(authHandler, 'POST', '/api/v1/auth/login', {
+      institutionSlug: 'sit',
+      identifier: 'warden@sit.ac.in',
+      password: 'SyntheticTestPassword1!',
+    });
+    assert.equal(unconfLogin.statusCode, 503);
+    assert.equal(unconfLogin.json.error?.code, 'FIREBASE_ADMIN_NOT_CONFIGURED');
+
+    // Developer operator mutation routes fail closed (401/503) — never 501/404
+    for (const [method, url] of [
+      ['PATCH', '/api/v1/developer/control-plane/operators/op_1/status'],
+      ['POST', '/api/v1/developer/control-plane/operators/op_1/revoke-sessions'],
+      ['POST', '/api/v1/developer/control-plane/operators/op_1/delegations'],
+      ['POST', '/api/v1/developer/control-plane/operators/op_1/delegations/del_1/revoke'],
+      ['POST', '/api/v1/developer/control-plane/ownership/transfer'],
+    ] as const) {
+      const out = await invoke(adminHandler, method, url, {});
+      assert.ok(out.statusCode === 401 || out.statusCode === 503, `Expected 401/503 for ${method} ${url}, got ${out.statusCode}`);
+    }
+  } finally {
+    if (prevPriv !== undefined) process.env.FIREBASE_ADMIN_PRIVATE_KEY = prevPriv;
+    if (prevEmail !== undefined) process.env.FIREBASE_ADMIN_CLIENT_EMAIL = prevEmail;
+    if (prevProj !== undefined) process.env.FIREBASE_ADMIN_PROJECT_ID = prevProj;
+    if (prevSa !== undefined) process.env.FIREBASE_SERVICE_ACCOUNT_JSON = prevSa;
+  }
+
+  // 26c. authSessionHandler verifies scrypt hashes with timingSafeEqual and clears cookies cleanly
+  const authHandlerSrc = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/server/vercelHandlers/authSessionHandler.ts'),
+    'utf8'
+  );
+  assert.ok(authHandlerSrc.includes('crypto.scryptSync'), 'authSessionHandler must verify scrypt hashes');
+  assert.ok(authHandlerSrc.includes('crypto.timingSafeEqual'), 'authSessionHandler must use timingSafeEqual');
+  assert.ok(authHandlerSrc.includes('dormex_inst_session'), 'authSessionHandler must isolate institutional cookies');
+  assert.ok(authHandlerSrc.includes('HttpOnly'), 'institutional session cookie must be HttpOnly');
+
+  // 26d. Domain-level PLATFORM_OWNER immutability against non-owner PLATFORM_ADMIN
+  const state = createCleanSystemConfigurationState();
+  const ownerActor: any = {
+    id: PLATFORM_DEVELOPER_USER_ID,
+    tenantId: PLATFORM_TENANT_ID,
+    name: 'Platform Owner',
+    email: 'owner@dormex.test',
+    internalRoleId: 'role_developer_observer',
+    canonicalRole: 'DEVELOPER_OBSERVER',
+    accountCategory: 'PLATFORM_STAFF',
+    assignedBuildingId: null,
+    supervisingWardenId: null,
+    studentId: null,
+    active: true,
+    appointedBy: null,
+    appointedAt: new Date().toISOString(),
+  };
+  const ownerOp = ensureDefaultPlatformOwnerOperator(state, ownerActor.email);
+  const { operator: adminOp } = invitePlatformOperator(state, ownerActor, {
+    email: 'admin2@dormex.test',
+    name: 'Secondary Admin',
+    platformRole: 'PLATFORM_ADMIN',
+  });
+  adminOp.status = 'ACTIVE';
+  const adminActor: any = {
+    ...ownerActor,
+    id: adminOp.id,
+    email: adminOp.email,
+    name: adminOp.name,
+  };
+
+  assert.throws(
+    () => updatePlatformOperatorStatus(state, adminActor, ownerOp.id, 'SUSPENDED', 'Attempted takeover'),
+    (e: any) => e.statusCode === 403 && e.code === 'PLATFORM_OWNER_PROTECTED'
+  );
+  assert.throws(
+    () => revokePlatformOperatorSessions(state, adminActor, ownerOp.id, 'Attempted lockout'),
+    (e: any) => e.statusCode === 403 && e.code === 'PLATFORM_OWNER_PROTECTED'
+  );
+  assert.throws(
+    () =>
+      grantPlatformOperatorDelegation(state, ownerActor, {
+        operatorId: ownerOp.id,
+        permissions: ['platform:read_audit'],
+        durationMinutes: 30,
+        reason: 'Attempted delegation on owner',
+      }),
+    (e: any) => e.statusCode === 403 && e.code === 'PLATFORM_OWNER_PROTECTED'
+  );
+  ownerOp.delegations = [
+    {
+      id: 'del_legacy',
+      grantedByUserId: ownerActor.id,
+      grantedByName: ownerActor.name,
+      permissions: ['platform:read_audit'],
+      reason: 'Seeded legacy delegation',
+      effectiveStart: new Date().toISOString(),
+      expiresAt: new Date(Date.now() + 3600_000).toISOString(),
+      status: 'ACTIVE',
+      revokedAt: null,
+      revokedByUserId: null,
+    },
+  ];
+  assert.throws(
+    () => revokePlatformOperatorDelegation(state, adminActor, ownerOp.id, 'del_legacy', 'Attempted tamper'),
+    (e: any) => e.statusCode === 403 && e.code === 'PLATFORM_OWNER_PROTECTED'
+  );
+  assert.throws(
+    () =>
+      transferPlatformOwnership(state, adminActor, {
+        targetOperatorId: adminOp.id,
+        reason: 'Unauthorized self-promotion',
+      }),
+    (e: any) => e.statusCode === 403 && e.code === 'OWNER_REQUIRED'
+  );
+
+  assert.equal(
+    ownerOp.email,
+    'owner@dormex.test',
+    'Non-owner mutation attempts must never overwrite the Platform Owner email'
+  );
+
+  // Even a former owner retained as PLATFORM_ADMIN cannot mutate the new Platform Owner
+  transferPlatformOwnership(state, ownerActor, {
+    targetOperatorId: adminOp.id,
+    reason: 'Audited handoff to secondary admin',
+    retainCurrentAsAdmin: true,
+  });
+  assert.throws(
+    () => updatePlatformOperatorStatus(state, ownerActor, adminOp.id, 'SUSPENDED', 'Former owner attempt'),
+    (e: any) => e.statusCode === 403 && e.code === 'PLATFORM_OWNER_PROTECTED'
+  );
+
+  // 26e. Database Admin Center blocks UPDATE on Platform Owner and promotion to PLATFORM_OWNER
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'dormex-owner-db-'));
+  try {
+    const repo = new DurableTransactionalRepository(path.join(tmpDir, 'db.json'));
+    await repo.executeTransaction('seed_owner_immutability_test', { requireAcidTransactions: true }, (draft) => {
+      draft.platformOperators = structuredClone(state.platformOperators);
+    });
+
+    await assert.rejects(
+      () =>
+        updateDatabaseDocument({
+          repository: repo,
+          collectionName: 'platform/security/operators',
+          documentId: adminOp.id,
+          updates: { platformRole: 'PLATFORM_ADMIN', status: 'SUSPENDED' },
+          actorUserId: adminActor.id,
+          actorName: adminActor.name,
+          reason: 'Attempt raw DB demotion of owner',
+        }),
+      (e: any) => e.statusCode === 403 && e.code === 'PLATFORM_OWNER_LOCKED'
+    );
+
+    await assert.rejects(
+      () =>
+        updateDatabaseDocument({
+          repository: repo,
+          collectionName: 'platform/security/operators',
+          documentId: ownerOp.id,
+          updates: { platformRole: 'PLATFORM_OWNER' },
+          actorUserId: ownerActor.id,
+          actorName: ownerActor.name,
+          reason: 'Attempt raw DB promotion to owner',
+        }),
+      (e: any) => e.statusCode === 403 && e.code === 'PLATFORM_OWNER_LOCKED'
+    );
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+
+  // 26f. Plain-language guides are rendered in /dev, /i/<slug>/login, and /i/<slug>
+  for (const [file, token] of [
+    ['src/components/DeveloperControlPlane.tsx', 'DevControlPlaneGuide'],
+    ['src/components/InstitutionalLoginPortal.tsx', 'InstitutionPortalGuide'],
+    ['src/components/InstitutionPublicSite.tsx', 'InstitutionPortalGuide'],
+  ] as const) {
+    const src = fs.readFileSync(path.resolve(process.cwd(), file), 'utf8');
+    assert.ok(src.includes(token), `${file} must render ${token}`);
+  }
+});
+
+test('27. Hardened custom claims, slug lifecycle separation, platform-identity API, and rules posture', async () => {
+  // 27a. setCustomClaimsAuthoritative protects Platform Owner & namespace boundaries
+  const { store } = createInMemoryTransactionalStore(
+    {
+      'platform/owner': {
+        ownerUid: 'uid_locked_owner',
+        email: 'owner@dormex.test',
+        claimsMinted: true,
+      },
+    },
+    { strictReadBeforeWrite: true }
+  );
+
+  const minted: Record<string, Record<string, unknown>> = {};
+  const fakeAuth: AdminAuthAdapter = {
+    async verifyIdToken() {
+      throw new Error('unused');
+    },
+    async setCustomUserClaims(uid, claims) {
+      minted[uid] = claims;
+    },
+    async revokeRefreshTokens() {},
+  };
+
+  const ownerActor: VerifiedActor = {
+    uid: 'uid_locked_owner',
+    email: 'owner@dormex.test',
+    accountCategory: 'PLATFORM_STAFF',
+    tenantId: '__PLATFORM__',
+    canonicalRole: 'PLATFORM_OWNER',
+    studentId: null,
+    permissions: ['platform:manage_operators'],
+  };
+  const auditorActor: VerifiedActor = {
+    uid: 'uid_auditor',
+    email: 'auditor@dormex.test',
+    accountCategory: 'PLATFORM_STAFF',
+    tenantId: '__PLATFORM__',
+    canonicalRole: 'PLATFORM_AUDITOR',
+    studentId: null,
+    permissions: ['platform:read_audit'],
+  };
+  const chiefWarden = makeWardenActor(TENANT, true);
+
+  // Cannot modify protected owner UID claims
+  await assert.rejects(
+    () =>
+      setCustomClaimsAuthoritative(store, fakeAuth, ownerActor, {
+        targetUid: 'uid_locked_owner',
+        accountCategory: 'PLATFORM_STAFF',
+        tenantId: '__PLATFORM__',
+        canonicalRole: 'PLATFORM_ADMIN',
+        permissions: [],
+        reason: 'Attempted modification of locked owner claims',
+      }),
+    (e: any) => e.status === 403 && e.code === 'PLATFORM_OWNER_PROTECTED'
+  );
+
+  // Cannot grant PLATFORM_OWNER role through claims API
+  await assert.rejects(
+    () =>
+      setCustomClaimsAuthoritative(store, fakeAuth, ownerActor, {
+        targetUid: 'uid_target_staff',
+        accountCategory: 'PLATFORM_STAFF',
+        tenantId: '__PLATFORM__',
+        canonicalRole: 'PLATFORM_OWNER',
+        permissions: [],
+        reason: 'Attempted secondary owner grant',
+      }),
+    (e: any) => e.status === 403 && e.code === 'PLATFORM_OWNER_LOCKED'
+  );
+
+  // PLATFORM_AUDITOR cannot assign PLATFORM_STAFF claims
+  await assert.rejects(
+    () =>
+      setCustomClaimsAuthoritative(store, fakeAuth, auditorActor, {
+        targetUid: 'uid_target_staff',
+        accountCategory: 'PLATFORM_STAFF',
+        tenantId: '__PLATFORM__',
+        canonicalRole: 'PLATFORM_ADMIN',
+        permissions: [],
+        reason: 'Auditor escalation attempt',
+      }),
+    (e: any) => e.status === 403 && e.code === 'PRIVILEGE_ESCALATION_BLOCKED'
+  );
+
+  // Cannot grant platform:transfer_ownership
+  await assert.rejects(
+    () =>
+      setCustomClaimsAuthoritative(store, fakeAuth, ownerActor, {
+        targetUid: 'uid_target_staff',
+        accountCategory: 'PLATFORM_STAFF',
+        tenantId: '__PLATFORM__',
+        canonicalRole: 'PLATFORM_ADMIN',
+        permissions: ['platform:transfer_ownership'],
+        reason: 'Attempted ownership transfer grant',
+      }),
+    (e: any) => e.status === 403 && e.code === 'PRIVILEGE_ESCALATION_FORBIDDEN'
+  );
+
+  // Cannot grant platform permissions to institutional account
+  await assert.rejects(
+    () =>
+      setCustomClaimsAuthoritative(store, fakeAuth, chiefWarden, {
+        targetUid: 'uid_inst_staff',
+        accountCategory: 'OFFICE_PERSONNEL',
+        tenantId: TENANT,
+        canonicalRole: 'WARDEN',
+        permissions: ['platform:configure_identity'],
+        reason: 'Cross-namespace permission attempt',
+      }),
+    (e: any) => e.status === 403 && e.code === 'NAMESPACE_PERMISSION_FORBIDDEN'
+  );
+
+  // Legitimate CHIEF_WARDEN claim update within own tenant succeeds
+  const okClaim = await setCustomClaimsAuthoritative(store, fakeAuth, chiefWarden, {
+    targetUid: 'uid_inst_warden',
+    accountCategory: 'OFFICE_PERSONNEL',
+    tenantId: TENANT,
+    canonicalRole: 'WARDEN',
+    permissions: ['hostel:manage_rooms'],
+    reason: 'Routine warden assignment inside campus tenant',
+  });
+  assert.equal(okClaim.targetUid, 'uid_inst_warden');
+  assert.equal(minted.uid_inst_warden.canonicalRole, 'WARDEN');
+  assert.equal(minted.uid_inst_warden.tenantId, TENANT);
+
+  // 27b. Public slug endpoint & platform-identity endpoint route checks
+  const publicHandler = (await import('../../api/public')).default;
+  const adminHandler = (await import('../../api/admin')).default;
+
+  const invokeRoute = async (
+    handler: typeof publicHandler,
+    method: string,
+    route: string,
+    body?: unknown
+  ) => {
+    let statusCode = 200;
+    let payload = '';
+    const req: any = {
+      method,
+      url: route,
+      query: { __route: route },
+      headers: { host: 'dormex-sit-five.vercel.app' },
+      body,
+    };
+    const res: any = {
+      setHeader() {},
+      getHeader() {
+        return undefined;
+      },
+      status(code: number) {
+        statusCode = code;
+        return res;
+      },
+      json(obj: unknown) {
+        payload = JSON.stringify(obj);
+      },
+      end(chunk?: string) {
+        if (chunk) payload += chunk;
+      },
+    };
+    await handler(req, res);
+    return { statusCode, json: JSON.parse(payload) };
+  };
+
+  const invalidSlugRes = await invokeRoute(publicHandler, 'GET', '/api/v1/public/institutions/BAD SLUG!');
+  assert.equal(invalidSlugRes.statusCode, 400);
+  assert.equal(invalidSlugRes.json.ok, false);
+
+  const prevPriv = process.env.FIREBASE_ADMIN_PRIVATE_KEY;
+  const prevEmail = process.env.FIREBASE_ADMIN_CLIENT_EMAIL;
+  const prevProj = process.env.FIREBASE_ADMIN_PROJECT_ID;
+  const prevSa = process.env.FIREBASE_SERVICE_ACCOUNT_JSON;
+  delete process.env.FIREBASE_ADMIN_PRIVATE_KEY;
+  delete process.env.FIREBASE_ADMIN_CLIENT_EMAIL;
+  delete process.env.FIREBASE_ADMIN_PROJECT_ID;
+  delete process.env.FIREBASE_SERVICE_ACCOUNT_JSON;
+  try {
+    const slugUnconf = await invokeRoute(publicHandler, 'GET', '/api/v1/public/institutions/sit');
+    assert.equal(slugUnconf.statusCode, 503);
+
+    const idGet = await invokeRoute(adminHandler, 'GET', '/api/v1/developer/control-plane/platform-identity');
+    assert.ok(idGet.statusCode === 401 || idGet.statusCode === 503);
+
+    const idPatch = await invokeRoute(adminHandler, 'PATCH', '/api/v1/developer/control-plane/platform-identity', {});
+    assert.ok(idPatch.statusCode === 401 || idPatch.statusCode === 503);
+  } finally {
+    if (prevPriv !== undefined) process.env.FIREBASE_ADMIN_PRIVATE_KEY = prevPriv;
+    if (prevEmail !== undefined) process.env.FIREBASE_ADMIN_CLIENT_EMAIL = prevEmail;
+    if (prevProj !== undefined) process.env.FIREBASE_ADMIN_PROJECT_ID = prevProj;
+    if (prevSa !== undefined) process.env.FIREBASE_SERVICE_ACCOUNT_JSON = prevSa;
+  }
+
+  // 27c. Verify publicInstitutionsHandler returns lifecycleState & distinct inactive/suspended codes
+  const pubInstSrc = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/server/vercelHandlers/publicInstitutionsHandler.ts'),
+    'utf8'
+  );
+  assert.ok(pubInstSrc.includes('lifecycleState'), 'publicInstitutionsHandler must return lifecycleState');
+  assert.ok(pubInstSrc.includes('INSTITUTION_INACTIVE'), 'publicInstitutionsHandler must distinguish INSTITUTION_INACTIVE');
+  assert.ok(pubInstSrc.includes('INSTITUTION_SUSPENDED'), 'publicInstitutionsHandler must distinguish INSTITUTION_SUSPENDED');
+
+  const pubCtxSrc = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/server/vercelHandlers/publicContextHandler.ts'),
+    'utf8'
+  );
+  assert.ok(pubCtxSrc.includes('platform/identity'), 'publicContextHandler must read persisted platform/identity');
+
+  // 27d. Confirm api/ serverless count <= 12, DeveloperControlPlane has 0 raw .json(), and rules remain deny-by-default
+  const countApiFiles = (dir: string): number => {
+    let total = 0;
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) total += countApiFiles(full);
+      else if (entry.name.endsWith('.ts') && !entry.name.endsWith('.d.ts')) total += 1;
+    }
+    return total;
+  };
+  const apiCount = countApiFiles(path.resolve(process.cwd(), 'api'));
+  assert.ok(apiCount <= 12, `Expected <= 12 Vercel api/ functions, found ${apiCount}`);
+
+  const devCpSrc = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/components/DeveloperControlPlane.tsx'),
+    'utf8'
+  );
+  assert.equal((devCpSrc.match(/\.json\s*\(/g) || []).length, 0, 'DeveloperControlPlane.tsx must keep 0 raw .json() calls');
+  assert.ok(devCpSrc.includes('DevSectionGuide'), 'DeveloperControlPlane must render DevSectionGuide');
+  assert.ok(devCpSrc.includes('PlatformIdentitySettingsCard'), 'DeveloperControlPlane must render PlatformIdentitySettingsCard');
+
+  const firestoreRules = fs.readFileSync(path.resolve(process.cwd(), 'firestore.rules'), 'utf8');
+  assert.ok(firestoreRules.includes('allow read, write: if false;'), 'firestore.rules must remain default-deny');
+  const rtdbRules = fs.readFileSync(path.resolve(process.cwd(), 'database.rules.json'), 'utf8');
+  assert.ok(rtdbRules.includes('".read": false') && rtdbRules.includes('".write": false'), 'database.rules.json must remain default-deny');
+});
+
+test('28. Production SESSION_SECRET fail-closed, institutional session revocation, cross-tenant reconcile guard, and clean provisioning', async () => {
+  // 28a. authSessionHandler fails closed on missing/short SESSION_SECRET in production & verifies revocation
+  const authSessionSrc = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/server/vercelHandlers/authSessionHandler.ts'),
+    'utf8'
+  );
+  assert.ok(
+    authSessionSrc.includes('SESSION_SECRET_NOT_CONFIGURED'),
+    'authSessionHandler must fail closed in production without a >=32-char SESSION_SECRET'
+  );
+  assert.ok(
+    authSessionSrc.includes('payload.accountSource') && authSessionSrc.includes('expectedSessionVersion'),
+    'handleAuthSession must re-verify account active state and sessionVersion against Firestore'
+  );
+  assert.ok(
+    authSessionSrc.includes('clearInstitutionalCookies(req, res)'),
+    'handleAuthSession must clear cookies when a session is revoked or account is disabled'
+  );
+
+  // Check actual runtime behavior: GET /api/v1/auth/session with cookie & missing SESSION_SECRET in production returns 503
+  const authHandler = (await import('../../api/auth')).default;
+  const prevVercelEnv = process.env.VERCEL_ENV;
+  const prevSecret = process.env.SESSION_SECRET;
+  process.env.VERCEL_ENV = 'production';
+  process.env.SESSION_SECRET = 'too-short';
+  try {
+    let statusCode = 0;
+    let payload = '';
+    const req: any = {
+      method: 'GET',
+      url: '/api/v1/auth/session',
+      query: { __route: '/api/v1/auth/session' },
+      headers: {
+        host: 'dormex-sit-five.vercel.app',
+        cookie: 'dormex_inst_session=abc.def',
+      },
+    };
+    const res: any = {
+      setHeader() {},
+      getHeader() {
+        return undefined;
+      },
+      status(code: number) {
+        statusCode = code;
+        return res;
+      },
+      json(obj: unknown) {
+        payload = JSON.stringify(obj);
+      },
+      end(chunk?: string) {
+        if (chunk) payload += chunk;
+      },
+    };
+    await authHandler(req, res);
+    assert.equal(statusCode, 503);
+    const body = JSON.parse(payload);
+    assert.equal(body.error?.code, 'SESSION_SECRET_NOT_CONFIGURED');
+  } finally {
+    if (prevVercelEnv === undefined) delete process.env.VERCEL_ENV;
+    else process.env.VERCEL_ENV = prevVercelEnv;
+    if (prevSecret === undefined) delete process.env.SESSION_SECRET;
+    else process.env.SESSION_SECRET = prevSecret;
+  }
+
+  // 28b. allocationHandlers blocks cross-tenant reconcile-expired for OFFICE_PERSONNEL as well as ORDINARY_USER
+  const allocSrc = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/server/vercelHandlers/allocationHandlers.ts'),
+    'utf8'
+  );
+  assert.ok(
+    allocSrc.includes("actor.accountCategory !== 'PLATFORM_STAFF' && actor.tenantId !== tenantId"),
+    'reconcile-expired must block all non-PLATFORM_STAFF cross-tenant callers'
+  );
+
+  // 28c. developerAuthHandler requires >= 32 chars for sessionSecretConfigured and uses verifySessionCookie(..., true)
+  const devAuthSrc = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/server/vercelHandlers/developerAuthHandler.ts'),
+    'utf8'
+  );
+  assert.ok(devAuthSrc.includes("SESSION_SECRET || '').trim().length >= 32"));
+  assert.ok(devAuthSrc.includes('verifySessionCookie(sessionCookie, true)'));
+});
+
+

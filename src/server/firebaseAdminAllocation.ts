@@ -1664,12 +1664,37 @@ export async function setCustomClaimsAuthoritative(
     throw new ServerlessHttpError('REASON_REQUIRED', 'A reason (>= 5 characters) is required to update claims.', 400);
   }
 
-  // Only PLATFORM_STAFF may assign PLATFORM_STAFF or act across tenants
+  // Check authoritative ownership lock BEFORE any custom claims write
+  const ownerDoc = await store.runTransaction((tx) => tx.get('platform/owner'));
+  const protectedOwnerUid = ownerDoc && typeof ownerDoc.ownerUid === 'string' ? ownerDoc.ownerUid : null;
+
+  if (protectedOwnerUid && params.targetUid === protectedOwnerUid) {
+    throw new ServerlessHttpError(
+      'PLATFORM_OWNER_PROTECTED',
+      'The authoritative Platform Owner account claims are permanently locked and cannot be altered through ordinary role management.',
+      403
+    );
+  }
+
+  // Only authorized PLATFORM_STAFF may assign PLATFORM_STAFF or act across tenants
   if (params.accountCategory === 'PLATFORM_STAFF') {
-    if (actor.accountCategory !== 'PLATFORM_STAFF') {
+    const canManageStaff =
+      actor.accountCategory === 'PLATFORM_STAFF' &&
+      actor.tenantId === '__PLATFORM__' &&
+      (actor.canonicalRole === 'PLATFORM_OWNER' ||
+        actor.permissions.includes('platform:manage_operators') ||
+        actor.permissions.includes('platform.staff.manage'));
+    if (!canManageStaff) {
       throw new ServerlessHttpError(
         'PRIVILEGE_ESCALATION_BLOCKED',
-        'Only Platform Staff may assign PLATFORM_STAFF custom claims.',
+        'Only the Platform Owner or explicitly authorized operator managers may assign PLATFORM_STAFF custom claims.',
+        403
+      );
+    }
+    if (params.canonicalRole === 'PLATFORM_OWNER') {
+      throw new ServerlessHttpError(
+        'PLATFORM_OWNER_LOCKED',
+        'PLATFORM_OWNER claims cannot be granted through /api/admin/claims. Ownership is established strictly by one-time locked bootstrap or audited transfer.',
         403
       );
     }
@@ -1686,15 +1711,34 @@ export async function setCustomClaimsAuthoritative(
     }
   }
 
+  const requestedPermissions = Array.isArray(params.permissions)
+    ? params.permissions.filter((p) => typeof p === 'string').slice(0, 40)
+    : [];
+  if (requestedPermissions.includes('platform:transfer_ownership')) {
+    throw new ServerlessHttpError(
+      'PRIVILEGE_ESCALATION_FORBIDDEN',
+      'platform:transfer_ownership cannot be granted via ordinary custom claim updates.',
+      403
+    );
+  }
+  if (
+    params.accountCategory !== 'PLATFORM_STAFF' &&
+    requestedPermissions.some((p) => p.startsWith('platform:') || p.startsWith('platform.') || p.startsWith('developer:'))
+  ) {
+    throw new ServerlessHttpError(
+      'NAMESPACE_PERMISSION_FORBIDDEN',
+      'Institutional accounts cannot hold platform-level permissions.',
+      403
+    );
+  }
+
   const normalizedTenant = params.accountCategory === 'PLATFORM_STAFF' ? '__PLATFORM__' : params.tenantId;
   const claims: Record<string, unknown> = {
     accountCategory: params.accountCategory,
     tenantId: normalizedTenant,
     canonicalRole: params.canonicalRole,
     studentId: params.accountCategory === 'ORDINARY_USER' ? params.studentId || null : null,
-    permissions: Array.isArray(params.permissions)
-      ? params.permissions.filter((p) => typeof p === 'string').slice(0, 40)
-      : [],
+    permissions: requestedPermissions,
   };
 
   await auth.setCustomUserClaims(params.targetUid, claims);

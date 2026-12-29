@@ -26,6 +26,11 @@ const DEFAULT_PUBLIC_IDENTITY = {
 
 const VALID_PUBLIC_SLUG_REGEX = /^[a-z0-9][a-z0-9-]{1,40}$/;
 
+function isPublicActiveLifecycle(stateRaw: unknown): boolean {
+  const s = String(stateRaw || '').toUpperCase();
+  return s === 'ACTIVE' || s === 'ACTIVE_INSTITUTION' || s === 'HANDOVER_PENDING';
+}
+
 export async function handlePublicInstitutionsList(
   req: VercelLikeRequest,
   res: VercelLikeResponse
@@ -42,16 +47,21 @@ export async function handlePublicInstitutionsList(
   if (getFirebaseAdminEnvConfig().configured) {
     try {
       const { store } = await getFirebaseAdminRuntime();
-      const activeTenants = await store.runTransaction((tx) =>
-        tx.list('tenants', [{ field: 'lifecycleState', op: '==', value: 'ACTIVE' }])
+      const allTenants = await store.runTransaction((tx) => tx.list('tenants'));
+      const activeTenants = allTenants.filter(
+        (entry) =>
+          entry.id !== '__PLATFORM__' &&
+          entry.id !== 'platform_system' &&
+          isPublicActiveLifecycle(entry.data.lifecycleState)
       );
 
       for (const entry of activeTenants) {
         const t = entry.data;
-        const slug = String(t.slug || entry.id).trim();
+        const slug = String(t.slug || entry.id).trim().toLowerCase();
         institutions.push({
           tenantId: String(t.tenantId || entry.id),
           slug,
+          lifecycleState: String(t.lifecycleState || 'ACTIVE').toUpperCase(),
           institutionName: String(t.institutionName || slug),
           systemDisplayName: String(t.systemDisplayName || t.institutionName || slug),
           institutionLogoText: String(t.institutionLogoText || slug.slice(0, 3).toUpperCase()),
@@ -130,16 +140,40 @@ export async function handlePublicInstitutionBySlug(
       tx.list('tenants', [{ field: 'slug', op: '==', value: slug }])
     );
 
-    const activeEntry = matches.find(
-      (entry) => String(entry.data.lifecycleState || '').toUpperCase() === 'ACTIVE'
+    const activeEntry = matches.find((entry) =>
+      isPublicActiveLifecycle(entry.data.lifecycleState)
     );
 
     if (!activeEntry) {
+      if (matches.length > 0) {
+        const matchedState = String(matches[0].data.lifecycleState || 'DRAFT').toUpperCase();
+        if (matchedState === 'SUSPENDED' || matchedState === 'ARCHIVED') {
+          sendJson(res, 403, {
+            ok: false,
+            error: {
+              code: 'INSTITUTION_SUSPENDED',
+              lifecycleState: matchedState,
+              message: `The portal for '${slug}' is currently ${matchedState} and login is disabled. Contact the Platform Owner to restore access.`,
+            },
+          });
+          return;
+        }
+        sendJson(res, 403, {
+          ok: false,
+          error: {
+            code: 'INSTITUTION_INACTIVE',
+            lifecycleState: matchedState,
+            message: `The portal for '${slug}' exists with status ${matchedState}, so it is not ready for login yet. Complete Run 10-Step Provisioning in /dev/institutions to activate it.`,
+          },
+        });
+        return;
+      }
+
       sendJson(res, 404, {
         ok: false,
         error: {
           code: 'INSTITUTION_NOT_FOUND',
-          message: `No active institutional portal found for '${slug}'.`,
+          message: `No active institutional portal found for '${slug}'. Confirm the exact slug in /institutions or check /request-status.`,
         },
       });
       return;
@@ -147,11 +181,13 @@ export async function handlePublicInstitutionBySlug(
 
     const t = activeEntry.data;
     const resolvedSlug = String(t.slug || activeEntry.id).trim().toLowerCase();
+    const lifecycleState = String(t.lifecycleState || 'ACTIVE').toUpperCase();
     sendJson(res, 200, {
       ok: true,
       institution: {
         tenantId: String(t.tenantId || activeEntry.id),
         slug: resolvedSlug,
+        lifecycleState,
         institutionName: String(t.institutionName || resolvedSlug),
         systemDisplayName: String(t.systemDisplayName || t.institutionName || resolvedSlug),
         institutionLogoText: String(t.institutionLogoText || resolvedSlug.slice(0, 3).toUpperCase()),

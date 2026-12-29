@@ -1029,6 +1029,20 @@ function validateDocumentDomainSafety(params: {
           403
         );
       }
+      if (mode === 'UPDATE' && String(existingDoc?.platformRole || '') === 'PLATFORM_OWNER') {
+        throw new DomainRuleError(
+          'PLATFORM_OWNER_LOCKED',
+          'The Platform Owner operator record cannot be modified directly via Database Administration.',
+          403
+        );
+      }
+      if (mode === 'UPDATE' && role === 'PLATFORM_OWNER') {
+        throw new DomainRuleError(
+          'PLATFORM_OWNER_LOCKED',
+          'Non-owner operators cannot be promoted to PLATFORM_OWNER via Database Administration. Use the audited Ownership Transfer workflow.',
+          403
+        );
+      }
     }
 
     if (entry.collectionName === DB_COLLECTIONS.ROLES) {

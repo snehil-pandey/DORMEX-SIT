@@ -21,6 +21,7 @@ import { AlertCircle, ArrowLeft, Building2, HelpCircle, KeyRound, Lock } from 'l
 import { normalizeApiFailure, safeParseApiResponse } from '../lib/apiClient';
 import { ErrorInput } from '../help/errorCatalog';
 import { ErrorExplanationCard } from './help/ErrorExplanationCard';
+import { InstitutionPortalGuide } from './help/PortalQuickGuide';
 
 interface PublicInstitutionBranding {
   tenantId: string;
@@ -334,6 +335,14 @@ export const InstitutionalLoginPortal: React.FC<InstitutionalLoginPortalProps> =
               <span>{submitting ? 'Authenticating Session...' : 'Sign In to Institutional Portal'}</span>
             </button>
           </form>
+
+          <InstitutionPortalGuide
+            slug={institutionMeta?.slug || slugInput || 'sit'}
+            institutionName={institutionMeta?.institutionName || 'Your Institution'}
+            lifecycleState={institutionMeta?.lifecycleState}
+            variant="login"
+            onNavigate={onNavigate}
+          />
 
           <div className="pt-4 border-t border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
             <span className="inline-flex items-center gap-1.5">
