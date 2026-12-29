@@ -14,7 +14,7 @@ Multi-tenant, policy-governed campus hostel management, priority-aware seat allo
 
 DORMEX separates residential campus operations into **three strictly isolated web experiences** standardized on **Firebase + Vercel + GitHub**:
 
-- **Public Platform & Institutional Portals** (`/`, `/institutions`, `/i/:slug/*`, `/request-access`, `/request-status`) — Zero hardcoded tenant identity; institutions expose their own white-label public sites, terminology (`Hostel`/`Hall`, `Cot`/`Bed`), notices, and branded sign-in portals.
+- **Public Platform, Help & Institutional Portals** (`/`, `/institutions`, `/help`, `/i/:slug/*`, `/request-access`, `/request-status`) — Zero hardcoded tenant identity; institutions expose their own white-label public sites, terminology (`Hostel`/`Hall`, `Cot`/`Bed`), notices, branded sign-in portals, and an in-app Help Center with safe live demos and plain-language error explanations.
 - **Authenticated Institutional Application** (`/app/*`) — Dedicated workspaces for Chief Wardens / Owners / Admins, Hostel Office staff, Wardens, Deputy Wardens, and Students.
 - **Developer Control Plane** (`/dev/*`, `/devographics/*`) — Separate `__PLATFORM__` console for onboarding, 10-step idempotent provisioning, approvals, 3-namespace role studio, feature flags, three-tier account directories, Database Admin Center, and scoped support grants.
 
@@ -40,13 +40,13 @@ flowchart TB
 
 ## 3. Interface Showcase
 
-Explore the complete visual documentation of all **57 canonical routes** and **75 captured screenshots** (desktop `1440×900` + mobile `390×844`, `0px` horizontal overflow) in **[`docs/UI_SHOWCASE.md`](docs/UI_SHOWCASE.md)**.
+Explore the complete visual documentation of all **59 canonical routes** and **84 captured screenshots** (using **Siddaganga Institute of Technology, Tumakuru** synthetic demo data across desktop `1440×900` + mobile `390×844`, `0px` overflow) in **[`docs/UI_SHOWCASE.md`](docs/UI_SHOWCASE.md)**.
 
 ### Curated Screenshot Gallery
 
-| Public Gateway (`/`) | Tenant Public Portal (`/i/sit-tumkur`) |
+| Public Gateway (`/`) | Tenant Public Portal (`/i/sit`) |
 | :---: | :---: |
-| ![Platform Home Gateway](docs/screenshots/public/home-desktop.png) | ![SIT Tumkur Public Portal](docs/screenshots/public/institution-sit-home.png) |
+| ![Platform Home Gateway](docs/screenshots/public/home-desktop.png) | ![Siddaganga Institute of Technology Public Portal](docs/screenshots/public/institution-sit-home.png) |
 
 | Chief Warden — Allocations & 20/15/5 Cycles (`/app/chief-warden`) | Transactional Floor-Plan CAD Studio (`/app/chief-warden/floor-plans`) |
 | :---: | :---: |
@@ -56,15 +56,15 @@ Explore the complete visual documentation of all **57 canonical routes** and **7
 | :---: | :---: |
 | ![Warden Workspace](docs/screenshots/dashboard/warden-workspace.png) | ![Student Dashboard](docs/screenshots/dashboard/student-dashboard.png) |
 
-| Developer Control Plane Overview (`/dev`) | Database Admin Center (`/dev/database`) |
+| Developer Control Plane Overview (`/dev`) | Institutions & 10-Step Provisioning (`/dev/institutions`) |
 | :---: | :---: |
-| ![Developer Operations Center](docs/screenshots/admin/dev-overview.png) | ![Database Admin Center](docs/screenshots/admin/dev-database-overview.png) |
+| ![Developer Operations Center](docs/screenshots/admin/dev-overview.png) | ![SIT 10-Step Provisioning](docs/screenshots/admin/dev-institutions.png) |
 
-| Role & Permission Studio (`/dev/studio`) | Mobile Responsive Layout (`390×844`) |
+| Help & Guidance Center (`/help`) | Portal Not Found Explanation Card (`/i/demo`) |
 | :---: | :---: |
-| ![Configuration Studio Roles](docs/screenshots/admin/dev-studio-roles.png) | ![Chief Warden Mobile View](docs/screenshots/mobile/chief-warden-mobile.png) |
+| ![Help & Guidance Center](docs/screenshots/public/help-center.png) | ![Portal Not Found Error Explanation](docs/screenshots/states/portal-not-found-demo.png) |
 
-> Browse every remaining screenshot (Hostel Office, Deputy Warden, Policy Engine, 5-Graph Hierarchy, Governance, Audit Ledger, Dark Mode, Auth Gates, 403/404 Guards, and all 7 mobile views) in **[`docs/UI_SHOWCASE.md`](docs/UI_SHOWCASE.md)**.
+> Browse every remaining screenshot (Hostel Office, Deputy Warden, Database Admin, Role Studio, Policy Engine, Governance, Audit Ledger, Dark Mode, Help Drawer, Auth Gates, 403/404 Guards, and all 8 mobile views) in **[`docs/UI_SHOWCASE.md`](docs/UI_SHOWCASE.md)**.
 
 ---
 
@@ -115,9 +115,8 @@ npm run lint
 npm run build
 ```
 
-Health & readiness endpoints:
-- `GET /healthz` — Liveness probe
-- `GET /readyz` — Readiness probe (verifies DB connectivity & applied migration count)
+Health & diagnostic endpoints:
+- `GET /api/health` — Serverless & Express health probe (Firebase/environment readiness summary, zero secrets)
 
 ---
 
@@ -172,20 +171,20 @@ See [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md), [`docs/deployment/HOSTING_AND_DE
 | Document | Contents |
 |---|---|
 | [`docs/index.md`](docs/index.md) | Documentation website homepage (GitHub Pages `/docs/`) |
-| [`docs/UI_SHOWCASE.md`](docs/UI_SHOWCASE.md) | Complete visual showcase, all 57 routes, 6 Mermaid workflow diagrams, 75-screenshot index |
+| [`docs/UI_SHOWCASE.md`](docs/UI_SHOWCASE.md) | Complete visual showcase, all 59 routes, 6 Mermaid workflow diagrams, 84-screenshot SIT index |
 | [`docs/DORMEX_PROJECT_REPORT.md`](docs/DORMEX_PROJECT_REPORT.md) | Full technical project report, status matrix, limitations & roadmap |
 | [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) | Layered system design & five relationship graphs |
 | [`docs/AUTHENTICATION.md`](docs/AUTHENTICATION.md) | Server-managed sessions, CSRF, scrypt, revocation & 3-tier identity |
 | [`docs/SECURITY_MODEL.md`](docs/SECURITY_MODEL.md) | Zero-trust sessions, CSRF, RBAC/ABAC & trust boundaries |
-| [`docs/DATABASE.md`](docs/DATABASE.md) | Database model, protected ledgers & migration reference |
+| [`docs/DATABASE.md`](docs/DATABASE.md) | Firebase Firestore & RTDB model, security rules & environment isolation |
 | [`docs/DATA_ARCHITECTURE.md`](docs/DATA_ARCHITECTURE.md) | 20/15/5 allocation policy, storage adapters & collection layout |
 | [`docs/deployment/FIREBASE_SPARK_MIGRATION_PLAN.md`](docs/deployment/FIREBASE_SPARK_MIGRATION_PLAN.md) | Firebase Spark free-tier migration plan, security rules & trade-offs |
-| [`docs/API_REFERENCE.md`](docs/API_REFERENCE.md) | Overview of 326 Express endpoints, auth headers & error codes |
+| [`docs/API_REFERENCE.md`](docs/API_REFERENCE.md) | Overview of API routes, auth headers & error codes |
 | [`docs/USER_WORKFLOWS.md`](docs/USER_WORKFLOWS.md) | Operational lifecycles & revision workflows |
 | [`docs/DESIGN_SYSTEM.md`](docs/DESIGN_SYSTEM.md) | Visual tokens, typography & shared UI primitives |
 | [`docs/DEVELOPER_CONTROL_PLANE.md`](docs/DEVELOPER_CONTROL_PLANE.md) | Platform Control Plane architecture & governance |
 | [`docs/ENVIRONMENT_CONFIGURATION.md`](docs/ENVIRONMENT_CONFIGURATION.md) | Complete environment-variable registry |
-| [`docs/TESTING.md`](docs/TESTING.md) | Unit, security, MongoDB, integrity gate, smoke & E2E testing guide |
+| [`docs/TESTING.md`](docs/TESTING.md) | Unit, security, integrity gate, smoke & Playwright E2E testing guide |
 | [`docs/CI_CD_ARCHITECTURE.md`](docs/CI_CD_ARCHITECTURE.md) | Pipeline DAG, artifacts & integrity gate design |
 | [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md) | Docs-only GitHub Pages vs. Vercel frontend vs. backend hosting |
 | [`docs/BRANCH_PROTECTION.md`](docs/BRANCH_PROTECTION.md) | GitHub Rulesets for `staging` and `main` |

@@ -14,7 +14,7 @@ It separates campus operations into **three strictly isolated web experiences**:
 
 | Experience | Routes | Audience | Purpose |
 | :--- | :--- | :--- | :--- |
-| **Public Platform & Tenant Portals** | `/`, `/institutions`, `/i/:slug/*`, `/request-access`, `/request-status` | Visitors, applicants, parents | Dynamic institution discovery from Firestore, white-label portals, notices, onboarding requests, branded sign-in. |
+| **Public Platform, Help & Tenant Portals** | `/`, `/institutions`, `/help`, `/i/:slug/*`, `/request-access`, `/request-status` | Visitors, applicants, parents | Dynamic institution discovery from Firestore, white-label portals, notices, onboarding requests, branded sign-in, safe live demos, and troubleshooting. |
 | **Institutional Application** | `/app/*` (plus legacy `/:slug/*`) | Chief Warden, Owners/Admins, Hostel Office, Warden, Deputy Warden, Students | 20/15/5 allocation cycles, SVG floor-plan CAD studio, 5-graph hierarchy, policies, verification, fees, keys, complaints, audits. |
 | **Developer Control Plane** | `/dev/*` (`devographics/*`) | `__PLATFORM__` staff only | Institution lifecycle & 10-step provisioning, approvals, 3-namespace role studio, feature flags, Database Admin Center, support grants. |
 
@@ -36,7 +36,7 @@ It separates campus operations into **three strictly isolated web experiences**:
 
     ---
 
-    Complete documentation of all **57 canonical routes**, **75 genuine Playwright screenshots** (desktop + mobile), and **6 Mermaid workflow diagrams**.
+    Complete documentation of all **59 canonical routes**, **84 genuine Playwright screenshots** using **Siddaganga Institute of Technology (SIT)** synthetic demo data (desktop + mobile), and **6 Mermaid workflow diagrams**.
 
     [:octicons-arrow-right-24: Open UI Showcase](UI_SHOWCASE.md)
 
@@ -93,19 +93,19 @@ flowchart TB
 
 ## Representative UI Screenshot Gallery
 
-| Public Gateway (`/`) | Tenant Public Portal (`/i/sit-tumkur`) |
+| Public Gateway (`/`) | Tenant Public Portal (`/i/sit`) |
 | :---: | :---: |
-| ![Platform Home Gateway](screenshots/public/home-desktop.png) | ![SIT Tumkur Public Portal](screenshots/public/institution-sit-home.png) |
+| ![Platform Home Gateway](screenshots/public/home-desktop.png) | ![Siddaganga Institute of Technology Public Portal](screenshots/public/institution-sit-home.png) |
 
 | Chief Warden — 20/15/5 Cycles (`/app/chief-warden`) | Floor-Plan CAD Studio (`/app/chief-warden/floor-plans`) |
 | :---: | :---: |
 | ![Chief Warden Allocations](screenshots/dashboard/chief-warden-allocations.png) | ![Floor-Plan CAD Studio](screenshots/workflows/chief-warden-floor-plans.png) |
 
-| Developer Control Plane (`/dev`) | Database Admin Center (`/dev/database`) |
+| Help & Guidance Center (`/help`) | Portal Not Found Card (`/i/demo`) |
 | :---: | :---: |
-| ![Developer Operations Center](screenshots/admin/dev-overview.png) | ![Database Admin Center](screenshots/admin/dev-database-overview.png) |
+| ![Help & Guidance Center](screenshots/public/help-center.png) | ![Portal Not Found Error Explanation](screenshots/states/portal-not-found-demo.png) |
 
-Browse all **75 screenshots** (including Hostel Office, Warden, Deputy Warden, Student, Dark Mode, 403/404 states, and 7 mobile `390×844` captures) in **[UI Showcase](UI_SHOWCASE.md)**.
+Browse all **84 screenshots** (including Hostel Office, Warden, Deputy Warden, Student, Developer Control Plane, Dark Mode, Help Drawer, 403/404 states, and 8 mobile `390×844` captures) in **[UI Showcase](UI_SHOWCASE.md)**.
 
 ---
 
