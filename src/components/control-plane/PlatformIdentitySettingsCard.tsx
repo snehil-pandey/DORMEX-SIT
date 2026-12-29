@@ -10,6 +10,7 @@
 
 import React, { useCallback, useEffect, useState } from 'react';
 import { RefreshCw, RotateCcw, Save } from 'lucide-react';
+import { apiClient } from '../../lib/apiClient';
 
 interface PlatformIdentitySettingsCardProps {
   csrfToken: string;
@@ -27,16 +28,6 @@ interface IdentityConfigValues {
   version: number;
   updatedAt: string | null;
   updatedByEmail: string | null;
-}
-
-async function parseJsonSafe(res: Response): Promise<Record<string, any> | null> {
-  const ct = (res.headers.get('content-type') || '').toLowerCase();
-  if (!ct.includes('application/json')) return null;
-  try {
-    return (await res.json()) as Record<string, any>;
-  } catch {
-    return null;
-  }
 }
 
 export const PlatformIdentitySettingsCard: React.FC<PlatformIdentitySettingsCardProps> = ({
@@ -63,15 +54,14 @@ export const PlatformIdentitySettingsCard: React.FC<PlatformIdentitySettingsCard
   const loadConfig = useCallback(async () => {
     setLoading(true);
     try {
-      const res = await fetch('/api/v1/developer/control-plane/platform-identity', {
-        credentials: 'include',
-      });
-      const data = await parseJsonSafe(res);
-      if (!res.ok || !data?.ok || !data.platformIdentity) {
-        onNotify(
-          'err',
-          data?.error?.message || `Unable to load platform identity settings (HTTP ${res.status}).`
-        );
+      const data = await apiClient.get<{
+        ok?: boolean;
+        platformIdentity?: Record<string, unknown>;
+        defaults?: Partial<IdentityConfigValues>;
+        error?: { message?: string };
+      }>('/api/v1/developer/control-plane/platform-identity');
+      if (!data?.ok || !data.platformIdentity) {
+        onNotify('err', data?.error?.message || 'Unable to load platform identity settings.');
         return;
       }
       const p = data.platformIdentity;
@@ -112,14 +102,13 @@ export const PlatformIdentitySettingsCard: React.FC<PlatformIdentitySettingsCard
     }
     setSaving(true);
     try {
-      const res = await fetch('/api/v1/developer/control-plane/platform-identity', {
-        method: 'PATCH',
-        credentials: 'include',
-        headers: {
-          'Content-Type': 'application/json',
-          'X-CSRF-Token': csrfToken,
-        },
-        body: JSON.stringify({
+      const data = await apiClient.patch<{
+        ok?: boolean;
+        platformIdentity?: Record<string, unknown>;
+        error?: { message?: string };
+      }>(
+        '/api/v1/developer/control-plane/platform-identity',
+        {
           productName: form.productName.trim(),
           productTagline: form.productTagline.trim(),
           logoMonogram: form.logoMonogram.trim().toUpperCase(),
@@ -129,14 +118,11 @@ export const PlatformIdentitySettingsCard: React.FC<PlatformIdentitySettingsCard
           defaultPrioritySharePct: Number(form.defaultPrioritySharePct),
           expectedVersion: form.version,
           reason: reason.trim(),
-        }),
-      });
-      const data = await parseJsonSafe(res);
-      if (!res.ok || !data?.ok) {
-        onNotify(
-          'err',
-          data?.error?.message || `Failed to save platform settings (HTTP ${res.status}).`
-        );
+        },
+        { csrfToken }
+      );
+      if (!data?.ok || !data.platformIdentity) {
+        onNotify('err', data?.error?.message || 'Failed to save platform settings.');
         return;
       }
       const p = data.platformIdentity;
@@ -156,7 +142,10 @@ export const PlatformIdentitySettingsCard: React.FC<PlatformIdentitySettingsCard
       setReason('');
       onNotify('ok', `Saved platform identity v${p.version}. Changes apply immediately on refresh.`);
     } catch (err) {
-      onNotify('err', err instanceof Error ? err.message : 'Network error saving configuration.');
+      onNotify(
+        'err',
+        err instanceof Error ? err.message : 'Network error saving configuration.'
+      );
     } finally {
       setSaving(false);
     }

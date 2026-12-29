@@ -394,7 +394,7 @@ const DEV_SECTION_GUIDES: Record<string, DevSectionMeta> = {
     prerequisites: 'Platform Owner or platform:configure_identity permission + mandatory audit reason.',
     afterAction: 'Changes save to platform/identity in Firestore and apply immediately to GET /api/auth/public-context.',
     commonErrors: 'UNKNOWN_CONFIG_KEY blocks disallowed fields. 409 CONFIG_VERSION_CONFLICT means refresh before saving.',
-    technicalNote: 'Raw environment secret values (private keys, SESSION_SECRET, CRON_SECRET) are never shown or editable here.',
+    technicalNote: 'Raw environment secret values (private keys, session signing key, and scheduled cron key) are never shown or editable here.',
   },
   security: {
     title: 'Security Controls & Rules Architecture',
@@ -402,7 +402,7 @@ const DEV_SECTION_GUIDES: Record<string, DevSectionMeta> = {
     whyYouNeedIt: 'Confirms why login works via server APIs without ever weakening Firestore security rules.',
     prerequisites: 'Platform Staff access.',
     afterAction: 'Read-only posture panel. Always keep firestore.rules and database.rules.json deny-by-default.',
-    commonErrors: 'If SESSION_SECRET is unset on Vercel, institutional cookies reset across cold starts.',
+    commonErrors: 'If the persistent session signing secret is unset on Vercel, production institutional sign-in fails closed (HTTP 503).',
     technicalNote: 'Platform cookie (dormex_fb_session) and institutional cookie (dormex_inst_session) remain strictly isolated.',
   },
 };
