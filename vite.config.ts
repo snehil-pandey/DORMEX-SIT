@@ -142,6 +142,11 @@ export default defineConfig(() => {
           if (fs.existsSync(distDir) && fs.existsSync(srcAssets)) {
             fs.cpSync(srcAssets, distAssets, {recursive: true, force: true});
           }
+          // Ensure prompt attachment files stored under public/assets/aistudio/ are never shipped in dist/
+          const distAiStudioAssets = path.resolve(distDir, 'assets/aistudio');
+          if (fs.existsSync(distAiStudioAssets)) {
+            fs.rmSync(distAiStudioAssets, {recursive: true, force: true});
+          }
         },
       },
     ],

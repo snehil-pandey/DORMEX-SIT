@@ -115,7 +115,11 @@ export function lazyWithRetry<T extends ComponentType<any>>(
 ) {
   return lazy(async () => {
     try {
-      return await factory();
+      const mod = await factory();
+      if (!mod || typeof mod !== 'object' || !('default' in mod) || !mod.default) {
+        throw new Error(`Failed to fetch dynamically imported module: ${chunkKey}`);
+      }
+      return mod;
     } catch (error) {
       if (isChunkLoadError(error)) {
         const reloaded = attemptChunkRecoveryReload(`lazy:${chunkKey}`);

@@ -322,6 +322,8 @@ export const HelpCenter: React.FC<HelpCenterProps> = ({
       <div className="relative max-w-2xl">
         <Search className="w-4 h-4 text-stone-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
         <input
+          type="search"
+          aria-label="Search guides, FAQs, errors, and glossary"
           value={searchQuery}
           onChange={(e) => setSearchQuery(e.target.value)}
           placeholder='Search guides, FAQs, errors (e.g. "demo", "JSON", "CSV", "20/15/5", "500"), or glossary...'

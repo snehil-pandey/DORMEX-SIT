@@ -143,9 +143,9 @@ export const OperationsCenterPanel: React.FC<OperationsCenterPanelProps> = ({
       {/* Header & Live Refresh */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h2 className="font-display text-lg font-bold text-slate-950 dark:text-white">
+          <h1 className="font-display text-lg font-bold text-slate-950 dark:text-white">
             Platform Operations Center
-          </h2>
+          </h1>
           <p className="text-xs text-slate-500 mt-0.5">
             Live multi-institution runtime health, migration state, readiness scores, background jobs, and security telemetry.
           </p>
@@ -293,7 +293,7 @@ export const OperationsCenterPanel: React.FC<OperationsCenterPanelProps> = ({
       <div className="border border-slate-300 dark:border-slate-800 bg-white dark:bg-slate-950">
         <div className="p-4 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3">
           <div>
-            <h3 className="font-display text-sm font-bold">Institutions Operational Readiness</h3>
+            <h2 className="font-display text-sm font-bold">Institutions Operational Readiness</h2>
             <p className="text-[11px] text-slate-500">
               Live database state across all registered institutions.
             </p>
@@ -304,11 +304,13 @@ export const OperationsCenterPanel: React.FC<OperationsCenterPanelProps> = ({
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder="Search institution or slug..."
+              aria-label="Search institution or slug"
               className="px-2.5 py-1.5 text-xs border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900"
             />
             <select
               value={stateFilter}
               onChange={(e) => setStateFilter(e.target.value)}
+              aria-label="Filter institutions by lifecycle state"
               className="px-2.5 py-1.5 text-xs font-mono border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900"
             >
               <option value="ALL">ALL STATES</option>

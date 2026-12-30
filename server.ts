@@ -3830,8 +3830,65 @@ export class ErrorOverlay extends HTMLElement {}
     } else {
       const distPath = path.resolve(process.cwd(), 'dist');
       if (fs.existsSync(distPath)) {
-        app.use(express.static(distPath));
-        app.get('*', (_req, res) => {
+        const NO_STORE_PATHS = new Set([
+          '/',
+          '/index.html',
+          '/sw.js',
+          '/registerSW.js',
+          '/manifest.webmanifest',
+        ]);
+        const STATIC_ASSET_EXT_RE =
+          /\.(?:js|mjs|cjs|css|map|json|webmanifest|woff|woff2|ttf|otf|png|jpe?g|gif|webp|avif|svg|ico|txt|xml)$/i;
+
+        app.use(
+          '/assets',
+          express.static(path.join(distPath, 'assets'), {
+            fallthrough: false,
+            setHeaders: (res) => {
+              res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+            },
+          }),
+          (err: unknown, _req: Request, res: Response, next: NextFunction) => {
+            const status =
+              typeof err === 'object' && err !== null && 'status' in err
+                ? Number((err as { status?: unknown }).status)
+                : 0;
+            if (status === 404 || status === 400) {
+              res.status(404).type('text/plain').send('Static asset not found');
+              return;
+            }
+            next(err);
+          }
+        );
+
+        app.use(
+          express.static(distPath, {
+            setHeaders: (res, filePath) => {
+              const rel = `/${path.relative(distPath, filePath).replace(/\\/g, '/')}`;
+              if (NO_STORE_PATHS.has(rel) || rel.endsWith('.html')) {
+                res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+              } else if (rel.startsWith('/assets/')) {
+                res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+              } else {
+                res.setHeader('Cache-Control', 'public, max-age=3600');
+              }
+            },
+          })
+        );
+
+        app.get('*', (req, res) => {
+          const reqPath = req.path || '/';
+          if (
+            reqPath.startsWith('/api/') ||
+            reqPath.startsWith('/assets/') ||
+            reqPath.startsWith('/.vite/') ||
+            NO_STORE_PATHS.has(reqPath) && reqPath !== '/' && reqPath !== '/index.html' ||
+            STATIC_ASSET_EXT_RE.test(reqPath)
+          ) {
+            res.status(404).type('text/plain').send('Not found');
+            return;
+          }
+          res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
           res.sendFile(path.join(distPath, 'index.html'));
         });
       }

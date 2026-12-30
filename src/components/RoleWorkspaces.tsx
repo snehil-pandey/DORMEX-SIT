@@ -327,10 +327,14 @@ export const ChiefWardenWorkspace: React.FC<CommonWorkspaceProps> = ({
                 <form onSubmit={handleCreateCycle} className="space-y-4">
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                     <div>
-                      <label className="block font-mono text-[11px] uppercase text-slate-600 dark:text-slate-400 mb-1">
+                      <label
+                        htmlFor="cw-allocation-cycle-title"
+                        className="block font-mono text-[11px] uppercase text-slate-600 dark:text-slate-400 mb-1"
+                      >
                         Allocation Cycle Title *
                       </label>
                       <input
+                        id="cw-allocation-cycle-title"
                         type="text"
                         required
                         value={cycleName}
@@ -340,10 +344,14 @@ export const ChiefWardenWorkspace: React.FC<CommonWorkspaceProps> = ({
                       />
                     </div>
                     <div>
-                      <label className="block font-mono text-[11px] uppercase text-slate-600 dark:text-slate-400 mb-1">
+                      <label
+                        htmlFor="cw-academic-session"
+                        className="block font-mono text-[11px] uppercase text-slate-600 dark:text-slate-400 mb-1"
+                      >
                         Academic Session *
                       </label>
                       <input
+                        id="cw-academic-session"
                         type="text"
                         required
                         value={academicSession}
@@ -366,9 +374,9 @@ export const ChiefWardenWorkspace: React.FC<CommonWorkspaceProps> = ({
               <div className="p-6 space-y-5">
                 <div className="flex flex-wrap items-center justify-between gap-4">
                   <div>
-                    <h3 className="font-display text-base font-bold text-slate-900 dark:text-white">
+                    <h2 className="font-display text-base font-bold text-slate-900 dark:text-white">
                       {activeCycle.name} ({activeCycle.academicSession})
-                    </h3>
+                    </h2>
                     <p className="text-xs text-slate-500 mt-0.5">
                       Max Admissions: {activeCycle.maxTotalAdmissions} · Standard Ceiling Before Release:{' '}
                       {activeCycle.standardCapBeforeRelease} · Protected Priority Reserve:{' '}

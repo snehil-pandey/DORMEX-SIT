@@ -557,20 +557,20 @@ export const DatabaseAdminPanel: React.FC<DatabaseAdminPanelProps> = ({
   const primaryKeyOfSelected = explorerData?.collection?.primaryKey || activeCollectionMeta?.primaryKey || 'id';
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h2 className="font-display text-lg font-bold text-slate-950 dark:text-white">
+    <div className="space-y-6 min-w-0">
+      <div className="flex flex-wrap items-center justify-between gap-3 min-w-0">
+        <div className="min-w-0">
+          <h1 className="font-display text-lg font-bold text-slate-950 dark:text-white">
             Database Administration Center
-          </h2>
-          <p className="text-xs text-slate-500 mt-0.5">
+          </h1>
+          <p className="text-xs text-slate-500 mt-0.5 break-words">
             Authoritative database diagnostics, normalized collection browser, safe query workbench, integrity checks, and verified snapshot restore.
           </p>
         </div>
         <button
           type="button"
           onClick={() => void loadOverviewAndSnapshots()}
-          className="px-3 py-1.5 border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-mono flex items-center gap-1.5 cursor-pointer"
+          className="px-3 py-1.5 border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-mono flex items-center gap-1.5 shrink-0 cursor-pointer"
         >
           <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
           <span>Refresh Cluster Stats</span>
@@ -591,7 +591,7 @@ export const DatabaseAdminPanel: React.FC<DatabaseAdminPanelProps> = ({
             key={tab.id}
             type="button"
             onClick={() => setSubTab(tab.id as DbSubTab)}
-            className={`px-4 py-2.5 border-b-2 transition-colors cursor-pointer ${
+            className={`px-3 sm:px-4 py-2.5 border-b-2 transition-colors cursor-pointer ${
               subTab === tab.id
                 ? 'border-blue-700 text-blue-700 dark:text-blue-400 font-bold'
                 : 'border-transparent text-slate-500 hover:text-slate-900 dark:hover:text-white'
@@ -604,48 +604,48 @@ export const DatabaseAdminPanel: React.FC<DatabaseAdminPanelProps> = ({
 
       {/* 1. CLUSTER OVERVIEW */}
       {subTab === 'overview' && (
-        <div className="space-y-6 text-xs">
-          <div className="grid grid-cols-2 lg:grid-cols-4 border border-slate-300 dark:border-slate-800 bg-white dark:bg-slate-950 divide-y lg:divide-y-0 lg:divide-x divide-slate-200 dark:divide-slate-800">
-            <div className="p-4">
+        <div className="space-y-6 text-xs min-w-0">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 border border-slate-300 dark:border-slate-800 bg-white dark:bg-slate-950 divide-y lg:divide-y-0 lg:divide-x divide-slate-200 dark:divide-slate-800 min-w-0">
+            <div className="p-4 min-w-0">
               <div className="font-mono text-[10px] uppercase text-slate-500">
                 {overview?.connection?.provider === 'firebase_firestore'
                   ? 'Firestore Connection'
                   : 'Database Connection'}
               </div>
-              <div className="font-mono text-sm font-bold mt-1">
+              <div className="font-mono text-sm font-bold mt-1 break-words">
                 {overview?.connection?.connected ? 'CONNECTED' : 'UNCONFIGURED'}
               </div>
-              <div className="font-mono text-[10px] text-slate-500 mt-1">
+              <div className="font-mono text-[10px] text-slate-500 mt-1 break-words">
                 {overview?.connection?.provider === 'firebase_firestore'
                   ? `DB ${overview?.connection?.firestoreDatabaseId || '—'} · ${overview?.connection?.schemaVersion || 'firebase_v1'}`
                   : `Schema ${overview?.connection?.schemaVersion || '—'} · Pool ${overview?.connection?.minPoolSize ?? 0}–${overview?.connection?.maxPoolSize ?? 0}`}
               </div>
             </div>
-            <div className="p-4">
+            <div className="p-4 min-w-0">
               <div className="font-mono text-[10px] uppercase text-slate-500">Normalized Collections</div>
               <div className="font-mono text-xl font-bold tabular-nums mt-1">
                 {overview?.dbStats?.collectionsCount ?? 0}
               </div>
-              <div className="font-mono text-[10px] text-slate-500 mt-1 tabular-nums">
+              <div className="font-mono text-[10px] text-slate-500 mt-1 tabular-nums break-words">
                 {overview?.dbStats?.totalDocuments ?? 0} total docs · {overview?.dbStats?.totalIndexes ?? 0} indexes
               </div>
             </div>
-            <div className="p-4">
+            <div className="p-4 min-w-0">
               <div className="font-mono text-[10px] uppercase text-slate-500">Storage &amp; Index Footprint</div>
               <div className="font-mono text-xl font-bold tabular-nums mt-1">
                 {formatBytes(overview?.dbStats?.dataSizeBytes)}
               </div>
-              <div className="font-mono text-[10px] text-slate-500 mt-1 tabular-nums">
+              <div className="font-mono text-[10px] text-slate-500 mt-1 tabular-nums break-words">
                 Disk {formatBytes(overview?.dbStats?.storageSizeBytes)} · Indexes{' '}
                 {formatBytes(overview?.dbStats?.indexSizeBytes)}
               </div>
             </div>
-            <div className="p-4">
+            <div className="p-4 min-w-0">
               <div className="font-mono text-[10px] uppercase text-slate-500">Evidence Object Store</div>
               <div className="font-mono text-xl font-bold tabular-nums mt-1">
                 {overview?.objectStoreSummary?.fileCount ?? overview?.gridFsSummary?.fileCount ?? 0} files
               </div>
-              <div className="font-mono text-[10px] text-slate-500 mt-1 tabular-nums">
+              <div className="font-mono text-[10px] text-slate-500 mt-1 tabular-nums break-words">
                 {formatBytes(overview?.objectStoreSummary?.totalBytes ?? overview?.gridFsSummary?.totalBytes)} ·{' '}
                 {overview?.objectStoreSummary?.metadataRecordCount ?? overview?.gridFsSummary?.metadataRecordCount ?? 0}{' '}
                 meta rows
@@ -661,11 +661,12 @@ export const DatabaseAdminPanel: React.FC<DatabaseAdminPanelProps> = ({
           )}
 
           {/* Collections Table */}
-          <div className="border border-slate-300 dark:border-slate-800 bg-white dark:bg-slate-950 overflow-x-auto">
-            <div className="px-4 py-3 bg-slate-50 dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 font-mono text-[10px] uppercase text-slate-500 flex items-center justify-between">
-              <span>Collection Catalog &amp; Active Schema Validators</span>
-              <Database className="w-3.5 h-3.5 text-blue-700" />
+          <div className="w-full max-w-full min-w-0 border border-slate-300 dark:border-slate-800 bg-white dark:bg-slate-950">
+            <div className="px-4 py-3 bg-slate-50 dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 font-mono text-[10px] uppercase text-slate-500 flex items-center justify-between gap-2">
+              <span className="truncate">Collection Catalog &amp; Active Schema Validators</span>
+              <Database className="w-3.5 h-3.5 text-blue-700 shrink-0" />
             </div>
+            <div className="w-full max-w-full overflow-x-auto">
             <table className="w-full text-left border-collapse">
               <thead>
                 <tr className="border-b border-slate-200 dark:border-slate-800 font-mono text-[10px] uppercase text-slate-500">
@@ -719,6 +720,7 @@ export const DatabaseAdminPanel: React.FC<DatabaseAdminPanelProps> = ({
                 ))}
               </tbody>
             </table>
+            </div>
           </div>
 
           {/* Applied Migrations */}

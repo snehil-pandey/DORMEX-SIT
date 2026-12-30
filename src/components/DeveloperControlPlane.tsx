@@ -889,18 +889,20 @@ export const DeveloperControlPlane: React.FC<DeveloperControlPlaneProps> = ({
           <button
             type="button"
             onClick={() => setShowHelpDrawer(true)}
-            className="px-3 py-1.5 rounded-md border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-xs font-medium text-[#1E3A8A] dark:text-blue-400 hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
+            aria-label="Help and Documentation"
+            className="px-2.5 sm:px-3 py-1.5 rounded-md border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-xs font-medium text-[#1E3A8A] dark:text-blue-400 hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
           >
             <HelpCircle className="w-3.5 h-3.5" />
-            <span>Help &amp; Docs</span>
+            <span className="hidden sm:inline">Help &amp; Docs</span>
           </button>
           <button
             type="button"
             onClick={() => void loadDeveloperData()}
-            className="px-3 py-1.5 rounded-md border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
+            aria-label="Refresh developer data"
+            className="px-2.5 sm:px-3 py-1.5 rounded-md border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${loadingData ? 'animate-spin' : ''}`} />
-            <span>Refresh</span>
+            <span className="hidden sm:inline">Refresh</span>
           </button>
         </div>
       }
@@ -911,7 +913,7 @@ export const DeveloperControlPlane: React.FC<DeveloperControlPlaneProps> = ({
         </div>
       }
     >
-      <div className="space-y-6">
+      <div className="space-y-6 min-w-0 max-w-full">
         {routeNotFoundPath ? (
           <RouteNotFoundView
             path={routeNotFoundPath}

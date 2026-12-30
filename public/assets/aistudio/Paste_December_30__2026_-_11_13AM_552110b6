@@ -1,0 +1,886 @@
+# DORMEX — Complete Application Quality, Functional Verification, Performance, Responsiveness, Security & Scalability Audit
+
+## Mission
+
+I do not want another test-suite-only verification.
+
+I want you to establish whether DORMEX actually works as a complete application from the perspective of real users, across all roles, pages, workflows, screen sizes, application states and backend interactions.
+
+Previous reports have repeatedly stated that builds, type checks and automated tests passed, while actual production application failures continued to appear.
+
+Examples include:
+- Missing JavaScript chunks.
+- CSS assets returning incorrect MIME types.
+- Broken dynamic imports.
+- Login and institution slug issues.
+- Configuration and navigation failures.
+- Potential discrepancies between locally passing tests and actual deployed behaviour.
+
+This must change.
+
+Conduct a comprehensive, evidence-driven audit of the entire existing application. Identify defects, reproduce them, fix confirmed defects, and verify the fixes through actual application execution.
+
+The objective is to make DORMEX reliable, fast, responsive, secure, maintainable and ready to scale.
+
+**Do not equate passing unit tests with a functioning application.**
+
+---
+
+# PHASE 1 — Understand and inventory the entire application
+
+Before testing, inspect the complete existing codebase.
+
+Build a comprehensive inventory covering:
+
+### A. Application structure
+- All routes and nested routes.
+- All pages and workspaces.
+- All components and reusable UI elements.
+- All forms and input controls.
+- All buttons, links, menus, dropdowns and dialogs.
+- All modals, popovers, tabs, tables and filters.
+- All conditional rendering and role-dependent interfaces.
+- All loading, empty, error, success and disabled states.
+- All API endpoints and their consumers.
+- All database collections and relevant data models.
+- All authentication and authorization flows.
+- All realtime listeners and notification workflows.
+- All scheduled jobs and background operations, if present.
+- All integrations and external dependencies.
+
+### B. Feature inventory
+
+Identify every feature available to:
+
+1. Platform Owner.
+2. Platform Developer.
+3. Institution Admin.
+4. Institution Staff.
+5. Students.
+
+Also identify shared and public functionality.
+
+Create a traceable inventory mapping:
+
+`Role → Route → Component → Feature → API → Data source → Expected behaviour → Test coverage`
+
+Do not overlook small features.
+
+Examples:
+- An individual checkbox.
+- A conditional form field.
+- A disabled button.
+- A password visibility toggle.
+- A search clear button.
+- A pagination control.
+- A confirmation dialog.
+- A sorting option.
+- A tooltip.
+- A notification dismissal action.
+- A file upload preview.
+- A navigation back button.
+
+Every interactive element must have a defined, meaningful behaviour.
+
+Do not invent expected functionality. Derive it from the existing implementation, product requirements and actual application workflows. Record ambiguous or incomplete requirements separately.
+
+---
+
+# PHASE 2 — Execute the actual application
+
+This is one of the most important phases.
+
+Use real browser-based application testing wherever the available environment supports it.
+
+Do not restrict verification to:
+- Unit tests.
+- Mocked API responses.
+- Static source inspection.
+- TypeScript checks.
+- Build success.
+- Component snapshots.
+
+Actually launch the application and interact with it.
+
+Use existing browser automation infrastructure if available. If Playwright or an equivalent tool is already installed, use it. If it is not available, evaluate whether adding a suitable test-only dependency is justified.
+
+Do not claim browser testing occurred if only source code was inspected.
+
+### Test the entire application
+
+For every route:
+
+1. Navigate to it directly.
+2. Navigate to it through the application's UI.
+3. Refresh the page.
+4. Test browser back and forward navigation.
+5. Test unauthenticated access.
+6. Test authorized access.
+7. Test unauthorized access.
+8. Test loading and data retrieval.
+9. Test empty states.
+10. Test failure and recovery states.
+11. Test page rendering after data changes.
+12. Test whether state remains correct after navigation.
+
+Check for:
+- Blank screens.
+- Uncaught exceptions.
+- Failed network requests.
+- Missing assets.
+- Incorrect HTTP status codes.
+- Incorrect MIME types.
+- Failed dynamic imports.
+- Broken route transitions.
+- Infinite loading.
+- Stale information.
+- Duplicate submissions.
+- Unexpected page reloads.
+- Incorrect redirects.
+- Hydration or rendering inconsistencies, if applicable.
+
+Capture screenshots and browser console/network evidence for failures.
+
+---
+
+# PHASE 3 — Functional testing of every feature
+
+Test every identified feature rather than selecting only the major workflows.
+
+For each interactive feature, test:
+
+- Normal valid input.
+- Empty input.
+- Missing required input.
+- Invalid input.
+- Boundary values.
+- Maximum permitted input.
+- Unexpected input.
+- Repeated clicks.
+- Rapid interactions.
+- Double submission.
+- Cancellation.
+- Network interruption.
+- Server errors.
+- Unauthorized attempts.
+- Expired sessions.
+- Refresh during operation.
+- Navigation during operation.
+
+### Conditional logic
+
+Pay particular attention to every important conditional branch.
+
+For example:
+
+- `if/else` conditions.
+- Role-based rendering.
+- Permission checks.
+- Institution lifecycle conditions.
+- Form validation conditions.
+- Empty versus populated datasets.
+- Optional versus required configuration.
+- Loading versus completed requests.
+- Online versus offline states.
+- Success versus failure responses.
+
+Verify both sides of each meaningful condition.
+
+Do not merely check that a condition exists in source code. Exercise the actual behaviour.
+
+Where exhaustive combinations are impractical, use branch coverage, decision tables and risk-based test selection. Clearly document any untested combinations.
+
+### Forms
+
+Test all forms for:
+- Correct validation.
+- Correct error messages.
+- Correct focus behaviour.
+- Keyboard accessibility.
+- Data preservation after validation failures.
+- Correct submission behaviour.
+- Protection against duplicate submissions.
+- Correct success feedback.
+- Correct backend persistence.
+- Correct cancellation and reset behaviour.
+
+### CRUD workflows
+
+Where supported, test complete create, read, update and delete lifecycles.
+
+Verify that changes persist after refresh and that different authorized users see the appropriate updated data.
+
+Verify that prohibited changes remain prohibited.
+
+---
+
+# PHASE 4 — Real end-to-end user journeys
+
+Test complete journeys rather than isolated components.
+
+At minimum, cover the following.
+
+### Platform Owner
+
+- Initial ownership/bootstrap flow.
+- Sign-in and session restoration.
+- Platform dashboard.
+- Institution creation.
+- Institution approval and lifecycle management.
+- Institution configuration.
+- Platform identity and branding changes.
+- Platform staff management.
+- Protected ownership behaviour.
+- Platform-level diagnostics.
+- Configuration audit history.
+- Logout and reauthentication.
+
+### Platform Developer
+
+- Authentication.
+- Access restrictions.
+- Authorized platform operations.
+- Attempted owner privilege escalation.
+- Developer configuration.
+- Diagnostics and support workflows.
+
+### Institution Admin
+
+- Institution-specific login.
+- Institution setup and provisioning.
+- Hostel and room configuration.
+- Staff management.
+- Configurable roles and permissions.
+- Student import and validation.
+- Institution settings.
+- Operational workflows.
+- Reporting and administrative views.
+
+### Institution Staff
+
+- Role-specific login.
+- Assigned operational permissions.
+- Student and hostel operations.
+- Complaints and other supported workflows.
+- Notifications.
+- Unauthorized action handling.
+
+### Student
+
+- Institution slug entry.
+- Authentication.
+- Session restoration.
+- Dashboard.
+- Profile and account details.
+- Room/hostel information.
+- Complaints and supported requests.
+- Notifications.
+- Logout.
+
+Only test workflows that actually exist or are explicitly specified. Mark missing functionality rather than pretending it works.
+
+---
+
+# PHASE 5 — Backend and data integrity verification
+
+The UI can appear to work while the underlying data is incorrect.
+
+Verify actual backend behaviour.
+
+### API verification
+
+For every API endpoint, inspect:
+
+- HTTP method.
+- Request validation.
+- Response schema.
+- Status codes.
+- Authentication.
+- Authorization.
+- Tenant isolation.
+- Error handling.
+- Idempotency where appropriate.
+- Data persistence.
+- Concurrency behaviour.
+
+Test both successful and unsuccessful requests.
+
+Ensure the frontend handles:
+- JSON responses.
+- Plain-text errors.
+- HTML error pages.
+- Empty responses.
+- Malformed responses.
+- Timeouts.
+- Network failures.
+- 4xx errors.
+- 5xx errors.
+
+No unexpected response should crash the application through an unhandled parsing or rendering exception.
+
+### Firebase verification
+
+Preserve the current architecture:
+
+- Firestore is the canonical persistent application database.
+- RTDB is used for appropriate realtime/transient operations.
+- Firebase Authentication remains the authentication provider.
+
+Verify:
+- Real database reads and writes.
+- Tenant isolation.
+- Correct security rule behaviour.
+- Server-side authorization.
+- Realtime updates.
+- Listener cleanup.
+- Offline/reconnection behaviour where supported.
+- Data consistency.
+- Concurrent updates.
+- Duplicate event handling.
+
+Do not weaken Firestore or RTDB rules to make a test pass.
+
+Do not use production data for destructive tests.
+
+Use an isolated test environment and synthetic records for integration tests. Never delete or overwrite existing production records as part of testing.
+
+Explicitly distinguish mocked tests, static checks, isolated integration tests and actual production smoke tests.
+
+---
+
+# PHASE 6 — Security and permission audit
+
+Perform a complete security review.
+
+Test:
+
+- Authentication bypass.
+- Authorization bypass.
+- IDOR (accessing another user's or institution's resources by changing identifiers).
+- Cross-tenant data leakage.
+- Privilege escalation.
+- Role assignment abuse.
+- Permission delegation abuse.
+- Platform Owner protection.
+- Session fixation.
+- Session expiry.
+- CSRF.
+- XSS.
+- Injection vulnerabilities.
+- Unsafe file uploads.
+- CSV/Excel import attacks.
+- Sensitive information leakage.
+- API rate limiting.
+- Brute-force protections.
+- Error information disclosure.
+- Insecure redirects.
+- Cookie security.
+- WebSocket/realtime authorization.
+- Dependency vulnerabilities.
+- Secret exposure in frontend bundles and logs.
+
+Check that the backend independently enforces authorization.
+
+Hiding a button in the frontend is not authorization.
+
+Verify that no user-controlled request can grant platform permissions, change protected ownership, bypass tenant boundaries or modify protected audit/security records.
+
+Do not perform destructive security testing against production.
+
+Produce a separate security findings report with severity, evidence and remediation.
+
+---
+
+# PHASE 7 — Responsiveness and cross-device testing
+
+I want the entire application to be genuinely responsive, not merely visually compressed.
+
+Inspect every page and every major interaction.
+
+Test representative viewport sizes:
+
+| Device class | Viewport |
+|---|---|
+| Small mobile | 320 × 568 |
+| Standard mobile | 375 × 667 |
+| Large mobile | 430 × 932 |
+| Small tablet | 600 × 960 |
+| Tablet | 768 × 1024 |
+| Large tablet | 1024 × 1366 |
+| Laptop | 1280 × 720 |
+| Desktop | 1440 × 900 |
+| Large desktop | 1920 × 1080 |
+
+Also test landscape orientation on mobile and tablet.
+
+### Check every relevant element
+
+- Navigation and menus.
+- Headers and footers.
+- Forms and input fields.
+- Tables.
+- Dialogs and modals.
+- Cards and data visualizations.
+- Sidebars.
+- Dropdowns and popovers.
+- Tooltips.
+- Buttons.
+- Empty states.
+- Error messages.
+- Loading indicators.
+- Long content.
+- Large datasets.
+- Text wrapping.
+
+Look for:
+
+- Horizontal overflow.
+- Content clipping.
+- Overlapping elements.
+- Unreachable buttons.
+- Tiny touch targets.
+- Incorrect modal positioning.
+- Text that becomes unreadable.
+- Broken tables.
+- Unusable navigation.
+- Layout shifts.
+- Excessive scrolling.
+- Incorrect sticky/fixed positioning.
+- Keyboard and focus issues.
+
+Do not fix responsiveness by simply hiding information or reducing everything in size.
+
+Use appropriate layouts for each device class.
+
+Verify that functionality is preserved at every breakpoint.
+
+---
+
+# PHASE 8 — Performance and optimisation
+
+I want the application to feel fast, including small interactions.
+
+Audit both frontend and backend performance.
+
+### Frontend
+
+Investigate:
+
+- Initial JavaScript bundle size.
+- CSS bundle size.
+- Lazy-loaded chunk size.
+- Unnecessary dependencies.
+- Unnecessary re-renders.
+- Expensive calculations.
+- Long-running effects.
+- Memory leaks.
+- Unnecessary event listeners.
+- Excessive animation work.
+- Large images and unoptimised media.
+- Layout shifts.
+- Blocking resources.
+- Unnecessary network requests.
+- Excessive client-side data processing.
+
+Ensure lazy loading works reliably and does not introduce broken navigation or missing chunks.
+
+### Backend
+
+Investigate:
+
+- Slow API endpoints.
+- Unnecessary database reads.
+- Repeated reads.
+- N+1 query patterns.
+- Full collection scans.
+- Missing or unsuitable indexes.
+- Large response payloads.
+- Inefficient pagination.
+- Unnecessary realtime listeners.
+- Duplicate background operations.
+- Poor timeout and retry behaviour.
+- Lack of caching where caching is appropriate.
+
+Do not introduce caching where it can cause stale authorization, cross-tenant leakage or incorrect operational data.
+
+### Performance measurements
+
+Measure actual behaviour rather than guessing.
+
+Use Core Web Vitals where browser tooling supports them:
+
+- LCP (Largest Contentful Paint).
+- INP (Interaction to Next Paint).
+- CLS (Cumulative Layout Shift).
+
+Also measure:
+- Initial page load.
+- Route transition.
+- Time to interactive readiness.
+- API response latency.
+- Realtime update delay.
+- Bundle size.
+- Memory usage during extended sessions.
+
+Use the following as initial targets, not fabricated results:
+
+- LCP: 2.5 seconds or less.
+- INP: 200 ms or less.
+- CLS: 0.1 or less.
+
+Record the test device, network conditions and methodology. Do not claim these targets are met without measurements.
+
+Optimise the actual bottlenecks without sacrificing correctness, accessibility or maintainability.
+
+---
+
+# PHASE 9 — Reliability and failure recovery
+
+Test what happens when the application encounters real-world problems.
+
+Simulate or safely reproduce:
+
+- Slow network.
+- Offline connection.
+- Reconnection.
+- API timeout.
+- Backend 500 response.
+- Firebase unavailable.
+- Expired authentication.
+- Invalid session.
+- Partial data failure.
+- Missing static asset.
+- Failed lazy import.
+- Duplicate request.
+- Interrupted file upload.
+- Concurrent updates.
+- Browser refresh during an operation.
+
+Ensure the application:
+- Provides understandable feedback.
+- Does not silently lose user data.
+- Does not create duplicate records.
+- Does not enter infinite loading states.
+- Recovers when recovery is possible.
+- Gives users an appropriate next action.
+- Preserves security when a request fails.
+
+Audit error boundaries and loading-state handling across the application.
+
+---
+
+# PHASE 10 — Accessibility and usability
+
+Check WCAG 2.2 AA as the accessibility target.
+
+Inspect:
+- Semantic HTML.
+- Keyboard navigation.
+- Focus visibility.
+- Focus management in dialogs.
+- Accessible labels.
+- Screen-reader descriptions.
+- Colour contrast.
+- Error announcements.
+- Form validation feedback.
+- Touch target sizing.
+- Reduced-motion support.
+- Logical heading structure.
+
+Also conduct practical usability checks.
+
+Can a first-time user understand:
+- Where they are?
+- What the current page does?
+- What action they should take?
+- Why an action is unavailable?
+- What happened after an action?
+- How to recover from an error?
+
+Audit the actual Help Center, FAQs, walkthroughs, tooltips and contextual guides against the real implementation.
+
+Do not retain guidance that describes nonexistent or outdated functionality.
+
+---
+
+# PHASE 11 — Production and deployment verification
+
+Specifically audit the Vercel deployment pipeline.
+
+Verify:
+- Correct production build.
+- Correct output directory.
+- Static asset completeness.
+- Correct JavaScript and CSS MIME types.
+- Correct cache headers.
+- Dynamic import reliability.
+- SPA route handling.
+- API route handling.
+- Environment variable validation.
+- Firebase production target.
+- Session persistence.
+- Deployment consistency.
+
+Use the stable production domain:
+
+`https://dormex-sit-five.vercel.app`
+
+Do not assume that a successful local build proves a successful production deployment.
+
+Verify actual deployed resources through HTTP requests and browser execution.
+
+Test direct navigation to routes and refreshing those routes.
+
+Do not expose secrets or personal data in test reports.
+
+---
+
+# PHASE 12 — Database and application scalability assessment
+
+IMPORTANT: This phase is an assessment and documentation task only.
+
+I want you to think ahead about how DORMEX should scale as more institutions, students, staff, rooms, requests, realtime events and concurrent users are added.
+
+Do not implement speculative infrastructure or make architectural migrations as part of this task.
+
+Evaluate the existing architecture and document future improvements.
+
+### Assess the following
+
+1. Firestore data modelling and collection structure.
+2. Tenant isolation and query patterns.
+3. Indexing strategy.
+4. Pagination and large datasets.
+5. Read/write costs.
+6. Realtime listener scalability.
+7. RTDB usage and data lifecycle.
+8. Notification architecture and delivery.
+9. Background processing.
+10. File storage and upload architecture.
+11. API rate limiting and traffic handling.
+12. Serverless cold starts and concurrency.
+13. Session architecture.
+14. Caching opportunities.
+15. Audit-log growth and retention.
+16. Database backup and recovery.
+17. Monitoring and observability.
+18. Automated deployment and rollback.
+19. Dependency and supply-chain security.
+20. Disaster recovery and business continuity.
+
+### Think about future capabilities
+
+Evaluate whether DORMEX may eventually benefit from:
+
+- Firebase Cloud Functions or other background workers.
+- Cloud Tasks or a queue-based architecture.
+- Cloud Storage for documents and imports.
+- FCM for reliable push notifications.
+- Redis or another cache, if justified.
+- Centralised structured logging.
+- Error monitoring.
+- Performance monitoring.
+- Automated backups and tested restoration.
+- Read-model optimisation.
+- Data archival and retention policies.
+- Load and stress testing infrastructure.
+- Dedicated staging environments.
+- More advanced tenant-level observability.
+
+These are possibilities to evaluate, not instructions to install everything.
+
+For every proposed improvement, document:
+
+- Current limitation.
+- Why it matters.
+- Evidence that it is needed.
+- Expected benefit.
+- Operational and financial cost.
+- Complexity.
+- Security implications.
+- When it should be introduced.
+- Priority: Immediate, Near-term, Later or Not Currently Needed.
+
+Do not recommend infrastructure simply because it is popular.
+
+The goal is to make DORMEX scale economically and reliably, without unnecessary complexity.
+
+---
+
+# PHASE 13 — Fix defects and verify again
+
+After completing the initial audit:
+
+1. Consolidate all confirmed defects.
+2. Assign severity and priority.
+3. Identify root causes.
+4. Fix confirmed defects in the existing architecture.
+5. Add regression tests for each fixed defect.
+6. Rerun affected functional workflows.
+7. Rerun complete end-to-end tests.
+8. Rerun responsive checks.
+9. Rerun performance measurements.
+10. Verify the actual application again.
+
+Do not change working functionality unnecessarily.
+
+Do not silently remove features to make tests pass.
+
+Do not weaken security requirements.
+
+Do not replace real implementations with mocks.
+
+Do not mark a feature as fixed just because its test passes.
+
+If a defect cannot be safely fixed in this task, document it with its reproduction steps and impact.
+
+---
+
+# PHASE 14 — Required documentation and deliverables
+
+Create a dedicated documentation directory, following the existing project's documentation conventions.
+
+Produce the following documents:
+
+### 1. `APPLICATION_QUALITY_AUDIT.md`
+
+Complete application inventory, tested routes, features, workflows and overall findings.
+
+### 2. `FUNCTIONAL_TEST_MATRIX.md`
+
+A traceable matrix of features, roles, conditions, expected behaviour, actual results and test coverage.
+
+### 3. `END_TO_END_TEST_REPORT.md`
+
+Real browser workflows, screenshots where possible, console/network evidence, failures and results.
+
+### 4. `RESPONSIVENESS_AUDIT.md`
+
+Viewport-by-viewport results, layout problems, screenshots and fixes.
+
+### 5. `PERFORMANCE_AUDIT.md`
+
+Measured performance, bottlenecks, optimisation performed and remaining opportunities.
+
+### 6. `SECURITY_AUDIT.md`
+
+Security findings, evidence, severity, remediation and remaining risks.
+
+Do not include secrets, tokens or personal information.
+
+### 7. `RELIABILITY_AUDIT.md`
+
+Failure scenarios, recovery behaviour and verified results.
+
+### 8. `SCALABILITY_ROADMAP.md`
+
+Future architectural improvements, prioritisation, triggers, trade-offs and estimated operational impact.
+
+This document must remain advisory. Do not implement its speculative recommendations.
+
+### 9. `REMAINING_ISSUES.md`
+
+Every known unresolved issue, with:
+- Severity.
+- Affected role and feature.
+- Reproduction steps.
+- Root cause, if known.
+- User impact.
+- Recommended resolution.
+- Verification status.
+
+### 10. `RELEASE_READINESS_REPORT.md`
+
+Final release assessment with a clear status for each category.
+
+---
+
+# PHASE 15 — Evidence and honest reporting
+
+This is mandatory.
+
+For every verification claim, distinguish between:
+
+- Source-code inspection.
+- Static analysis.
+- Unit testing.
+- Component testing.
+- API integration testing.
+- Browser-based end-to-end testing.
+- Responsive browser testing.
+- Performance measurement.
+- Security testing.
+- Actual deployed-production testing.
+
+Record:
+- Exact commands.
+- Test environment.
+- Test date.
+- Number of tests.
+- Passed and failed tests.
+- Skipped tests.
+- Coverage results.
+- Browser and viewport.
+- Evidence of actual application execution.
+
+Do not fabricate screenshots, performance numbers, successful workflows or deployment results.
+
+Do not describe a mocked test as a real integration test.
+
+Do not describe a static security check as a complete penetration test.
+
+Do not report a feature as verified if its actual workflow could not be exercised.
+
+If browser automation, production credentials or external infrastructure are unavailable, state exactly what could not be verified and provide the remaining manual verification steps.
+
+---
+
+# FINAL ACCEPTANCE CRITERIA
+
+DORMEX must not be declared production-ready simply because its build and test suites pass.
+
+The audit must establish that:
+
+1. All existing application routes load and behave correctly.
+2. Every identified interactive feature has been tested.
+3. Important conditional branches behave correctly.
+4. Complete user journeys work for all supported roles.
+5. Authentication and authorization are enforced by the backend.
+6. Cross-institution data access is prevented.
+7. Data operations persist correctly.
+8. The application handles failures without crashing or losing data unexpectedly.
+9. All pages are usable across the defined viewport sizes.
+10. No critical console errors or failed required asset requests remain.
+11. Performance has been measured and bottlenecks addressed.
+12. Accessibility issues have been assessed and prioritised.
+13. Existing security controls remain intact.
+14. Production deployment behaviour has been verified.
+15. Future scaling opportunities are documented without implementing speculative infrastructure.
+16. All unresolved issues are explicitly documented.
+
+Use a severity-based release gate:
+
+- **P0 — Critical:** Security breach, data loss, application-wide outage or severe tenant isolation failure. Release blocked.
+- **P1 — High:** Core workflow failure, authentication failure, major broken functionality or severe responsiveness/performance issue. Release blocked.
+- **P2 — Medium:** Significant usability or secondary feature defects. Must be documented and have an agreed resolution.
+- **P3 — Low:** Minor cosmetic or non-blocking improvements.
+
+A zero-known-defect result must never be fabricated. State the actual level of coverage and residual risk.
+
+## Final instruction
+
+Work systematically, not superficially.
+
+I want you to investigate the entire existing application, execute real workflows, identify actual failures, fix confirmed defects and verify the results again.
+
+Do not stop after generating a test suite.
+
+Do not stop after a successful build.
+
+Do not stop after a passing test report.
+
+The application itself must be exercised and observed.
+
+The final deliverable should give me a defensible answer to this question:
+
+**If real students, staff, institution administrators and platform administrators start using DORMEX, what have we actually verified, what can still go wrong, and what must be improved before the application can reliably scale?**

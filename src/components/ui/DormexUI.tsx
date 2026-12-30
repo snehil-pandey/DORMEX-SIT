@@ -77,20 +77,20 @@ export const PublicTopBar: React.FC<PublicTopBarProps> = ({
 
   return (
     <header className="sticky top-0 z-30 border-b border-stone-200 dark:border-slate-800 bg-[#FBF9F5]/95 dark:bg-[#0B1120]/95 backdrop-blur-sm">
-      <div className="max-w-[1360px] mx-auto px-5 sm:px-8 lg:px-10 h-16 flex items-center justify-between gap-8">
+      <div className="max-w-[1360px] mx-auto px-4 sm:px-6 lg:px-10 h-16 flex items-center justify-between gap-3 sm:gap-6">
         {/* Zone 1: Single-element Brand Wordmark */}
         <button
           type="button"
           onClick={() => onNavigate(brandPath)}
-          className="font-serif text-xl font-medium tracking-tight text-stone-950 dark:text-white whitespace-nowrap truncate max-w-[190px] sm:max-w-none cursor-pointer"
+          className="font-serif text-lg sm:text-xl font-medium tracking-tight text-stone-950 dark:text-white whitespace-nowrap truncate min-w-0 max-w-[165px] sm:max-w-[300px] lg:max-w-none cursor-pointer py-1.5"
         >
           {brandName}
         </button>
 
-        {/* Zone 2: Clean Single-Line Nav Links (Identical across Desktop & Mobile) */}
+        {/* Zone 2: Clean Single-Line Nav Links (Shown at lg+ so 768px tablets never clip) */}
         <nav
           aria-label="Primary navigation"
-          className="hidden md:flex items-center gap-7 text-sm font-medium text-stone-600 dark:text-stone-300"
+          className="hidden lg:flex items-center gap-6 text-sm font-medium text-stone-600 dark:text-stone-300"
         >
           {navLinks.map((link) => (
             <button
@@ -98,9 +98,9 @@ export const PublicTopBar: React.FC<PublicTopBarProps> = ({
               type="button"
               onClick={() => onNavigate(link.path)}
               aria-current={link.active ? 'page' : undefined}
-              className={`relative py-1 whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+              className={`relative py-2 whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
                 link.active
-                  ? 'text-stone-950 dark:text-white font-semibold after:absolute after:left-0 after:right-0 after:-bottom-[21px] after:h-[2px] after:bg-[#1E3A8A] dark:after:bg-blue-400'
+                  ? 'text-stone-950 dark:text-white font-semibold after:absolute after:left-0 after:right-0 after:-bottom-[17px] after:h-[2px] after:bg-[#1E3A8A] dark:after:bg-blue-400'
                   : 'hover:text-stone-950 dark:hover:text-white'
               }`}
             >
@@ -109,13 +109,14 @@ export const PublicTopBar: React.FC<PublicTopBarProps> = ({
           ))}
         </nav>
 
-        {/* Zone 3: Single Primary Action (+ Mobile Menu Toggle on small viewports) */}
-        <div className="flex items-center gap-2 shrink-0">
+        {/* Zone 3: Single Primary Action (+ Mobile Menu Toggle on small & tablet viewports) */}
+        <div className="flex items-center gap-2 shrink-0 min-w-0">
           <button
             type="button"
             onClick={onPrimaryAction}
             style={accentColorHex ? { backgroundColor: accentColorHex } : undefined}
-            className="px-4 py-2 rounded-md bg-[#1E3A8A] hover:bg-[#172D6B] text-white text-xs sm:text-sm font-medium whitespace-nowrap shrink-0 cursor-pointer"
+            className="px-3 sm:px-4 py-2 rounded-md bg-[#1E3A8A] hover:bg-[#172D6B] text-white text-xs sm:text-sm font-medium whitespace-nowrap truncate max-w-[148px] sm:max-w-none cursor-pointer"
+            title={primaryActionLabel}
           >
             {primaryActionLabel}
           </button>
@@ -125,16 +126,16 @@ export const PublicTopBar: React.FC<PublicTopBarProps> = ({
             onClick={() => setMobileMenuOpen((prev) => !prev)}
             aria-label={mobileMenuOpen ? 'Close menu' : 'Open navigation menu'}
             aria-expanded={mobileMenuOpen}
-            className="md:hidden inline-flex items-center justify-center h-10 w-10 rounded-md border border-stone-300 dark:border-slate-700 text-stone-700 dark:text-stone-200 cursor-pointer"
+            className="lg:hidden inline-flex items-center justify-center h-10 w-10 rounded-md border border-stone-300 dark:border-slate-700 text-stone-700 dark:text-stone-200 shrink-0 cursor-pointer"
           >
             {mobileMenuOpen ? <X className="h-4 w-4" /> : <Menu className="h-4 w-4" />}
           </button>
         </div>
       </div>
 
-      {/* Responsive Mobile Navigation Panel */}
+      {/* Responsive Mobile & Tablet Navigation Panel */}
       {mobileMenuOpen && (
-        <div className="md:hidden border-t border-stone-200 dark:border-slate-800 bg-[#FBF9F5] dark:bg-[#0B1120] px-5 py-4 space-y-1">
+        <div className="lg:hidden border-t border-stone-200 dark:border-slate-800 bg-[#FBF9F5] dark:bg-[#0B1120] px-5 py-4 space-y-1">
           {navLinks.map((link) => (
             <button
               key={link.path}
@@ -172,21 +173,22 @@ export const Breadcrumbs: React.FC<{
   items: BreadcrumbItem[];
   onNavigate?: (path: string) => void;
 }> = ({ items, onNavigate }) => {
-  if (!items.length) return null;
+  const visibleItems = items.filter((item) => item && typeof item.label === 'string' && item.label.trim().length > 0);
+  if (!visibleItems.length) return null;
   return (
-    <nav aria-label="Breadcrumb" className="flex items-center gap-1.5 text-xs text-slate-500 dark:text-slate-400 min-w-0">
-      {items.map((item, idx) => {
-        const isLast = idx === items.length - 1;
+    <nav aria-label="Breadcrumb" className="flex items-center gap-1.5 text-xs text-slate-500 dark:text-slate-400 min-w-0 overflow-hidden">
+      {visibleItems.map((item, idx) => {
+        const isLast = idx === visibleItems.length - 1;
         return (
           <React.Fragment key={`${item.label}-${idx}`}>
             {idx > 0 && (
-              <ChevronRight className="h-3.5 w-3.5 text-slate-400 shrink-0" aria-hidden="true" />
+              <ChevronRight className="h-3.5 w-3.5 text-slate-400 shrink-0 hidden sm:inline" aria-hidden="true" />
             )}
             {item.path && !isLast && onNavigate ? (
               <button
                 type="button"
                 onClick={() => onNavigate(item.path!)}
-                className="hover:text-slate-900 dark:hover:text-white truncate whitespace-nowrap cursor-pointer"
+                className="hidden sm:inline hover:text-slate-900 dark:hover:text-white truncate whitespace-nowrap cursor-pointer"
               >
                 {item.label}
               </button>
@@ -194,7 +196,7 @@ export const Breadcrumbs: React.FC<{
               <span
                 aria-current={isLast ? 'page' : undefined}
                 className={`truncate whitespace-nowrap ${
-                  isLast ? 'font-semibold text-slate-900 dark:text-white' : ''
+                  isLast ? 'font-semibold text-slate-900 dark:text-white' : 'hidden sm:inline'
                 }`}
               >
                 {item.label}
@@ -430,7 +432,7 @@ export const AppShell: React.FC<AppShellProps> = ({
       )}
 
       {/* Main Content Area */}
-      <div className="flex-1 flex flex-col min-w-0">
+      <div className="flex-1 flex flex-col min-w-0 max-w-full overflow-x-clip">
         {/* Stable 56px Top Bar */}
         <header className="sticky top-0 z-20 h-14 px-4 sm:px-6 border-b border-slate-200 dark:border-slate-800 bg-white/95 dark:bg-slate-900/95 backdrop-blur-sm flex items-center justify-between gap-4">
           <div className="flex items-center gap-3 min-w-0">

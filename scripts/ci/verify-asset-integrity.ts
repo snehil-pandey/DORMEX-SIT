@@ -311,6 +311,19 @@ function runLocalChecks(): number {
     );
   }
 
+  // 7. Ensure workspace prompt attachments are never shipped publicly in dist/assets/aistudio
+  const distAiStudioDir = path.join(distDir, 'assets', 'aistudio');
+  if (fs.existsSync(distAiStudioDir)) {
+    issues.push({
+      level: 'ERROR',
+      check: 'dist/assets/aistudio',
+      message:
+        'dist/assets/aistudio exists in the production build output; workspace prompt attachments must not be deployed publicly.',
+    });
+  } else {
+    console.log('[check:assets] Verified dist/assets/aistudio is excluded from production output.');
+  }
+
   for (const issue of issues) {
     console.error(`[check:assets][${issue.level}][${issue.check}] ${issue.message}`);
   }

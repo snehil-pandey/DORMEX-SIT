@@ -185,7 +185,7 @@ export const RoleWalkthroughCard: React.FC<{
               Guided Walkthrough · {progress.completedStepIds.length}/{walkthrough.steps.length} done
             </span>
           </p>
-          <h4 className="font-serif text-lg text-stone-950 dark:text-white">{walkthrough.title}</h4>
+          <h2 className="font-serif text-lg text-stone-950 dark:text-white">{walkthrough.title}</h2>
           <p className="text-xs text-stone-600 dark:text-stone-400">{walkthrough.subtitle}</p>
         </div>
         <div className="flex items-center gap-3 shrink-0">

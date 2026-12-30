@@ -167,6 +167,7 @@ export const HomePage: React.FC<HomePageProps> = ({
       />
 
       {/* Section 1: Editorial Hero */}
+      <main>
       <section className="border-b border-stone-200 dark:border-slate-800">
         <div className="max-w-[1360px] mx-auto px-6 sm:px-10 py-14 lg:py-20">
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-14 items-stretch">
@@ -189,10 +190,10 @@ export const HomePage: React.FC<HomePageProps> = ({
                     <button
                       type="button"
                       onClick={onEnterWorkspace}
-                      className="px-6 py-3 bg-[#1E3A8A] hover:bg-[#172D6B] text-white text-sm font-medium inline-flex items-center gap-2 transition-colors whitespace-nowrap cursor-pointer"
+                      className="max-w-full px-5 sm:px-6 py-3 bg-[#1E3A8A] hover:bg-[#172D6B] text-white text-sm font-medium inline-flex items-center gap-2 transition-colors min-w-0 cursor-pointer"
                     >
-                      <span>Continue as {authenticatedUserName}</span>
-                      <ArrowRight className="w-4 h-4" />
+                      <span className="truncate">Continue as {authenticatedUserName}</span>
+                      <ArrowRight className="w-4 h-4 shrink-0" />
                     </button>
                   ) : (
                     <>
@@ -246,6 +247,8 @@ export const HomePage: React.FC<HomePageProps> = ({
                     src={HERO_IMAGE_PATH}
                     alt="Modern collegiate residential courtyard bathed in morning light"
                     referrerPolicy="no-referrer"
+                    fetchPriority="high"
+                    decoding="async"
                     onError={() => setHeroImgFailed(true)}
                     className="w-full h-full object-cover"
                   />
@@ -440,6 +443,8 @@ export const HomePage: React.FC<HomePageProps> = ({
                     src={STUDY_COMMON_IMAGE_PATH}
                     alt="Sunlit residential hall common gallery and reading room"
                     referrerPolicy="no-referrer"
+                    loading="lazy"
+                    decoding="async"
                     onError={() => setStudyImgFailed(true)}
                     className="w-full h-full object-cover"
                   />
@@ -567,6 +572,8 @@ export const HomePage: React.FC<HomePageProps> = ({
           </div>
         </div>
       </section>
+
+      </main>
 
       {/* Quiet Editorial Footer (Zero Technical Status Bars or Developer Links) */}
       <PublicFooter platformIdentity={platformIdentity} onNavigate={onNavigate} />

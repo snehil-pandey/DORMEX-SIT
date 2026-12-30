@@ -1937,4 +1937,280 @@ export function registerPlatformControlPlaneRoutes(deps: {
       }
     }
   );
+
+  const EXPRESS_PLATFORM_IDENTITY_DEFAULTS = {
+    productName: 'DORMEX',
+    productTagline: 'Multi-Tenant Institutional Accommodation & Operations Platform',
+    logoMonogram: 'DX',
+    supportEmail: 'support@dormex.local',
+    brandAccentHex: '#0F4C81',
+    defaultPageSize: 25,
+    defaultPrioritySharePct: 25,
+  };
+  const ALLOWED_EXPRESS_IDENTITY_KEYS = new Set([
+    'productName',
+    'productTagline',
+    'logoMonogram',
+    'supportEmail',
+    'brandAccentHex',
+    'defaultPageSize',
+    'defaultPrioritySharePct',
+    'reason',
+    'expectedVersion',
+  ]);
+
+  app.get(
+    '/api/v1/developer/control-plane/platform-identity',
+    requirePlatformDeveloperSession,
+    async (_req: Request, res: Response, next: NextFunction) => {
+      try {
+        const state = repository.getStateSnapshot();
+        const saved = (state.platformIdentity || {}) as unknown as Record<string, unknown>;
+        res.json({
+          ok: true,
+          platformIdentity: {
+            productName:
+              typeof saved.productName === 'string' && saved.productName.trim()
+                ? saved.productName
+                : EXPRESS_PLATFORM_IDENTITY_DEFAULTS.productName,
+            productTagline:
+              typeof saved.productTagline === 'string' && saved.productTagline.trim()
+                ? saved.productTagline
+                : EXPRESS_PLATFORM_IDENTITY_DEFAULTS.productTagline,
+            logoMonogram:
+              typeof saved.logoMonogram === 'string' && saved.logoMonogram.trim()
+                ? saved.logoMonogram
+                : EXPRESS_PLATFORM_IDENTITY_DEFAULTS.logoMonogram,
+            supportEmail:
+              typeof saved.supportEmail === 'string' && saved.supportEmail.trim()
+                ? saved.supportEmail
+                : EXPRESS_PLATFORM_IDENTITY_DEFAULTS.supportEmail,
+            brandAccentHex:
+              typeof saved.brandAccentHex === 'string' && saved.brandAccentHex.trim()
+                ? saved.brandAccentHex
+                : EXPRESS_PLATFORM_IDENTITY_DEFAULTS.brandAccentHex,
+            defaultPageSize:
+              typeof saved.defaultPageSize === 'number' && Number.isInteger(saved.defaultPageSize)
+                ? saved.defaultPageSize
+                : EXPRESS_PLATFORM_IDENTITY_DEFAULTS.defaultPageSize,
+            defaultPrioritySharePct:
+              typeof saved.defaultPrioritySharePct === 'number' &&
+              Number.isInteger(saved.defaultPrioritySharePct)
+                ? saved.defaultPrioritySharePct
+                : EXPRESS_PLATFORM_IDENTITY_DEFAULTS.defaultPrioritySharePct,
+            version: typeof saved.version === 'number' ? saved.version : 1,
+            updatedAt: typeof saved.updatedAt === 'string' ? saved.updatedAt : null,
+            updatedByEmail:
+              typeof saved.updatedByEmail === 'string'
+                ? saved.updatedByEmail
+                : typeof saved.updatedBy === 'string'
+                  ? saved.updatedBy
+                  : null,
+          },
+          defaults: EXPRESS_PLATFORM_IDENTITY_DEFAULTS,
+        });
+      } catch (err) {
+        next(err);
+      }
+    }
+  );
+
+  app.patch(
+    '/api/v1/developer/control-plane/platform-identity',
+    requirePlatformDeveloperSession,
+    requirePlatformPermission(['platform:configure_identity'], repository, 'ANY'),
+    async (req: Request, res: Response, next: NextFunction) => {
+      try {
+        const auth = (req as AuthedRequest).authSession!;
+        const body = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<
+          string,
+          unknown
+        >;
+        for (const key of Object.keys(body)) {
+          if (!ALLOWED_EXPRESS_IDENTITY_KEYS.has(key)) {
+            throw new DomainRuleError(
+              'UNKNOWN_CONFIG_KEY',
+              `Configuration key '${key}' is not allowed or cannot be changed via Platform Identity settings.`,
+              400
+            );
+          }
+        }
+
+        const reason = typeof body.reason === 'string' ? body.reason.trim() : '';
+        if (reason.length < 5) {
+          throw new DomainRuleError(
+            'REASON_REQUIRED',
+            'Enter an audit reason (minimum 5 characters) explaining why you changed platform configuration.',
+            400
+          );
+        }
+
+        const productName =
+          body.productName === undefined
+            ? undefined
+            : typeof body.productName === 'string'
+              ? body.productName.trim()
+              : null;
+        if (
+          productName !== undefined &&
+          (!productName || productName.length < 2 || productName.length > 60)
+        ) {
+          throw new DomainRuleError('VALIDATION_ERROR', 'productName must be 2–60 characters.', 400);
+        }
+
+        const productTagline =
+          body.productTagline === undefined
+            ? undefined
+            : typeof body.productTagline === 'string'
+              ? body.productTagline.trim()
+              : null;
+        if (
+          productTagline !== undefined &&
+          (!productTagline || productTagline.length < 4 || productTagline.length > 180)
+        ) {
+          throw new DomainRuleError(
+            'VALIDATION_ERROR',
+            'productTagline must be 4–180 characters.',
+            400
+          );
+        }
+
+        const logoMonogram =
+          body.logoMonogram === undefined
+            ? undefined
+            : typeof body.logoMonogram === 'string'
+              ? body.logoMonogram.trim().toUpperCase()
+              : null;
+        if (
+          logoMonogram !== undefined &&
+          (!logoMonogram || !/^[A-Z0-9]{1,4}$/.test(logoMonogram))
+        ) {
+          throw new DomainRuleError(
+            'VALIDATION_ERROR',
+            'logoMonogram must be 1–4 uppercase letters or digits.',
+            400
+          );
+        }
+
+        const supportEmail =
+          body.supportEmail === undefined
+            ? undefined
+            : typeof body.supportEmail === 'string'
+              ? body.supportEmail.trim().toLowerCase()
+              : null;
+        if (
+          supportEmail !== undefined &&
+          (!supportEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(supportEmail))
+        ) {
+          throw new DomainRuleError(
+            'VALIDATION_ERROR',
+            'supportEmail must be a valid email address.',
+            400
+          );
+        }
+
+        const brandAccentHex =
+          body.brandAccentHex === undefined
+            ? undefined
+            : typeof body.brandAccentHex === 'string'
+              ? body.brandAccentHex.trim().toUpperCase()
+              : null;
+        if (
+          brandAccentHex !== undefined &&
+          (!brandAccentHex || !/^#[0-9A-F]{6}$/.test(brandAccentHex))
+        ) {
+          throw new DomainRuleError(
+            'VALIDATION_ERROR',
+            'brandAccentHex must be a 6-digit hex color like #0F4C81.',
+            400
+          );
+        }
+
+        const defaultPageSize =
+          body.defaultPageSize === undefined ? undefined : Number(body.defaultPageSize);
+        if (
+          defaultPageSize !== undefined &&
+          (!Number.isInteger(defaultPageSize) || defaultPageSize < 10 || defaultPageSize > 100)
+        ) {
+          throw new DomainRuleError(
+            'VALIDATION_ERROR',
+            'defaultPageSize must be an integer between 10 and 100.',
+            400
+          );
+        }
+
+        const defaultPrioritySharePct =
+          body.defaultPrioritySharePct === undefined
+            ? undefined
+            : Number(body.defaultPrioritySharePct);
+        if (
+          defaultPrioritySharePct !== undefined &&
+          (!Number.isInteger(defaultPrioritySharePct) ||
+            defaultPrioritySharePct < 5 ||
+            defaultPrioritySharePct > 50)
+        ) {
+          throw new DomainRuleError(
+            'VALIDATION_ERROR',
+            'defaultPrioritySharePct must be an integer between 5 and 50 (default 25%).',
+            400
+          );
+        }
+
+        const expectedVersion =
+          body.expectedVersion === undefined ? undefined : Number(body.expectedVersion);
+
+        const { result: saved } = await repository.executeTransaction(
+          'DEV_UPDATE_PLATFORM_IDENTITY',
+          { requireAcidTransactions: true },
+          (draftState) => {
+            const existing = (draftState.platformIdentity || {}) as unknown as Record<string, unknown>;
+            const currentVersion = typeof existing.version === 'number' ? existing.version : 1;
+            if (
+              expectedVersion !== undefined &&
+              Number.isFinite(expectedVersion) &&
+              expectedVersion !== currentVersion
+            ) {
+              throw new DomainRuleError(
+                'CONFIG_VERSION_CONFLICT',
+                `Configuration was updated by someone else (expected v${expectedVersion}, current v${currentVersion}). Refresh and retry.`,
+                409
+              );
+            }
+            const nowIso = new Date().toISOString();
+            const nextDoc = {
+              ...EXPRESS_PLATFORM_IDENTITY_DEFAULTS,
+              ...existing,
+              ...(productName !== undefined ? { productName } : {}),
+              ...(productTagline !== undefined ? { productTagline } : {}),
+              ...(logoMonogram !== undefined ? { logoMonogram } : {}),
+              ...(supportEmail !== undefined ? { supportEmail } : {}),
+              ...(brandAccentHex !== undefined ? { brandAccentHex } : {}),
+              ...(defaultPageSize !== undefined ? { defaultPageSize } : {}),
+              ...(defaultPrioritySharePct !== undefined ? { defaultPrioritySharePct } : {}),
+              version: currentVersion + 1,
+              updatedAt: nowIso,
+              updatedBy: auth.user.email || auth.user.id,
+              updatedByEmail: auth.user.email || auth.user.id,
+            };
+            draftState.platformIdentity = nextDoc as unknown as typeof draftState.platformIdentity;
+            appendAuditEvent(draftState, {
+              tenantId: PLATFORM_TENANT_ID,
+              category: 'DEVELOPER_ACTIVITY',
+              actor: auth.user,
+              action: 'PLATFORM_IDENTITY_CONFIG_UPDATED',
+              targetResource: 'platform/identity',
+              organizationalScope: PLATFORM_TENANT_ID,
+              outcome: 'SUCCESS',
+              reason: `${reason} [v${nextDoc.version}, product=${nextDoc.productName}, pageSize=${nextDoc.defaultPageSize}, priorityShare=${nextDoc.defaultPrioritySharePct}%]`,
+            });
+            return nextDoc;
+          }
+        );
+
+        res.json({ ok: true, platformIdentity: saved });
+      } catch (err) {
+        next(err);
+      }
+    }
+  );
 }
