@@ -23,7 +23,7 @@
  *   as valid institutions or overview dashboards.
  */
 
-import React, { Suspense, lazy, useCallback, useEffect, useState } from 'react';
+import React, { Suspense, useCallback, useEffect, useState } from 'react';
 import {
   AuthenticatedSessionInfo,
   CanonicalRoleKey,
@@ -69,14 +69,19 @@ import {
 } from './components/RoleWorkspaces';
 import { BrandingAndIdentityModal } from './components/BrandingAndIdentityModal';
 import { OfflineIndicator, PWAInstallButton, usePWAInstall } from './components/PWAInstallControl';
+import { ChunkErrorBoundary } from './components/ChunkErrorBoundary';
+import { lazyWithRetry } from './lib/chunkRecovery';
 
-const HelpCenter = lazy(() =>
-  import('./components/help/HelpCenter').then((m) => ({ default: m.HelpCenter }))
+const HelpCenter = lazyWithRetry(
+  () => import('./components/help/HelpCenter').then((m) => ({ default: m.HelpCenter })),
+  'HelpCenter'
 );
-const DeveloperControlPlane = lazy(() =>
-  import('./components/DeveloperControlPlane').then((m) => ({
-    default: m.DeveloperControlPlane,
-  }))
+const DeveloperControlPlane = lazyWithRetry(
+  () =>
+    import('./components/DeveloperControlPlane').then((m) => ({
+      default: m.DeveloperControlPlane,
+    })),
+  'DeveloperControlPlane'
 );
 import {
   Activity,
@@ -633,21 +638,31 @@ export default function App() {
     // 0. EXPLICIT NOT_FOUND HANDLING (Developer boundary vs Public vs Institution App)
     if (parsedRoute.kind === 'NOT_FOUND' && parsedRoute.experience === 'DEVELOPER') {
       return (
-        <DeveloperControlPlane
-          platformIdentity={platformState.platformIdentity}
-          currentAuth={authSession}
-          routeSection="overview"
-          routeNotFoundPath={parsedRoute.path}
-          onDeveloperAuthenticated={(devAuth) => {
-            setAuthSession(devAuth);
-            setFeedbackToast({
-              type: 'success',
-              message: `Authenticated Platform Developer session (${devAuth.user.email}).`,
-            });
-          }}
-          onLogout={handleLogout}
-          onNavigate={navigate}
-        />
+        <ChunkErrorBoundary label="Developer Control Plane">
+          <Suspense
+            fallback={
+              <div className="min-h-screen flex items-center justify-center text-xs font-mono text-slate-500">
+                Loading Developer Control Plane...
+              </div>
+            }
+          >
+            <DeveloperControlPlane
+              platformIdentity={platformState.platformIdentity}
+              currentAuth={authSession}
+              routeSection="overview"
+              routeNotFoundPath={parsedRoute.path}
+              onDeveloperAuthenticated={(devAuth) => {
+                setAuthSession(devAuth);
+                setFeedbackToast({
+                  type: 'success',
+                  message: `Authenticated Platform Developer session (${devAuth.user.email}).`,
+                });
+              }}
+              onLogout={handleLogout}
+              onNavigate={navigate}
+            />
+          </Suspense>
+        </ChunkErrorBoundary>
       );
     }
 
@@ -716,24 +731,26 @@ export default function App() {
           isDeveloperSession: authSession?.user.tenantId === '__PLATFORM__',
         });
         return (
-          <Suspense
-            fallback={
-              <div className="min-h-screen bg-[#FBF9F5] dark:bg-[#0B1120] flex items-center justify-center text-sm text-stone-500">
-                Loading Help Center...
-              </div>
-            }
-          >
-            <HelpCenter
-              platformIdentity={platformState.platformIdentity}
-              viewerRole={viewerHelpRole}
-              isAuthenticated={Boolean(authSession)}
-              isDeveloperSession={authSession?.user.tenantId === '__PLATFORM__'}
-              defaultWorkspacePath={
-                authSession ? getDefaultWorkspacePath(authSession, platformState) : '/app'
+          <ChunkErrorBoundary label="Help Center">
+            <Suspense
+              fallback={
+                <div className="min-h-screen bg-[#FBF9F5] dark:bg-[#0B1120] flex items-center justify-center text-sm text-stone-500">
+                  Loading Help Center...
+                </div>
               }
-              onNavigate={navigate}
-            />
-          </Suspense>
+            >
+              <HelpCenter
+                platformIdentity={platformState.platformIdentity}
+                viewerRole={viewerHelpRole}
+                isAuthenticated={Boolean(authSession)}
+                isDeveloperSession={authSession?.user.tenantId === '__PLATFORM__'}
+                defaultWorkspacePath={
+                  authSession ? getDefaultWorkspacePath(authSession, platformState) : '/app'
+                }
+                onNavigate={navigate}
+              />
+            </Suspense>
+          </ChunkErrorBoundary>
         );
       }
       return (
@@ -775,29 +792,31 @@ export default function App() {
     // 3. SEPARATE DEVELOPER CONTROL PLANE (/dev/* and /devographics)
     if (parsedRoute.kind === 'DEVELOPER') {
       return (
-        <Suspense
-          fallback={
-            <div className="min-h-screen flex items-center justify-center text-xs font-mono text-slate-500">
-              Loading Developer Control Plane...
-            </div>
-          }
-        >
-          <DeveloperControlPlane
-            platformIdentity={platformState.platformIdentity}
-            currentAuth={authSession}
-            routeSection={parsedRoute.section}
-            routeRequestId={parsedRoute.requestId}
-            onDeveloperAuthenticated={(devAuth) => {
-              setAuthSession(devAuth);
-              setFeedbackToast({
-                type: 'success',
-                message: `Authenticated Platform Developer session (${devAuth.user.email}).`,
-              });
-            }}
-            onLogout={handleLogout}
-            onNavigate={navigate}
-          />
-        </Suspense>
+        <ChunkErrorBoundary label="Developer Control Plane">
+          <Suspense
+            fallback={
+              <div className="min-h-screen flex items-center justify-center text-xs font-mono text-slate-500">
+                Loading Developer Control Plane...
+              </div>
+            }
+          >
+            <DeveloperControlPlane
+              platformIdentity={platformState.platformIdentity}
+              currentAuth={authSession}
+              routeSection={parsedRoute.section}
+              routeRequestId={parsedRoute.requestId}
+              onDeveloperAuthenticated={(devAuth) => {
+                setAuthSession(devAuth);
+                setFeedbackToast({
+                  type: 'success',
+                  message: `Authenticated Platform Developer session (${devAuth.user.email}).`,
+                });
+              }}
+              onLogout={handleLogout}
+              onNavigate={navigate}
+            />
+          </Suspense>
+        </ChunkErrorBoundary>
       );
     }
 
@@ -1306,26 +1325,28 @@ export default function App() {
         title="Help, Demos & Troubleshooting"
         description="Plain-language documentation, safe simulations, and read-only checks."
       >
-        <Suspense
-          fallback={<div className="p-6 text-xs text-stone-500">Loading Help Center...</div>}
-        >
-          <HelpCenter
-            platformIdentity={platformState.platformIdentity}
-            viewerRole={resolveHelpRole(authSession, {
-              isDeveloperSession: authSession?.user.tenantId === '__PLATFORM__',
-            })}
-            isAuthenticated={Boolean(authSession)}
-            isDeveloperSession={authSession?.user.tenantId === '__PLATFORM__'}
-            defaultWorkspacePath={
-              authSession ? getDefaultWorkspacePath(authSession, platformState) : '/app'
-            }
-            onNavigate={(path) => {
-              setShowHelpDrawer(false);
-              navigate(path);
-            }}
-            embedded
-          />
-        </Suspense>
+        <ChunkErrorBoundary label="Help Center">
+          <Suspense
+            fallback={<div className="p-6 text-xs text-stone-500">Loading Help Center...</div>}
+          >
+            <HelpCenter
+              platformIdentity={platformState.platformIdentity}
+              viewerRole={resolveHelpRole(authSession, {
+                isDeveloperSession: authSession?.user.tenantId === '__PLATFORM__',
+              })}
+              isAuthenticated={Boolean(authSession)}
+              isDeveloperSession={authSession?.user.tenantId === '__PLATFORM__'}
+              defaultWorkspacePath={
+                authSession ? getDefaultWorkspacePath(authSession, platformState) : '/app'
+              }
+              onNavigate={(path) => {
+                setShowHelpDrawer(false);
+                navigate(path);
+              }}
+              embedded
+            />
+          </Suspense>
+        </ChunkErrorBoundary>
       </Drawer>
 
       <Drawer

@@ -12,6 +12,42 @@
         { "key": "Referrer-Policy", "value": "strict-origin-when-cross-origin" },
         { "key": "X-Frame-Options", "value": "SAMEORIGIN" }
       ]
+    },
+    {
+      "source": "/assets/(.*)",
+      "headers": [
+        { "key": "Cache-Control", "value": "public, max-age=31536000, immutable" }
+      ]
+    },
+    {
+      "source": "/",
+      "headers": [
+        { "key": "Cache-Control", "value": "no-cache, no-store, must-revalidate" }
+      ]
+    },
+    {
+      "source": "/index.html",
+      "headers": [
+        { "key": "Cache-Control", "value": "no-cache, no-store, must-revalidate" }
+      ]
+    },
+    {
+      "source": "/sw.js",
+      "headers": [
+        { "key": "Cache-Control", "value": "no-cache, no-store, must-revalidate" }
+      ]
+    },
+    {
+      "source": "/registerSW.js",
+      "headers": [
+        { "key": "Cache-Control", "value": "no-cache, no-store, must-revalidate" }
+      ]
+    },
+    {
+      "source": "/manifest.webmanifest",
+      "headers": [
+        { "key": "Cache-Control", "value": "no-cache, no-store, must-revalidate" }
+      ]
     }
   ],
   "functions": {
@@ -175,7 +211,7 @@
       "destination": "/api/admin?__route=/api/v1/developer/control-plane/:path*"
     },
     {
-      "source": "/((?!api/|assets/|favicon|robots\\.txt).*)",
+      "source": "/((?!api/|assets/|\\.vite/|favicon|robots\\.txt|sw\\.js|registerSW\\.js|workbox-|manifest\\.webmanifest|apple-touch-icon\\.png|pwa-|icon\\.svg).*)",
       "destination": "/index.html"
     }
   ]

@@ -46,14 +46,50 @@ export default defineConfig(() => {
           ],
         },
         workbox: {
+          skipWaiting: true,
+          clientsClaim: true,
           cleanupOutdatedCaches: true,
-          globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],
-          navigateFallbackDenylist: [/^\/api\//, /^\/assets\//],
+          // Never precache index.html or hashed JS/CSS chunks into a static navigation fallback:
+          // after a new Vercel deployment, a stale cached index.html references deleted /assets/* hashes.
+          globPatterns: ['**/*.{ico,png,svg,woff,woff2}'],
+          navigateFallback: null,
+          navigateFallbackDenylist: [/^\/api\//, /^\/assets\//, /^\/\.vite\//],
           runtimeCaching: [
             {
               // Authoritative allocation, waiting-room, auth, and admin endpoints MUST NEVER be cached.
               urlPattern: ({url}) => url.pathname.startsWith('/api/'),
               handler: 'NetworkOnly',
+            },
+            {
+              // Always ask the network first for HTML navigations so the browser loads the active deployment's asset hashes.
+              urlPattern: ({request}) => request.mode === 'navigate',
+              handler: 'NetworkFirst',
+              options: {
+                cacheName: 'app-html-nav',
+                networkTimeoutSeconds: 4,
+                expiration: {
+                  maxEntries: 16,
+                  maxAgeSeconds: 60 * 60 * 24,
+                },
+                cacheableResponse: {
+                  statuses: [200],
+                },
+              },
+            },
+            {
+              // Content-hashed Vite bundles are immutable for a given filename; cache only genuine 200 responses.
+              urlPattern: ({url}) => url.pathname.startsWith('/assets/'),
+              handler: 'CacheFirst',
+              options: {
+                cacheName: 'hashed-assets',
+                expiration: {
+                  maxEntries: 60,
+                  maxAgeSeconds: 60 * 60 * 24 * 365,
+                },
+                cacheableResponse: {
+                  statuses: [200],
+                },
+              },
             },
             {
               urlPattern: /^https:\/\/fonts\.googleapis\.com\/.*/i,
@@ -109,6 +145,9 @@ export default defineConfig(() => {
         },
       },
     ],
+    build: {
+      manifest: true,
+    },
     resolve: {
       alias: {
         '@': path.resolve(import.meta.dirname, '.'),

@@ -44,6 +44,8 @@
     "lint:static": "oxlint --config .oxlintrc.json src server.ts scripts tests",
     "format:check": "prettier --check scripts/ci tests/e2e .github/workflows .oxlintrc.json .prettierrc.json",
     "check:ci-config": "tsx scripts/ci/validate-repo-config.ts",
+    "check:assets": "tsx scripts/ci/verify-asset-integrity.ts",
+    "check:assets:live": "tsx scripts/ci/verify-asset-integrity.ts --url=https://dormex-sit-five.vercel.app",
     "check:integrity": "tsx scripts/ci/run-config-api-integrity-gate.ts",
     "check:integrity:bundle": "tsx scripts/ci/run-config-api-integrity-gate.ts --require-dist",
     "remediate:config": "tsx scripts/ci/remediate-config.ts",
@@ -51,7 +53,7 @@
     "check:migrations": "tsx scripts/ci/validate-migrations.ts",
     "check:security": "tsx scripts/ci/scan-secrets-and-audit.ts",
     "smoke:prod": "tsx scripts/ci/smoke-prod-bundle.ts",
-    "ci:verify": "npm run check:ci-config && npm run check:integrity && npm run test:integrity && npm run lint && npm run lint:static && npm run format:check && npm run check:migrations && npm run check:security && npm run test:core && npm run build && npm run check:integrity:bundle && npm run smoke:prod && npm run test:e2e"
+    "ci:verify": "npm run check:ci-config && npm run check:integrity && npm run test:integrity && npm run lint && npm run lint:static && npm run format:check && npm run check:migrations && npm run check:security && npm run test:core && npm run build && npm run check:assets && npm run check:integrity:bundle && npm run smoke:prod && npm run test:e2e"
   },
   "dependencies": {
     "@google/genai": "^2.4.0",

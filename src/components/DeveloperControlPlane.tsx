@@ -11,7 +11,7 @@
  * - All operational panels fetch exclusively from /api/v1/developer/* with zero fabricated metrics.
  */
 
-import React, { Suspense, lazy, useCallback, useEffect, useState } from 'react';
+import React, { Suspense, useCallback, useEffect, useState } from 'react';
 import {
   AuditEvent,
   AuthenticatedSessionInfo,
@@ -50,9 +50,12 @@ import { AppNavGroup, AppShell, Drawer } from './ui/DormexUI';
 import { ErrorExplanationCard } from './help/ErrorExplanationCard';
 import { DevControlPlaneGuide, DevSectionGuide } from './help/PortalQuickGuide';
 import { PlatformIdentitySettingsCard } from './control-plane/PlatformIdentitySettingsCard';
+import { ChunkErrorBoundary } from './ChunkErrorBoundary';
+import { lazyWithRetry } from '../lib/chunkRecovery';
 
-const HelpCenter = lazy(() =>
-  import('./help/HelpCenter').then((m) => ({ default: m.HelpCenter }))
+const HelpCenter = lazyWithRetry(
+  () => import('./help/HelpCenter').then((m) => ({ default: m.HelpCenter })),
+  'DeveloperHelpCenter'
 );
 import {
   DevRouteSection,
@@ -1817,22 +1820,24 @@ export const DeveloperControlPlane: React.FC<DeveloperControlPlaneProps> = ({
         title="Developer Help, Demos & Troubleshooting"
         description="Verified platform documentation, API error explanations, and read-only checks."
       >
-        <Suspense
-          fallback={<div className="p-6 text-xs text-stone-500">Loading Help Center...</div>}
-        >
-          <HelpCenter
-            platformIdentity={platformIdentity}
-            viewerRole="PLATFORM_OWNER"
-            isAuthenticated={true}
-            isDeveloperSession={true}
-            initialTab="assistant"
-            onNavigate={(path) => {
-              setShowHelpDrawer(false);
-              onNavigate(path);
-            }}
-            embedded
-          />
-        </Suspense>
+        <ChunkErrorBoundary label="Developer Help Center">
+          <Suspense
+            fallback={<div className="p-6 text-xs text-stone-500">Loading Help Center...</div>}
+          >
+            <HelpCenter
+              platformIdentity={platformIdentity}
+              viewerRole="PLATFORM_OWNER"
+              isAuthenticated={true}
+              isDeveloperSession={true}
+              initialTab="assistant"
+              onNavigate={(path) => {
+                setShowHelpDrawer(false);
+                onNavigate(path);
+              }}
+              embedded
+            />
+          </Suspense>
+        </ChunkErrorBoundary>
       </Drawer>
     </AppShell>
   );
